@@ -2,6 +2,7 @@ package nft
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,16 +11,6 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/rendered"
-)
-
-// ApplyKind says how the last apply reached the kernel.
-type ApplyKind string
-
-// Apply kinds.
-const (
-	ApplyNone  ApplyKind = ""
-	ApplyFull  ApplyKind = "full"
-	ApplyDelta ApplyKind = "delta"
 )
 
 // Config configures a Store.
@@ -38,21 +29,29 @@ type Config struct {
 // Apply persists the policy to disk first, durably, and only then runs
 // one nft transaction, so a policy the agent acknowledges always has its
 // persisted copy and the next daemon start re-applies it before
-// connecting (ADR-0011, ADR-0020). The kernel rules outlive the daemon:
-// nothing here removes them on exit, and only Teardown does so at all.
+// connecting (ADR-0011, ADR-0020). The transaction changes the table in
+// place, or builds it whole when it is absent or of another layout
+// (Plan); the store reads back what the kernel holds before every apply,
+// so it never decides how to change the table from memory alone. The
+// kernel rules outlive the daemon: nothing here removes them on exit, and
+// only Teardown does so at all.
 type Store struct {
 	runner    Runner
 	file      enforce.PolicyFile
 	marksPath string
 	opts      Options
 	log       *slog.Logger
+	adapter   *Adapter
 
 	mu sync.RWMutex
 	// current is the policy the kernel holds: it changes only when a
 	// transaction succeeds.
 	current *innerwallv1.WorkloadPolicy
-	alloc   *Allocator
-	last    ApplyKind
+	// installed is the model of current that the last successful
+	// transaction of this process installed; nil before one.
+	installed *Inbound
+	alloc     *Allocator
+	last      ApplyKind
 }
 
 var _ enforce.PolicyStore = (*Store)(nil)
@@ -72,6 +71,7 @@ func New(cfg Config) *Store {
 		opts:      Options{Table: cfg.Table, NflogGroup: cfg.NflogGroup},
 		log:       cfg.Log,
 		alloc:     NewAllocator(),
+		adapter:   NewAdapter(),
 	}
 }
 
@@ -115,13 +115,17 @@ func (s *Store) Load() error {
 	return nil
 }
 
-// Restore installs the loaded policy as a full rendering, so that after a
-// reboot the kernel holds what the agent last acknowledged before the
-// control plane is even dialed. It is a no-op with nothing loaded.
+// Restore installs the loaded policy, so that after a reboot the kernel
+// holds what the agent last acknowledged before the control plane is even
+// dialed. With no table in the kernel (a reboot, or the kill switch) it
+// builds the table whole; with a table of this layout it changes it in
+// place; with one of another layout it rebuilds it once. It is a no-op
+// with nothing loaded.
 func (s *Store) Restore(ctx context.Context) error {
 	s.mu.RLock()
 	p := s.current
 	alloc := s.alloc.Clone()
+	prev := s.installed
 	s.mu.RUnlock()
 	if p == nil {
 		return nil
@@ -130,36 +134,62 @@ func (s *Store) Restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	script, err := Render(p, marks, s.opts)
+	kind, desired, script, err := s.plan(ctx, p, marks, prev)
 	if err != nil {
 		return err
 	}
-	if err := s.runner.Apply(ctx, script); err != nil {
-		return err
+	if script != "" {
+		if err := s.runner.Apply(ctx, script); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
-	s.last = ApplyFull
+	s.installed = desired
+	s.last = kind
 	s.mu.Unlock()
-	s.log.Info("persisted policy re-applied", "version", p.GetVersion(), "mode", p.GetMode(), "rules", len(p.GetInboundRules()))
+	s.log.Info("persisted policy re-applied", "version", p.GetVersion(), "mode", p.GetMode(), "rules", len(p.GetInboundRules()), "kind", kind)
 	return nil
 }
 
-// Apply implements enforce.PolicyStore. The policy is persisted first:
-// its rules are given their stable mark values, and the allocation and
-// then the policy are written durably to the state directory. Only then
-// does the kernel see it. A change that is peer membership only is applied
-// as set element updates; anything else is a full rendering. Both are
-// single transactions, and a failed set update falls back to a full
-// rendering once before the apply is reported failed.
+// plan reads back what the kernel holds, models policy against it, and
+// returns the transaction that installs the model.
+func (s *Store) plan(ctx context.Context, policy *innerwallv1.WorkloadPolicy, marks map[string]uint32, prev *Inbound) (ApplyKind, *Inbound, string, error) {
+	installed, err := s.runner.Inspect(ctx, s.opts.table())
+	if err != nil {
+		return ApplyNone, nil, "", fmt.Errorf("reading the owned table back from the kernel: %w", err)
+	}
+	if !installed.Present {
+		installed.Generations = nil
+	}
+	desired, err := s.adapter.Inbound(policy, marks, installed.Generations)
+	if err != nil {
+		return ApplyNone, nil, "", err
+	}
+	kind, script, err := Plan(desired, installed, prev, s.opts)
+	if err != nil {
+		return ApplyNone, nil, "", err
+	}
+	return kind, desired, script, nil
+}
+
+// Apply implements enforce.PolicyStore. Its rules are given their stable
+// mark values, the kernel's owned table is read back, and the transaction
+// that installs the policy is planned (Plan): in place when the table is
+// of this layout, whole when it is absent or of another. Then the policy
+// is persisted: the allocation and then the policy are written durably
+// to the state directory. Only then does the kernel see the transaction,
+// which is one `nft -f` script whatever its kind.
 //
-// A persistence failure fails the apply with the kernel untouched, so the
-// installed policy, the persisted one, and the last acknowledgement all
-// still agree. A kernel failure after the policy was persisted fails the
-// apply with the file one version ahead of the kernel. That is benign
-// under the desired-state model: the file is the desired state, applying
-// it again is idempotent, the control plane answers the failure with a
-// snapshot, and a reboot inside the window restores the desired version
-// rather than an older one (ADR-0020).
+// A failure to read the table back, or a policy that cannot be modeled,
+// fails the apply before anything is persisted. A persistence failure
+// fails the apply with the kernel untouched, so the installed policy, the
+// persisted one, and the last acknowledgement all still agree. A kernel
+// failure after the policy was persisted fails the apply with the file
+// one version ahead of the kernel. That is benign under the desired-state
+// model: the file is the desired state, applying it again is idempotent,
+// the control plane answers the failure with a snapshot, and a reboot
+// inside the window restores the desired version rather than an older one
+// (ADR-0020).
 func (s *Store) Apply(ctx context.Context, policy *innerwallv1.WorkloadPolicy) error {
 	next := rendered.Canonical(policy)
 	if len(next.GetInboundRules()) > MaxRules {
@@ -167,13 +197,14 @@ func (s *Store) Apply(ctx context.Context, policy *innerwallv1.WorkloadPolicy) e
 	}
 	s.mu.RLock()
 	current := s.current
+	prev := s.installed
 	alloc := s.alloc.Clone()
 	s.mu.RUnlock()
 	marks, err := alloc.Allocate(next, current)
 	if err != nil {
 		return err
 	}
-	full, err := Render(next, marks, s.opts)
+	kind, desired, script, err := s.plan(ctx, next, marks, prev)
 	if err != nil {
 		return err
 	}
@@ -190,24 +221,15 @@ func (s *Store) Apply(ctx context.Context, policy *innerwallv1.WorkloadPolicy) e
 		return fmt.Errorf("persisting the policy; nothing was applied: %w", err)
 	}
 
-	kind := ApplyFull
-	if current != nil {
-		if script, ok := RenderDelta(current, next, s.opts); ok {
-			if err := s.runner.Apply(ctx, script); err != nil {
-				s.log.Warn("set update refused; applying the full ruleset", "error", err)
-			} else {
-				kind = ApplyDelta
-			}
-		}
-	}
-	if kind == ApplyFull {
-		if err := s.runner.Apply(ctx, full); err != nil {
-			s.log.Warn("policy persisted but refused by the kernel; the persisted policy is ahead of the kernel until the next apply", "version", next.GetVersion(), "installed_version", current.GetVersion(), "error", err)
+	if script != "" {
+		if err := s.runner.Apply(ctx, script); err != nil {
+			s.log.Warn("policy persisted but refused by the kernel; the persisted policy is ahead of the kernel until the next apply", "version", next.GetVersion(), "installed_version", current.GetVersion(), "kind", kind, "error", err)
 			return err
 		}
 	}
 	s.mu.Lock()
 	s.current = next
+	s.installed = desired
 	s.last = kind
 	s.mu.Unlock()
 	return nil
@@ -289,6 +311,33 @@ func (s *Store) TerminalDecision() innerwallv1.PolicyDecision {
 	default:
 		return innerwallv1.PolicyDecision_POLICY_DECISION_OBSERVED
 	}
+}
+
+// Model returns a copy of the inbound state the last successful
+// transaction of this store installed, or nil before one.
+func (s *Store) Model() *Inbound {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.installed.Clone()
+}
+
+// ErrNoGenerations is returned by Generations when the kernel holds no
+// owned table of this layout, so there is no generation to read.
+var ErrNoGenerations = errors.New("nft: the owned table is absent or of another layout; no set generations are installed")
+
+// Generations reads back from the kernel the generation of every set the
+// owned table holds, by set id. It reads the kernel, never the store's
+// memory, so a daemon that has just started answers with what the kernel
+// held before it, without applying anything.
+func (s *Store) Generations(ctx context.Context) (map[string]uint64, error) {
+	installed, err := s.runner.Inspect(ctx, s.opts.table())
+	if err != nil {
+		return nil, err
+	}
+	if !installed.Current() {
+		return nil, ErrNoGenerations
+	}
+	return installed.Generations, nil
 }
 
 // TablePresent reports whether the owned table is in the kernel. The

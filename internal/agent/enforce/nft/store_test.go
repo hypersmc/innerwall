@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,12 +18,15 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
-// fakeRunner records scripts and can refuse them.
+// fakeRunner records scripts and can refuse them. Its read-back is
+// inspect, or an absent table when inspect is nil.
 type fakeRunner struct {
-	scripts   []string
-	refuse    func(script string) error
-	tables    []string
-	tablesErr error
+	scripts    []string
+	refuse     func(script string) error
+	tables     []string
+	tablesErr  error
+	inspect    func() Installed
+	inspectErr error
 }
 
 func (f *fakeRunner) Apply(_ context.Context, script string) error {
@@ -39,23 +43,46 @@ func (f *fakeRunner) List(context.Context, string) (string, error) { return "", 
 
 func (f *fakeRunner) Tables(context.Context) ([]string, error) { return f.tables, f.tablesErr }
 
-func isDelta(script string) bool {
-	return strings.HasPrefix(script, "add element") || strings.HasPrefix(script, "delete element")
+func (f *fakeRunner) Inspect(context.Context, string) (Installed, error) {
+	if f.inspectErr != nil {
+		return Installed{}, f.inspectErr
+	}
+	if f.inspect == nil {
+		return Installed{}, nil
+	}
+	return f.inspect(), nil
+}
+
+// tracking makes the runner read back what s last installed, as the
+// kernel would.
+func (f *fakeRunner) tracking(s *Store) { f.inspect = func() Installed { return kernelOf(s.Model()) } }
+
+// isMembers reports whether script is a membership-only transaction:
+// element additions and deletions and nothing else.
+func isMembers(script string) bool {
+	for _, line := range strings.Split(strings.TrimSpace(script), "\n") {
+		if !strings.HasPrefix(line, "add element") && !strings.HasPrefix(line, "delete element") {
+			return false
+		}
+	}
+	return script != ""
 }
 
 // TestStoreAppliesPersistsAndRestores runs the store's lifecycle against
-// a recording runner: a first apply is a full rendering and is persisted
-// with mode 0600; a peer-only change is a set update; a refused set
-// update falls back to a full rendering; a refused full rendering leaves
-// the installed policy untouched with the persisted file one version
-// ahead, the desired state; a new store loads the persisted policy,
-// reports its version before any connection, and restores it as a full
-// rendering; marks resolve through the persisted allocation.
+// a recording runner that reads back what the store installed: a first
+// apply, onto no table, builds it whole and is persisted with mode 0600; a
+// peer-only change is a membership-only transaction; a refused one fails
+// the apply and is never turned into a rebuild; a refused activation
+// leaves the installed policy untouched with the persisted file one
+// version ahead, the desired state; a new store loads the persisted
+// policy, reports its version before any connection, and restores it onto
+// an absent table whole; marks resolve through the persisted allocation.
 func TestStoreAppliesPersistsAndRestores(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	runner := &fakeRunner{}
 	s := New(Config{Runner: runner, StateDir: dir})
+	runner.tracking(s)
 	if s.Current() != nil || s.Mode() != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY || s.LastApply() != ApplyNone {
 		t.Fatal("fresh store is not empty")
 	}
@@ -105,36 +132,43 @@ func TestStoreAppliesPersistsAndRestores(t *testing.T) {
 		t.Fatalf("terminal decision = %v", s.TerminalDecision())
 	}
 
-	// Peer-only change: a set update.
+	// Peer-only change: element updates and the generation map entry.
 	v8 := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
 	v8.Version = 8
 	v8.InboundRules[1].PeerCidrs = append(v8.InboundRules[1].PeerCidrs, "10.0.0.21/32")
 	if err := s.Apply(ctx, v8); err != nil {
 		t.Fatal(err)
 	}
-	if s.LastApply() != ApplyDelta || !isDelta(runner.scripts[1]) || s.Current().GetVersion() != 8 {
-		t.Fatalf("delta apply: kind=%s script=%q", s.LastApply(), runner.scripts[1])
+	webHosts := AdapterSetID(ruleWeb, ElementHosts)
+	want := "add element inet innerwall " + SetName(webHosts, false) + " { 10.0.0.21 }\n" +
+		"delete element inet innerwall generations { " + generationKey(webHosts) + " }\n" +
+		"add element inet innerwall generations { " + generationKey(webHosts) + " : " + generationValue(2) + " }\n"
+	if s.LastApply() != ApplyMembers || runner.scripts[1] != want || s.Current().GetVersion() != 8 {
+		t.Fatalf("membership apply: kind=%s script=%q", s.LastApply(), runner.scripts[1])
 	}
 
-	// A refused set update falls back to a full rendering.
+	// A refused membership transaction fails the apply: the table is not
+	// rebuilt to get past it.
 	v9 := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
 	v9.Version = 9
 	v9.InboundRules[1].PeerCidrs = append(v9.InboundRules[1].PeerCidrs, "10.0.0.21/32", "10.0.0.22/32")
-	runner.refuse = func(script string) error {
-		if isDelta(script) {
-			return errors.New("refused")
-		}
-		return nil
+	runner.refuse = func(string) error { return errors.New("refused") }
+	if err := s.Apply(ctx, v9); err == nil {
+		t.Fatal("a refused membership transaction succeeded")
 	}
+	if s.LastApply() != ApplyMembers || s.Current().GetVersion() != 8 || len(runner.scripts) != 2 {
+		t.Fatalf("after a refused membership transaction: kind=%s version=%d scripts=%d", s.LastApply(), s.Current().GetVersion(), len(runner.scripts))
+	}
+	runner.refuse = nil
 	if err := s.Apply(ctx, v9); err != nil {
 		t.Fatal(err)
 	}
-	if s.LastApply() != ApplyFull || s.Current().GetVersion() != 9 {
-		t.Fatalf("fallback apply: kind=%s version=%d", s.LastApply(), s.Current().GetVersion())
+	if s.LastApply() != ApplyMembers || s.Current().GetVersion() != 9 || !isMembers(runner.scripts[2]) {
+		t.Fatalf("membership apply after a refusal: kind=%s script=%q", s.LastApply(), runner.scripts[2])
 	}
 
-	// A refused full rendering leaves the installed policy and its marks
-	// as they were. The policy was persisted before the kernel saw it, so
+	// A refused activation leaves the installed policy and its marks as
+	// they were. The policy was persisted before the kernel saw it, so
 	// the file is one version ahead: the desired state, which a restart
 	// restores and the control plane's recovery snapshot re-applies.
 	sim := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION)
@@ -155,9 +189,10 @@ func TestStoreAppliesPersistsAndRestores(t *testing.T) {
 	}
 	runner.refuse = nil
 
-	// A new store over the same directory: the persisted policy is loaded
-	// (its version is what Hello would report) and restored in full, with
-	// every rule on the value the allocation gave it.
+	// A new store over the same directory, onto a kernel with no table:
+	// the persisted policy is loaded (its version is what Hello would
+	// report) and restored whole, with every rule on the value the
+	// allocation gave it.
 	runner2 := &fakeRunner{}
 	s2 := New(Config{Runner: runner2, StateDir: dir})
 	if err := s2.Load(); err != nil {
@@ -220,24 +255,21 @@ func TestStoreAppliesPersistsAndRestores(t *testing.T) {
 	}
 }
 
-// TestStoreRefusesCorruptPolicyFile checks that a corrupt persisted
-// policy loads nothing and applies nothing: the store stays empty and
-// Restore is a no-op, so the kernel keeps whatever it holds.
-// TestVisibilityPeerChangeIsOneFullApply pins issue #45: a visibility
-// table carries no sets, so a change that is peer membership only goes
-// straight to one full rendering. Before the fix the store first tried a
-// set update against sets that do not exist, logged a WARN blaming the
-// kernel, and fell back.
-func TestVisibilityPeerChangeIsOneFullApply(t *testing.T) {
+// TestVisibilityPeerChangeTouchesNothing pins issue #45 under the
+// in-place layout: a visibility table carries no sets, so a change that
+// is peer membership only needs no transaction at all, and nothing is
+// attempted against sets that do not exist or logged as a refusal.
+func TestVisibilityPeerChangeTouchesNothing(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{refuse: func(script string) error {
-		if isDelta(script) {
+		if strings.Contains(script, "element") {
 			return errors.New("Error: No such file or directory; did you mean set ...")
 		}
 		return nil
 	}}
 	var logs bytes.Buffer
 	s := New(Config{Runner: runner, StateDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	runner.tracking(s)
 
 	v7 := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY)
 	if err := s.Apply(ctx, v7); err != nil {
@@ -249,7 +281,7 @@ func TestVisibilityPeerChangeIsOneFullApply(t *testing.T) {
 	if err := s.Apply(ctx, v8); err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.scripts) != 2 || isDelta(runner.scripts[1]) || s.LastApply() != ApplyFull || s.Current().GetVersion() != 8 {
+	if len(runner.scripts) != 1 || s.LastApply() != ApplyUnchanged || s.Current().GetVersion() != 8 {
 		t.Fatalf("peer-only visibility change: kind=%s scripts=%q", s.LastApply(), runner.scripts)
 	}
 	if strings.Contains(logs.String(), "level=WARN") {
@@ -279,6 +311,9 @@ func TestTablePresent(t *testing.T) {
 	}
 }
 
+// TestStoreRefusesCorruptPolicyFile checks that a corrupt persisted
+// policy loads nothing and applies nothing: the store stays empty and
+// Restore is a no-op, so the kernel keeps whatever it holds.
 func TestStoreRefusesCorruptPolicyFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, enforce.PolicyFileName), []byte("innerwall-policy-v1\ngarbage that is long enough to carry a checksum trailer........"), 0o600); err != nil {
@@ -402,13 +437,14 @@ func (p *persistChecker) Apply(ctx context.Context, script string) error {
 }
 
 // TestApplyPersistsBeforeTheKernel checks the ordering itself: whenever
-// a script reaches the kernel, full or set update, the policy it installs
-// is already on disk.
+// a script reaches the kernel, full build or membership update, the
+// policy it installs is already on disk.
 func TestApplyPersistsBeforeTheKernel(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	runner := &persistChecker{dir: dir}
 	s := New(Config{Runner: runner, StateDir: dir})
+	runner.tracking(s)
 	v7 := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
 	v8 := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
 	v8.Version = 8
@@ -418,8 +454,8 @@ func TestApplyPersistsBeforeTheKernel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s.LastApply() != ApplyDelta {
-		t.Fatalf("second apply kind = %s, want a set update", s.LastApply())
+	if s.LastApply() != ApplyMembers {
+		t.Fatalf("second apply kind = %s, want a membership update", s.LastApply())
 	}
 	if len(runner.persisted) != 2 || runner.persisted[0] != 7 || runner.persisted[1] != 8 {
 		t.Fatalf("versions on disk as each script reached the kernel = %v, want [7 8]", runner.persisted)
@@ -506,17 +542,10 @@ func TestMarksStableAcrossVersions(t *testing.T) {
 	}
 }
 
-// mustScript returns the installed policy rendered with the store's
-// allocation.
+// mustScript returns the full build of the installed model.
 func (s *Store) mustScript(t *testing.T) string {
 	t.Helper()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	marks, err := s.alloc.Clone().Allocate(s.current, s.current)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script, err := Render(s.current, marks, s.opts)
+	script, err := RenderFull(s.Model(), s.opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,5 +592,79 @@ func TestLoadSeedsAMissingOrCorruptAllocation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestApplyRefusedWithoutReadBack checks that an apply whose read-back of
+// the owned table fails persists nothing and touches nothing: the store
+// never decides how to change the table without knowing what it holds.
+func TestApplyRefusedWithoutReadBack(t *testing.T) {
+	dir := t.TempDir()
+	runner := &fakeRunner{inspectErr: errors.New("nft: not found")}
+	s := New(Config{Runner: runner, StateDir: dir})
+	if err := s.Apply(context.Background(), multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("Apply err = %v", err)
+	}
+	if len(runner.scripts) != 0 || s.Current() != nil {
+		t.Fatal("an apply without a read-back reached the kernel or the store")
+	}
+	if _, err := os.Stat(enforce.PolicyPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("policy persisted without a read-back: %v", err)
+	}
+}
+
+// TestStoreGenerationsAndRestoreInPlace checks the read-back of installed
+// generations, which comes from the kernel and not the store's memory, so
+// a new store answers before applying anything; and that restoring onto a
+// table of this layout changes it in place, never building it whole.
+func TestStoreGenerationsAndRestoreInPlace(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	runner := &fakeRunner{}
+	s := New(Config{Runner: runner, StateDir: dir})
+	if _, err := s.Generations(ctx); !errors.Is(err, ErrNoGenerations) {
+		t.Fatalf("generations with no table: %v", err)
+	}
+	runner.tracking(s)
+	if err := s.Apply(ctx, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)); err != nil {
+		t.Fatal(err)
+	}
+	applied := s.Model().Generations()
+	got, err := s.Generations(ctx)
+	if err != nil || !maps.Equal(got, applied) || len(got) != 4 {
+		t.Fatalf("generations read back = %v, %v; applied %v", got, err, applied)
+	}
+
+	kernel := kernelOf(s.Model())
+	runner2 := &fakeRunner{inspect: func() Installed { return kernel }}
+	restarted := New(Config{Runner: runner2, StateDir: dir})
+	if err := restarted.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restarted.Generations(ctx); err != nil || !maps.Equal(got, applied) {
+		t.Fatalf("generations after a restart, before any apply = %v, %v", got, err)
+	}
+	if restarted.Model() != nil || len(runner2.scripts) != 0 {
+		t.Fatal("reading generations applied something")
+	}
+	if err := restarted.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.LastApply() != ApplyInPlace || len(runner2.scripts) != 1 || strings.Contains(runner2.scripts[0], "delete table") {
+		t.Fatalf("restore onto a current table: kind=%s scripts=%q", restarted.LastApply(), runner2.scripts)
+	}
+	for id, gen := range restarted.Model().Generations() {
+		if gen != applied[id]+1 {
+			t.Fatalf("set %s restored at generation %d, kernel held %d", id, gen, applied[id])
+		}
+	}
+	legacy := Installed{Present: true, Chains: []string{ChainName}}
+	runner3 := &fakeRunner{inspect: func() Installed { return legacy }}
+	upgraded := New(Config{Runner: runner3, StateDir: dir})
+	if err := upgraded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.Restore(ctx); err != nil || upgraded.LastApply() != ApplyFull {
+		t.Fatalf("restore onto an earlier layout: %s, %v", upgraded.LastApply(), err)
 	}
 }

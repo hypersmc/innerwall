@@ -1,43 +1,69 @@
-// Package nft is the Linux enforcement backend: it installs a rendered
-// WorkloadPolicy into one nftables table this agent owns, as a single
-// atomic transaction, and never touches state outside that table
-// (ADR-0003, ADR-0020).
+// Package nft is the Linux enforcement backend: it installs a target's
+// inbound state into one nftables table this agent owns, and never touches
+// state outside that table (ADR-0003, ADR-0020, ADR-0024).
 //
-// The table holds one named set per resolved rule and address family,
-// carrying the rule's peer prefixes, and one base chain on the input hook.
-// The chain accepts loopback, accepts established and related traffic,
-// then accepts what each rule permits (source in the rule's set, the
+// The applier works on its own model of that state (Inbound): rules that
+// reference sets by id, and sets that carry their members and a
+// generation. The Adapter produces the model from the rendered policy the
+// wire carries today; nothing else here knows the wire's shape.
+//
+// The table holds a layout marker in its comment, a generation map, the
+// sets, and one base chain on the input hook. Each model set is one kernel
+// set per address family, named from the set id: host addresses go in
+// plain sets, and only prefixes go in interval sets. The generation map,
+// GenerationMap, records each installed set's generation under its id; it
+// is written in the same transaction as the set it describes, and it is
+// what the agent reads back to say which generation of each set the
+// kernel holds, so that answer survives a crash and never comes from the
+// agent's memory. The chain accepts loopback, accepts established and
+// related traffic, then for every rule, every set it references and every
+// address family accepts what the rule permits (source in the set, the
 // rule's protocol and ports) while marking the connection with the rule's
-// stable value from the Allocator, admitting the same traffic unmarked
-// when the kernel does not track it, and ends in a terminal rule that
-// decides what the policy did not permit: in enforced mode it logs the packet and drops it; in simulation
+// one stable value from the Allocator, admitting the same traffic unmarked
+// when the kernel does not track it; every rule comment carries the rule
+// id and value, so `nft list ruleset` reads back to authored rules. The
+// chain ends in a terminal rule that decides what the policy did not
+// permit: in enforced mode it logs the packet and drops it; in simulation
 // mode it logs the packet, marks the connection as one enforcement would
 // have dropped, and accepts it. Everything else is identical between the
 // two modes, so a simulation verdict is evidence about exactly the
 // ruleset enforcement would install.
 //
-// Visibility mode installs no sets and no verdict: the table holds one
-// base chain on the input hook, ObserveChainName, whose one rule counts
-// and accepts each new inbound connection. The kernel registers its
-// connection tracking hooks in a network namespace only once a loaded
-// ruleset references connection tracking, so without that rule a host on
-// which nothing else does would track nothing, and the agent, which
-// observes through connection tracking, would observe nothing. The chain
-// accepts under a policy of accept, and an accept in one base chain never
-// skips another, so it decides nothing: traffic is observed, never
-// blocked (ADR-0001, ADR-0020). Nothing in it logs, so the log source has
-// nothing to report in visibility; it observes what enforcement drops and
-// what simulation would have, and nothing else.
+// The table is changed in place. An activation is one `nft -f`
+// transaction that touches the chain, the sets it references and the
+// generation map, and nothing else in the table: sets are added, element
+// changes are made, the chain is flushed and refilled, sets no longer
+// referenced are deleted, and the map entries of every changed set are
+// replaced. A change of membership alone is element additions and
+// deletions plus the map entries, and leaves the chain untouched. The
+// table is built whole, in one transaction, in two cases only: when it is
+// absent (a start after a reboot, an apply after the local kill switch),
+// and once when the installed table carries no generation map or another
+// layout marker (the first apply after an upgrade from the earlier
+// layout). A transaction the kernel refuses leaves the ruleset exactly as
+// it was.
+//
+// Visibility mode installs no sets and no verdict: beside the layout
+// marker and an empty generation map, the table holds one base chain on
+// the input hook, ObserveChainName, whose one rule counts and accepts each
+// new inbound connection. The kernel registers its connection tracking
+// hooks in a network namespace only once a loaded ruleset references
+// connection tracking, so without that rule a host on which nothing else
+// does would track nothing, and the agent, which observes through
+// connection tracking, would observe nothing. The chain accepts under a
+// policy of accept, and an accept in one base chain never skips another,
+// so it decides nothing: traffic is observed, never blocked (ADR-0001,
+// ADR-0020). Nothing in it logs, so the log source has nothing to report
+// in visibility; it observes what enforcement drops and what simulation
+// would have, and nothing else.
 package nft
 
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // DefaultTable is the name of the owned table.
@@ -99,9 +125,9 @@ func RuleIndex(mark uint32) uint32 { return (mark & MarkMask) >> MarkShift }
 // region can number.
 var ErrTooManyRules = errors.New("nft: policy has more rules than the connection-mark region can number")
 
-// ErrUnallocatedRule is returned by Render for a rule the mark allocation
-// gives no value. The store allocates every rule before rendering, so it
-// is a defect, refused before the kernel sees it.
+// ErrUnallocatedRule is returned for a rule the mark allocation gives no
+// value. The store allocates every rule before modeling it, so it is a
+// defect, refused before the kernel sees it.
 var ErrUnallocatedRule = errors.New("nft: rule has no allocated connection-mark value")
 
 // LogPrefix is the prefix on every logged packet.
@@ -129,119 +155,174 @@ func (o Options) group() uint16 {
 	return DefaultNflogGroup
 }
 
-// SetName returns the name of the set holding a rule's peers for one
-// address family. The rule id is kept whole, with every character that is
-// not a letter, digit, or underscore replaced by an underscore, so that
-// the authored rule id can be read back from `nft list ruleset` alone.
-func SetName(ruleID string, v6 bool) string {
-	var b strings.Builder
-	b.WriteString("r_")
-	for _, c := range ruleID {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
-			b.WriteRune(c)
-		default:
-			b.WriteByte('_')
-		}
-	}
+// LayoutMarker is the owned table's comment, which names the layout this
+// package installs: a generation map, sets named from set ids, host
+// addresses in plain sets. A table whose comment is anything else (the
+// earlier layout carried none) is of another layout, and the next apply
+// builds the table whole, once.
+const LayoutMarker = "innerwall layout 2"
+
+// GenerationMap is the map in the owned table that records the generation
+// of every installed set. Its key is the set id's 128 bits as four 32-bit
+// words, most significant first, and its value the generation's 64 bits as
+// two, high then low: `nft list` prints an entry as
+// `0x0123abcd . 0x… . 0x… . 0x… : 0x00000000 . 0x00000007`, which reads
+// back to set 0123abcd… at generation 7.
+const GenerationMap = "generations"
+
+// generationMapType is the map's declared type: words of the integer type
+// nft calls mark, the only fixed-width integer it can declare a map with
+// in every version the agent supports.
+const generationMapType = "mark . mark . mark . mark : mark . mark"
+
+// SetName returns the name of the kernel set holding one address family
+// of the set with id.
+func SetName(setID string, v6 bool) string {
 	if v6 {
-		b.WriteString("_v6")
-	} else {
-		b.WriteString("_v4")
+		return "s_" + setID + "_v6"
 	}
-	return b.String()
+	return "s_" + setID + "_v4"
 }
 
-// Render returns the nft script that installs policy as the complete
-// content of the owned table, as one transaction: the table is declared
-// (a no-op when it exists), deleted, and recreated with its new content,
-// so the kernel holds either the previous ruleset or this one and never a
-// mixture (ADR-0003, ADR-0015). Each rule writes the value marks gives it,
-// which the Allocator keeps stable across versions; a rule without one is
-// refused. A policy with more rules than the mark region can number is
-// refused by the store before it reaches here.
-func Render(policy *innerwallv1.WorkloadPolicy, marks map[string]uint32, opts Options) (string, error) {
-	policy = rendered.Canonical(policy)
+// chainOf names the base chain a state of mode installs.
+func chainOf(mode innerwallv1.EnforcementMode) string {
+	if carriesSets(mode) {
+		return ChainName
+	}
+	return ObserveChainName
+}
+
+// chainSpec is a base chain's declaration: the input hook at Priority,
+// policy accept.
+func chainSpec() string {
+	return fmt.Sprintf("type filter hook input priority %s; policy accept;", Priority)
+}
+
+// RenderFull returns the script that builds the owned table whole as in,
+// as one transaction: the table is declared (a no-op when it exists),
+// deleted, and created with the layout marker, the generation map holding
+// every set's generation, the sets and the chain. The kernel holds either
+// what it held before or this table, never a mixture. It is used only when
+// the table is absent or of another layout; every other change is made in
+// place (Plan).
+func RenderFull(in *Inbound, opts Options) (string, error) {
+	if err := in.Validate(); err != nil {
+		return "", err
+	}
 	table := opts.table()
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {}\n", table)
 	fmt.Fprintf(&b, "delete table inet %s\n", table)
 	fmt.Fprintf(&b, "table inet %s {\n", table)
-	if !carriesSets(policy.GetMode()) {
+	fmt.Fprintf(&b, "\tcomment %q\n", LayoutMarker)
+	fmt.Fprintf(&b, "\tmap %s {\n\t\ttype %s\n", GenerationMap, generationMapType)
+	if len(in.Sets) > 0 {
+		entries := make([]string, 0, len(in.Sets))
+		for _, s := range in.Sets {
+			entries = append(entries, generationKey(s.ID)+" : "+generationValue(s.Generation))
+		}
+		fmt.Fprintf(&b, "\t\telements = { %s }\n", strings.Join(entries, ", "))
+	}
+	b.WriteString("\t}\n")
+	for _, s := range in.Sets {
+		v4, v6 := byFamily(s.Members)
+		writeSetBlock(&b, SetName(s.ID, false), "ipv4_addr", s.Type, v4)
+		writeSetBlock(&b, SetName(s.ID, true), "ipv6_addr", s.Type, v6)
+	}
+	fmt.Fprintf(&b, "\tchain %s {\n", chainOf(in.Mode))
+	fmt.Fprintf(&b, "\t\t%s\n", chainSpec())
+	for _, r := range chainRules(in, opts.group()) {
+		fmt.Fprintf(&b, "\t\t%s\n", r)
+	}
+	b.WriteString("\t}\n}\n")
+	return b.String(), nil
+}
+
+func writeSetBlock(b *strings.Builder, name, kind string, t ElementType, elements []string) {
+	fmt.Fprintf(b, "\tset %s {\n\t\ttype %s\n", name, kind)
+	if t == ElementPrefixes {
+		b.WriteString("\t\tflags interval\n")
+	}
+	if len(elements) > 0 {
+		fmt.Fprintf(b, "\t\telements = { %s }\n", strings.Join(elements, ", "))
+	}
+	b.WriteString("\t}\n")
+}
+
+// setSpec is the body of an `add set` command for one family of a set.
+func setSpec(kind string, t ElementType) string {
+	if t == ElementPrefixes {
+		return fmt.Sprintf("{ type %s; flags interval; }", kind)
+	}
+	return fmt.Sprintf("{ type %s; }", kind)
+}
+
+// chainRules returns the chain's rules in order, as nft statements.
+func chainRules(in *Inbound, group uint16) []string {
+	if !carriesSets(in.Mode) {
 		// Visibility decides nothing. The one rule exists to reference
 		// connection tracking, which is what makes the kernel track
 		// connections in this namespace at all; it accepts, and the chain's
 		// policy is accept, so no packet is dropped or altered.
-		fmt.Fprintf(&b, "\tchain %s {\n", ObserveChainName)
-		fmt.Fprintf(&b, "\t\ttype filter hook input priority %s; policy accept;\n", Priority)
-		b.WriteString("\t\tct state new counter accept comment \"innerwall observation visibility\"\n")
-		b.WriteString("\t}\n}\n")
-		return b.String(), nil
+		return []string{"ct state new counter accept comment \"innerwall observation visibility\""}
 	}
-	rules := policy.GetInboundRules()
-	for _, r := range rules {
-		if m, ok := marks[r.GetRuleId()]; !ok || m == 0 || m >= WouldBlockIndex {
-			return "", fmt.Errorf("%w: %s", ErrUnallocatedRule, r.GetRuleId())
+	rules := []string{
+		"iif \"lo\" accept",
+		// Established and related traffic is accepted before any rule.
+		// With inbound-only scope (ADR-0010) this is what makes it
+		// impossible for the agent to sever its own control-plane stream:
+		// that stream is an outbound connection the agent initiated, its
+		// return traffic is established, and nothing after this line can
+		// touch it.
+		"ct state established,related accept",
+	}
+	for _, r := range in.Rules {
+		match := l4Match(r)
+		for _, id := range r.Sets {
+			rules = append(rules, admit("ip", SetName(id, false), match.v4, r.ID, r.Mark)...)
+			rules = append(rules, admit("ip6", SetName(id, true), match.v6, r.ID, r.Mark)...)
 		}
 	}
-	for _, r := range rules {
-		v4, v6 := splitPeers(r.GetPeerCidrs())
-		writeSet(&b, SetName(r.GetRuleId(), false), "ipv4_addr", v4)
-		writeSet(&b, SetName(r.GetRuleId(), true), "ipv6_addr", v6)
-	}
-	fmt.Fprintf(&b, "\tchain %s {\n", ChainName)
-	fmt.Fprintf(&b, "\t\ttype filter hook input priority %s; policy accept;\n", Priority)
-	b.WriteString("\t\tiif \"lo\" accept\n")
-	// Established and related traffic is accepted before any rule. With
-	// inbound-only scope (ADR-0010) this is what makes it impossible for
-	// the agent to sever its own control-plane stream: that stream is an
-	// outbound connection the agent initiated, its return traffic is
-	// established, and nothing after this line can touch it.
-	b.WriteString("\t\tct state established,related accept\n")
-	for _, r := range rules {
-		index := marks[r.GetRuleId()]
-		match := l4Match(r)
-		writeAdmit(&b, "ip", SetName(r.GetRuleId(), false), match.v4, r.GetRuleId(), index)
-		writeAdmit(&b, "ip6", SetName(r.GetRuleId(), true), match.v6, r.GetRuleId(), index)
-	}
-	switch policy.GetMode() {
+	switch in.Mode {
 	case innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED:
-		fmt.Fprintf(&b, "\t\tlog prefix \"%s\" group %d drop comment \"innerwall terminal enforced\"\n", LogPrefix, opts.group())
+		rules = append(rules, fmt.Sprintf("log prefix \"%s\" group %d drop comment \"innerwall terminal enforced\"", LogPrefix, group))
 	case innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION:
 		// The log and the counter come before the mark write. A packet
 		// with no connection entry (untracked traffic) ends the rule at
 		// the mark write's read of the connection mark, so it is logged
 		// and counted first, then falls to the chain's policy, which is
 		// accept: the same verdict, and the recording stays complete.
-		fmt.Fprintf(&b, "\t\tlog prefix \"%s\" group %d counter ct mark set (ct mark & 0x%08x) | 0x%08x accept comment \"innerwall terminal simulation\"\n", LogPrefix, opts.group(), ForeignMask, WouldBlockMark)
+		rules = append(rules, fmt.Sprintf("log prefix \"%s\" group %d counter ct mark set (ct mark & 0x%08x) | 0x%08x accept comment \"innerwall terminal simulation\"", LogPrefix, group, ForeignMask, WouldBlockMark))
 	case innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED:
 		// Handled above.
 	}
-	b.WriteString("\t}\n}\n")
-	return b.String(), nil
+	return rules
 }
 
-// writeAdmit renders one rule's two accepts for one address family. The
-// marking accept writes the rule's value into the connection mark, keeping
-// the foreign bits: (ct mark & foreign) | ours. That write reads the
-// connection mark, and a packet the kernel does not track (IPv6 neighbor
-// discovery is never tracked, and a host's own notrack rules exempt more)
-// has none to read: the kernel ends the rule there, before its accept, and
-// the packet would fall through to the terminal rule. So the untracked
-// accept comes first, with the same match and no connection step: such a
-// packet is admitted unmarked, and tracked traffic, which it never
-// matches, is marked exactly as before. Untracked traffic leaves no
-// connection to attribute, so admitting it records nothing.
-func writeAdmit(b *strings.Builder, family, set, match, ruleID string, index uint32) {
-	fmt.Fprintf(b, "\t\t%s saddr @%s %s ct state untracked accept comment \"innerwall rule %s untracked\"\n", family, set, match, ruleID)
-	fmt.Fprintf(b, "\t\t%s saddr @%s %s ct mark set (ct mark & 0x%08x) | 0x%08x accept comment \"innerwall rule %s mark %d\"\n", family, set, match, ForeignMask, RuleMark(index), ruleID, index)
+// admit renders one rule's two accepts for one set and address family.
+// The marking accept writes the rule's value into the connection mark,
+// keeping the foreign bits: (ct mark & foreign) | ours. That write reads
+// the connection mark, and a packet the kernel does not track (IPv6
+// neighbor discovery is never tracked, and a host's own notrack rules
+// exempt more) has none to read: the kernel ends the rule there, before
+// its accept, and the packet would fall through to the terminal rule. So
+// the untracked accept comes first, with the same match and no connection
+// step: such a packet is admitted unmarked, and tracked traffic, which it
+// never matches, is marked exactly as before. Untracked traffic leaves no
+// connection to attribute, so admitting it records nothing. A rule that
+// references several sets renders one such pair per set and family, every
+// one writing the rule's one value.
+func admit(family, set, match, ruleID string, index uint32) []string {
+	return []string{
+		fmt.Sprintf("%s saddr @%s %s ct state untracked accept comment \"innerwall rule %s untracked\"", family, set, match, ruleID),
+		fmt.Sprintf("%s saddr @%s %s ct mark set (ct mark & 0x%08x) | 0x%08x accept comment \"innerwall rule %s mark %d\"", family, set, match, ForeignMask, RuleMark(index), ruleID, index),
+	}
 }
 
-// carriesSets reports whether the table Render installs for mode holds
-// the rules' peer sets. Enforced and simulated tables do; a visibility
-// table, which is also what an unspecified mode renders, holds only the
-// observation chain. It is the one place that says so, for Render and
-// for RenderDelta, which can update only sets that exist.
+// carriesSets reports whether the table a state of mode installs holds
+// sets and rules. Enforced and simulated tables do; a visibility table,
+// which is also what an unspecified mode renders, holds only the
+// observation chain. It is the one place that says so.
 func carriesSets(mode innerwallv1.EnforcementMode) bool {
 	switch mode {
 	case innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION:
@@ -259,42 +340,28 @@ func RenderTeardown(opts Options) string {
 	return fmt.Sprintf("table inet %s {}\ndelete table inet %s\n", opts.table(), opts.table())
 }
 
-func writeSet(b *strings.Builder, name, kind string, elements []string) {
-	fmt.Fprintf(b, "\tset %s {\n\t\ttype %s\n\t\tflags interval\n", name, kind)
-	if len(elements) > 0 {
-		fmt.Fprintf(b, "\t\telements = { %s }\n", strings.Join(elements, ", "))
-	}
-	b.WriteString("\t}\n")
+// generationKey renders a set id as the generation map's key. The id is
+// validated (32 lowercase hexadecimal characters) before it gets here.
+func generationKey(id string) string {
+	return "0x" + id[0:8] + " . 0x" + id[8:16] + " . 0x" + id[16:24] + " . 0x" + id[24:32]
 }
 
-// splitPeers partitions canonical prefixes by family. Prefixes that do
-// not parse are dropped here: admission upstream never renders them, and
-// a malformed element would fail the whole transaction.
-func splitPeers(cidrs []string) (v4, v6 []string) {
-	for _, c := range cidrs {
-		switch {
-		case strings.Contains(c, ":"):
-			v6 = append(v6, c)
-		case strings.Contains(c, "."):
-			v4 = append(v4, c)
-		}
-	}
-	sort.Strings(v4)
-	sort.Strings(v6)
-	return v4, v6
+// generationValue renders a generation as the generation map's value.
+func generationValue(gen uint64) string {
+	return fmt.Sprintf("0x%08x . 0x%08x", uint32(gen>>32), uint32(gen)) //nolint:gosec // the two halves of the generation, by construction
 }
 
 type l4 struct{ v4, v6 string }
 
 // l4Match renders a rule's protocol and ports. No ports means every port
 // of the protocol; ICMP has none and matches the family's ICMP protocol.
-func l4Match(r *innerwallv1.ResolvedRule) l4 {
-	switch r.GetProtocol() {
+func l4Match(r Rule) l4 {
+	switch r.Protocol {
 	case innerwallv1.Protocol_PROTOCOL_TCP:
-		m := ports("tcp", r.GetPorts())
+		m := ports("tcp", r.Ports)
 		return l4{m, m}
 	case innerwallv1.Protocol_PROTOCOL_UDP:
-		m := ports("udp", r.GetPorts())
+		m := ports("udp", r.Ports)
 		return l4{m, m}
 	case innerwallv1.Protocol_PROTOCOL_ICMP:
 		return l4{"meta l4proto icmp", "meta l4proto ipv6-icmp"}
@@ -309,16 +376,16 @@ func l4Match(r *innerwallv1.ResolvedRule) l4 {
 
 // ports renders a transport match: every port of the protocol when no
 // range is given, else the listed ports and ranges.
-func ports(proto string, ranges []*innerwallv1.PortRange) string {
+func ports(proto string, ranges []PortRange) string {
 	if len(ranges) == 0 {
 		return "meta l4proto " + proto
 	}
 	parts := make([]string, 0, len(ranges))
 	for _, p := range ranges {
-		if p.GetStart() == p.GetEnd() {
-			parts = append(parts, fmt.Sprint(p.GetStart()))
+		if p.Start == p.End {
+			parts = append(parts, fmt.Sprint(p.Start))
 		} else {
-			parts = append(parts, fmt.Sprintf("%d-%d", p.GetStart(), p.GetEnd()))
+			parts = append(parts, fmt.Sprintf("%d-%d", p.Start, p.End))
 		}
 	}
 	return proto + " dport { " + strings.Join(parts, ", ") + " }"

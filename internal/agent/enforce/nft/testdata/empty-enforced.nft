@@ -1,6 +1,10 @@
 table inet innerwall {}
 delete table inet innerwall
 table inet innerwall {
+	comment "innerwall layout 2"
+	map generations {
+		type mark . mark . mark . mark : mark . mark
+	}
 	chain inbound {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept

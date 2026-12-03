@@ -1,0 +1,27 @@
+delete element inet innerwall s_589e84ffaa0cb7c48623a61bd2e22974_v4 { 10.0.0.0/8 }
+delete element inet innerwall s_589e84ffaa0cb7c48623a61bd2e22974_v6 { fd00::/64 }
+add element inet innerwall s_589e84ffaa0cb7c48623a61bd2e22974_v4 { 172.16.0.0/12 }
+add element inet innerwall s_589e84ffaa0cb7c48623a61bd2e22974_v6 { fd01::/64 }
+add element inet innerwall s_7291532e6ef2b1f33409da399a731143_v4 { 10.0.0.21 }
+add element inet innerwall s_7291532e6ef2b1f33409da399a731143_v6 { fd00::21 }
+add chain inet innerwall inbound { type filter hook input priority filter + 10; policy accept; }
+flush chain inet innerwall inbound
+add rule inet innerwall inbound iif "lo" accept
+add rule inet innerwall inbound ct state established,related accept
+add rule inet innerwall inbound ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 443 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+add rule inet innerwall inbound ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 443 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+add rule inet innerwall inbound ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 tcp dport { 443 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+add rule inet innerwall inbound ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 tcp dport { 443 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+add rule inet innerwall inbound ip saddr @s_84cb417c6961355af31158110196d38d_v4 tcp dport { 443 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+add rule inet innerwall inbound ip saddr @s_84cb417c6961355af31158110196d38d_v4 tcp dport { 443 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+add rule inet innerwall inbound ip6 saddr @s_84cb417c6961355af31158110196d38d_v6 tcp dport { 443 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+add rule inet innerwall inbound ip6 saddr @s_84cb417c6961355af31158110196d38d_v6 tcp dport { 443 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+add rule inet innerwall inbound ip saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v4 meta l4proto icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
+add rule inet innerwall inbound ip saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v4 meta l4proto icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
+add rule inet innerwall inbound ip6 saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v6 meta l4proto ipv6-icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
+add rule inet innerwall inbound ip6 saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v6 meta l4proto ipv6-icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
+add rule inet innerwall inbound log prefix "innerwall " group 200 drop comment "innerwall terminal enforced"
+delete set inet innerwall s_8c7bb684e9446ef95c97dd890f4731be_v4
+delete set inet innerwall s_8c7bb684e9446ef95c97dd890f4731be_v6
+delete element inet innerwall generations { 0x589e84ff . 0xaa0cb7c4 . 0x8623a61b . 0xd2e22974, 0x7291532e . 0x6ef2b1f3 . 0x3409da39 . 0x9a731143, 0x8c7bb684 . 0xe9446ef9 . 0x5c97dd89 . 0x0f4731be }
+add element inet innerwall generations { 0x589e84ff . 0xaa0cb7c4 . 0x8623a61b . 0xd2e22974 : 0x00000000 . 0x00000002, 0x7291532e . 0x6ef2b1f3 . 0x3409da39 . 0x9a731143 : 0x00000000 . 0x00000002 }
