@@ -10,6 +10,7 @@ import (
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
 	"github.com/innerwall-dev/innerwall/internal/compiler"
+	"github.com/innerwall-dev/innerwall/internal/contract"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -57,8 +58,16 @@ func facts(hostname string, addrs ...string) *innerwallv1.HostFacts {
 	return &innerwallv1.HostFacts{Hostname: hostname, Interfaces: []*innerwallv1.NetworkInterface{{Name: "eth0", Addresses: addrs}}}
 }
 
-// connect opens a stream and sends Hello with the given applied version.
+// connect opens a stream and sends Hello with the given applied version,
+// announcing this release's contract version.
 func (a *testAgent) connect(applied uint64, f *innerwallv1.HostFacts) {
+	a.t.Helper()
+	a.connectAt(contract.Version, applied, f)
+}
+
+// connectAt opens a stream and sends Hello announcing contract version v;
+// zero is the Hello of an agent that announces none.
+func (a *testAgent) connectAt(v uint32, applied uint64, f *innerwallv1.HostFacts) {
 	a.t.Helper()
 	cred, trust, err := a.cred.Load()
 	if err != nil {
@@ -87,7 +96,7 @@ func (a *testAgent) connect(applied uint64, f *innerwallv1.HostFacts) {
 		}
 	}(a.msgs, a.errs)
 	if err := stream.Send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Hello{Hello: &innerwallv1.Hello{
-		Agent: &innerwallv1.AgentInfo{Version: "test"}, AppliedPolicyVersion: applied, Facts: f,
+		Agent: &innerwallv1.AgentInfo{Version: "test"}, AppliedPolicyVersion: applied, Facts: f, ContractVersion: v,
 	}}}); err != nil {
 		a.t.Fatal(err)
 	}

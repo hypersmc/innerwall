@@ -1262,6 +1262,18 @@ export interface components {
                 /** Format: date-time */
                 latest_rendered_at: string | null;
                 latest_version: number;
+                /** @description The refusal that stands between the workload and its policy; null when none does. Both are permanent until one end changes, so the control plane does not answer either by sending again, and each is recorded with `state` degraded and a detail in `error`. contract-version — the agent announced a wire contract version other than the control plane's (0 is an agent that announces none), and its stream was refused before any policy was sent; the agent keeps enforcing what it holds and keeps redialing, and the refusal is resolved when a stream opens at a matching version. incompatible-policy — the agent refused a policy update because it names required features the agent does not know, and changed nothing; it is not a failed apply and does not move `last_apply_failed_at`; nothing more is sent on that stream, the next stream is sent its snapshot once, and an applied acknowledgement resolves it. */
+                refusal: {
+                    /** @description The contract version the agent announced, for a contract-version refusal; null otherwise. */
+                    agent_contract_version: number | null;
+                    at: components["schemas"]["Timestamp"];
+                    /** @description The contract version the control plane speaks, for a contract-version refusal; null otherwise. */
+                    control_plane_contract_version: number | null;
+                    /** @description The required features the agent does not know, for an incompatible-policy refusal; empty otherwise. */
+                    features: string[];
+                    /** @enum {string} */
+                    kind: "contract-version" | "incompatible-policy";
+                } | null;
                 state: components["schemas"]["SyncState"];
             };
         };

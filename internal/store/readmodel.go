@@ -83,6 +83,8 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 			OwnedTableState: r.OwnedTableState, OwnedTableAbsentSince: r.OwnedTableAbsentSince, LastFlowReportAt: r.LastFlowReportAt,
 			LateRenewalAt: r.LateRenewalAt, LateRenewalExpiredAt: r.LateRenewalExpiredAt, RetiredAt: r.RetiredAt,
 			PresentedCredentialSerial: r.PresentedCredentialSerial, PresentedCredentialExpiresAt: r.PresentedCredentialExpiresAt,
+			SyncRefusal: r.SyncRefusal, SyncRefusedAt: r.SyncRefusedAt, SyncRefusedAgentContract: r.SyncRefusedAgentContract,
+			SyncRefusedControlPlaneContract: r.SyncRefusedControlPlaneContract, SyncRefusedFeatures: r.SyncRefusedFeatures,
 		}
 		w, err := workloadFromRow(&base, children.labels[r.ID], children.addrs[r.ID])
 		if err != nil {

@@ -32,6 +32,12 @@ const (
 	// Partial application is not representable by design: a version number is
 	// only meaningful if it describes the complete installed state.
 	AckStatus_ACK_STATUS_FAILED AckStatus = 2
+	// The update names a required feature the agent does not know. Nothing was
+	// changed, durable or in the kernel; the agent remains on its previous
+	// version. Unlike FAILED this is permanent for the update, so the control
+	// plane does not answer it with a snapshot, which would be refused again
+	// (ADR-0024 decision 14).
+	AckStatus_ACK_STATUS_INCOMPATIBLE AckStatus = 3
 )
 
 // Enum value maps for AckStatus.
@@ -40,11 +46,13 @@ var (
 		0: "ACK_STATUS_UNSPECIFIED",
 		1: "ACK_STATUS_APPLIED",
 		2: "ACK_STATUS_FAILED",
+		3: "ACK_STATUS_INCOMPATIBLE",
 	}
 	AckStatus_value = map[string]int32{
-		"ACK_STATUS_UNSPECIFIED": 0,
-		"ACK_STATUS_APPLIED":     1,
-		"ACK_STATUS_FAILED":      2,
+		"ACK_STATUS_UNSPECIFIED":  0,
+		"ACK_STATUS_APPLIED":      1,
+		"ACK_STATUS_FAILED":       2,
+		"ACK_STATUS_INCOMPATIBLE": 3,
 	}
 )
 
@@ -800,8 +808,14 @@ type Hello struct {
 	// regardless of this value.
 	AppliedPolicyVersion uint64     `protobuf:"varint,2,opt,name=applied_policy_version,json=appliedPolicyVersion,proto3" json:"applied_policy_version,omitempty"`
 	Facts                *HostFacts `protobuf:"bytes,3,opt,name=facts,proto3" json:"facts,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// The wire contract version this agent speaks. Zero, which is what an
+	// agent that predates the field sends, is a version no release speaks.
+	// The control plane reads it before it sends any policy and refuses the
+	// stream, naming both versions, when it is not its own: the two ends
+	// synchronize only at the same contract version (ADR-0024 decision 14).
+	ContractVersion uint32 `protobuf:"varint,4,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -855,12 +869,24 @@ func (x *Hello) GetFacts() *HostFacts {
 	return nil
 }
 
+func (x *Hello) GetContractVersion() uint32 {
+	if x != nil {
+		return x.ContractVersion
+	}
+	return 0
+}
+
 // First server message on every stream.
 type HelloAck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Config        *SyncConfig            `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Config *SyncConfig            `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	// The wire contract version this control plane speaks, zero from one
+	// that predates the field. An agent that receives a version other than
+	// its own applies nothing from the stream, keeps enforcing what it
+	// holds, and redials with its backoff (ADR-0024 decision 14).
+	ContractVersion uint32 `protobuf:"varint,2,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *HelloAck) Reset() {
@@ -898,6 +924,13 @@ func (x *HelloAck) GetConfig() *SyncConfig {
 		return x.Config
 	}
 	return nil
+}
+
+func (x *HelloAck) GetContractVersion() uint32 {
+	if x != nil {
+		return x.ContractVersion
+	}
+	return 0
 }
 
 // Server-assigned operating parameters. Centralizing these means fleet-wide
@@ -976,9 +1009,15 @@ type PolicyUpdate struct {
 	//
 	//	*PolicyUpdate_Snapshot
 	//	*PolicyUpdate_Delta
-	Update        isPolicyUpdate_Update `protobuf_oneof:"update"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Update isPolicyUpdate_Update `protobuf_oneof:"update"`
+	// The features the policy this update produces depends on, by name. An
+	// agent that does not know every one refuses the update before it changes
+	// anything durable or in the kernel, keeps what it holds, and acknowledges
+	// INCOMPATIBLE (ADR-0024 decision 14). Empty means the policy depends on
+	// nothing beyond the contract version.
+	RequiredFeatures []string `protobuf:"bytes,3,rep,name=required_features,json=requiredFeatures,proto3" json:"required_features,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PolicyUpdate) Reset() {
@@ -1036,6 +1075,13 @@ func (x *PolicyUpdate) GetDelta() *PolicyDelta {
 	return nil
 }
 
+func (x *PolicyUpdate) GetRequiredFeatures() []string {
+	if x != nil {
+		return x.RequiredFeatures
+	}
+	return nil
+}
+
 type isPolicyUpdate_Update interface {
 	isPolicyUpdate_Update()
 }
@@ -1057,7 +1103,9 @@ type PolicyAck struct {
 	// The to-version of the update being acknowledged.
 	Version uint64    `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
 	Status  AckStatus `protobuf:"varint,2,opt,name=status,proto3,enum=innerwall.v1.AckStatus" json:"status,omitempty"`
-	// Populated when status is FAILED.
+	// Populated when status is FAILED, with the reason. When status is
+	// INCOMPATIBLE it is the unknown feature names, comma-separated and
+	// nothing else.
 	ErrorDetail   string `protobuf:"bytes,3,opt,name=error_detail,json=errorDetail,proto3" json:"error_detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1830,22 +1878,25 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"\thello_ack\x18\x01 \x01(\v2\x16.innerwall.v1.HelloAckH\x00R\bhelloAck\x12A\n" +
 	"\rpolicy_update\x18\x02 \x01(\v2\x1a.innerwall.v1.PolicyUpdateH\x00R\fpolicyUpdate\x127\n" +
 	"\tdirective\x18\x03 \x01(\v2\x17.innerwall.v1.DirectiveH\x00R\tdirectiveB\x05\n" +
-	"\x03msg\"\x9b\x01\n" +
+	"\x03msg\"\xc6\x01\n" +
 	"\x05Hello\x12-\n" +
 	"\x05agent\x18\x01 \x01(\v2\x17.innerwall.v1.AgentInfoR\x05agent\x124\n" +
 	"\x16applied_policy_version\x18\x02 \x01(\x04R\x14appliedPolicyVersion\x12-\n" +
-	"\x05facts\x18\x03 \x01(\v2\x17.innerwall.v1.HostFactsR\x05facts\"<\n" +
+	"\x05facts\x18\x03 \x01(\v2\x17.innerwall.v1.HostFactsR\x05facts\x12)\n" +
+	"\x10contract_version\x18\x04 \x01(\rR\x0fcontractVersion\"g\n" +
 	"\bHelloAck\x120\n" +
-	"\x06config\x18\x01 \x01(\v2\x18.innerwall.v1.SyncConfigR\x06config\"\x91\x02\n" +
+	"\x06config\x18\x01 \x01(\v2\x18.innerwall.v1.SyncConfigR\x06config\x12)\n" +
+	"\x10contract_version\x18\x02 \x01(\rR\x0fcontractVersion\"\x91\x02\n" +
 	"\n" +
 	"SyncConfig\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x01 \x01(\rR\x18heartbeatIntervalSeconds\x12I\n" +
 	"!inventory_report_interval_seconds\x18\x02 \x01(\rR\x1einventoryReportIntervalSeconds\x12E\n" +
 	"\x1fflow_aggregation_window_seconds\x18\x03 \x01(\rR\x1cflowAggregationWindowSeconds\x123\n" +
-	"\x16flow_batch_max_records\x18\x04 \x01(\rR\x13flowBatchMaxRecords\"\x87\x01\n" +
+	"\x16flow_batch_max_records\x18\x04 \x01(\rR\x13flowBatchMaxRecords\"\xb4\x01\n" +
 	"\fPolicyUpdate\x12:\n" +
 	"\bsnapshot\x18\x01 \x01(\v2\x1c.innerwall.v1.PolicySnapshotH\x00R\bsnapshot\x121\n" +
-	"\x05delta\x18\x02 \x01(\v2\x19.innerwall.v1.PolicyDeltaH\x00R\x05deltaB\b\n" +
+	"\x05delta\x18\x02 \x01(\v2\x19.innerwall.v1.PolicyDeltaH\x00R\x05delta\x12+\n" +
+	"\x11required_features\x18\x03 \x03(\tR\x10requiredFeaturesB\b\n" +
 	"\x06update\"y\n" +
 	"\tPolicyAck\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12/\n" +
@@ -1902,11 +1953,12 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"first_seen\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
 	"\tlast_seen\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12!\n" +
-	"\fprocess_name\x18\f \x01(\tR\vprocessName*V\n" +
+	"\fprocess_name\x18\f \x01(\tR\vprocessName*s\n" +
 	"\tAckStatus\x12\x1a\n" +
 	"\x16ACK_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ACK_STATUS_APPLIED\x10\x01\x12\x15\n" +
-	"\x11ACK_STATUS_FAILED\x10\x02*q\n" +
+	"\x11ACK_STATUS_FAILED\x10\x02\x12\x1b\n" +
+	"\x17ACK_STATUS_INCOMPATIBLE\x10\x03*q\n" +
 	"\x0fOwnedTableState\x12!\n" +
 	"\x1dOWNED_TABLE_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OWNED_TABLE_STATE_PRESENT\x10\x01\x12\x1c\n" +

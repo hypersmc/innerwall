@@ -2472,7 +2472,7 @@ components:
                 type: string
         sync:
           type: object
-          required: [state, applied_version, latest_version, latest_rendered_at, error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at]
+          required: [state, applied_version, latest_version, latest_rendered_at, error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at, refusal]
           description: Convergence with the rendered policy; `latest_version` ahead of `applied_version` is drift in flight.
           properties:
             state:
@@ -2498,6 +2498,27 @@ components:
               type: [string, "null"]
               format: date-time
               description: When the agent last reported a failed apply; null when none has been recorded. It remains after a later successful apply; `state` says whether the failure still stands.
+            refusal:
+              type: [object, "null"]
+              description: "The refusal that stands between the workload and its policy; null when none does. Both are permanent until one end changes, so the control plane does not answer either by sending again, and each is recorded with `state` degraded and a detail in `error`. contract-version — the agent announced a wire contract version other than the control plane's (0 is an agent that announces none), and its stream was refused before any policy was sent; the agent keeps enforcing what it holds and keeps redialing, and the refusal is resolved when a stream opens at a matching version. incompatible-policy — the agent refused a policy update because it names required features the agent does not know, and changed nothing; it is not a failed apply and does not move `last_apply_failed_at`; nothing more is sent on that stream, the next stream is sent its snapshot once, and an applied acknowledgement resolves it."
+              required: [kind, at, agent_contract_version, control_plane_contract_version, features]
+              properties:
+                kind:
+                  type: string
+                  enum: [contract-version, incompatible-policy]
+                at:
+                  $ref: "#/components/schemas/Timestamp"
+                agent_contract_version:
+                  type: [integer, "null"]
+                  description: The contract version the agent announced, for a contract-version refusal; null otherwise.
+                control_plane_contract_version:
+                  type: [integer, "null"]
+                  description: The contract version the control plane speaks, for a contract-version refusal; null otherwise.
+                features:
+                  type: array
+                  items:
+                    type: string
+                  description: The required features the agent does not know, for an incompatible-policy refusal; empty otherwise.
         health:
           type: object
           required: [last_seen_at, last_flow_report_at, telemetry_live, credential, dropped_flow_records, source_overruns, clock_skew, owned_table]

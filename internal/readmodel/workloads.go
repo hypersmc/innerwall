@@ -160,6 +160,11 @@ type SyncStatus struct {
 	// outlives the failure: State says whether it still stands.
 	LastAckedAt       *time.Time
 	LastApplyFailedAt *time.Time
+	// Refusal is the refusal that stands between the workload and its
+	// policy, with its instant; nil when none does. A contract version
+	// refusal names both versions; an incompatible policy names the
+	// required features its agent does not know (ADR-0024 decision 14).
+	Refusal *registry.SyncRefusal
 }
 
 // Health is what the agent's heartbeats and renewals have recorded.
@@ -411,7 +416,7 @@ func (s *Reader) workload(rec *WorkloadRecord, now time.Time) Workload {
 		ID: rec.ID, Hostname: rec.Hostname, Labels: rec.Labels, Mode: rec.Mode, EnrolledAt: rec.EnrolledAt,
 		Addresses: rec.Addresses, Facts: rec.Facts, Agent: rec.Agent, ListeningServices: rec.ListeningServices,
 		Sync: SyncStatus{State: rec.SyncState, AppliedVersion: rec.AppliedVersion, LatestVersion: rec.LatestVersion, LatestRenderedAt: rec.LatestRenderedAt, Error: rec.SyncError, LastSnapshotSentAt: rec.LastSnapshotSentAt,
-			LastAckedAt: rec.LastAckedAt, LastApplyFailedAt: rec.LastApplyFailedAt},
+			LastAckedAt: rec.LastAckedAt, LastApplyFailedAt: rec.LastApplyFailedAt, Refusal: rec.Refusal},
 		Health: Health{
 			LastSeenAt:            rec.LastSeenAt,
 			Credential:            credentialStatus(rec, now, s.renewalGrace()),

@@ -107,6 +107,9 @@ type Workload struct {
 	// nil when none has been recorded. A later successful apply leaves
 	// it: SyncState says whether the workload is still degraded.
 	LastApplyFailedAt *time.Time
+	// Refusal is the refusal that stands between the workload and its
+	// policy; nil when none does. Written by the sync path alone.
+	Refusal *SyncRefusal
 	// ClockSkew is the latest flow report whose agent clock was beyond
 	// the tolerance; nil when none has been received. Written by flow
 	// ingest alone.
@@ -127,6 +130,36 @@ type Workload struct {
 	// naming the identity, and nothing that acts on the present (a
 	// render, a selector, ingest's peer resolution) sees it (ADR-0023).
 	RetiredAt *time.Time
+}
+
+// RefusalKind is what was refused.
+type RefusalKind int
+
+const (
+	// RefusalContractVersion is a sync stream the control plane refused
+	// because its agent announced a contract version other than the
+	// control plane's, or none, before any policy was sent.
+	RefusalContractVersion RefusalKind = 1
+	// RefusalIncompatible is a policy update the agent refused because it
+	// names required features the agent does not know; nothing changed on
+	// the host. It is not a failed apply.
+	RefusalIncompatible RefusalKind = 2
+)
+
+// SyncRefusal is a refusal that is permanent until something changes on
+// one end, so the control plane never answers it by sending again
+// (ADR-0024 decision 14). A stream that opens resolves a contract version
+// refusal; an APPLIED acknowledgement resolves either.
+type SyncRefusal struct {
+	Kind RefusalKind
+	At   time.Time
+	// AgentContract and ControlPlaneContract are the two versions of a
+	// contract version refusal, zero for the other kind.
+	AgentContract        uint32
+	ControlPlaneContract uint32
+	// Features are the required features an incompatible policy named
+	// that the agent does not know, empty for the other kind.
+	Features []string
 }
 
 // Retired says the operator has retired the workload.
@@ -297,6 +330,15 @@ type Store interface {
 	// agent's detail, and stamps now as the last apply failure. The
 	// applied version is untouched.
 	RecordApplyFailed(ctx context.Context, id identity.WorkloadID, detail string, now time.Time) error
+	// RecordContractRefused records a sync stream refused for its
+	// contract version: the degraded state, detail, both versions, and
+	// now as the refusal's instant.
+	RecordContractRefused(ctx context.Context, id identity.WorkloadID, agentContract, controlPlaneContract uint32, detail string, now time.Time) error
+	// RecordPolicyIncompatible records an update the agent refused as
+	// incompatible: the degraded state, detail, the unknown feature names,
+	// and now as the refusal's instant. It is not a failed apply and
+	// leaves the last apply failure as it was.
+	RecordPolicyIncompatible(ctx context.Context, id identity.WorkloadID, features []string, detail string, now time.Time) error
 	// RecordSnapshotSent stamps the instant the sync path sent the
 	// workload a snapshot. The sync path is its only caller.
 	RecordSnapshotSent(ctx context.Context, id identity.WorkloadID, at time.Time) error

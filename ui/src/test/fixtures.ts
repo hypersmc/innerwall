@@ -48,6 +48,7 @@ export function workload(
 			last_snapshot_sent_at: minutesAgo(60),
 			last_acked_at: null,
 			last_apply_failed_at: null,
+			refusal: null,
 			...sync,
 		},
 		health: {

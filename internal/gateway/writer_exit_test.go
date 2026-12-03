@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
+	"github.com/innerwall-dev/innerwall/internal/contract"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
 	"github.com/innerwall-dev/innerwall/internal/registry"
@@ -36,7 +37,7 @@ func newStalledStream(t *testing.T, id identity.WorkloadID) *stalledStream {
 		sending: make(chan struct{}, 1),
 		release: make(chan struct{}),
 	}
-	s.recv <- &innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Hello{Hello: &innerwallv1.Hello{Agent: &innerwallv1.AgentInfo{Version: "test"}}}}
+	s.recv <- &innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Hello{Hello: &innerwallv1.Hello{Agent: &innerwallv1.AgentInfo{Version: "test"}, ContractVersion: contract.Version}}}
 	return s
 }
 
