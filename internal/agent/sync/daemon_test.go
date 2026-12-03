@@ -647,11 +647,11 @@ func (d durable) equal(o durable) bool {
 // stateFiles reads the durable files the nftables store writes.
 func stateFiles(t *testing.T, dir string) durable {
 	t.Helper()
-	policy, err := os.ReadFile(enforce.PolicyPath(dir)) //nolint:gosec // test fixture
+	policy, err := os.ReadFile(enforce.PolicyPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	marks, err := os.ReadFile(nft.MarksPath(dir)) //nolint:gosec // test fixture
+	marks, err := os.ReadFile(nft.MarksPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
