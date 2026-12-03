@@ -110,12 +110,12 @@ func TestInPlaceTouchesOnlyChainSetsAndMap(t *testing.T) {
 			t.Fatalf("line does not address an object in the owned table: %q", line)
 		}
 		obj, name := f[1], f[4]
-		switch {
-		case obj == "chain" || obj == "rule":
+		switch obj {
+		case "chain", "rule":
 			if name != ChainName {
 				t.Fatalf("line touches chain %s: %q", name, line)
 			}
-		case obj == "set" || obj == "element":
+		case "set", "element":
 			if name != GenerationMap && !strings.HasPrefix(name, "s_") {
 				t.Fatalf("line touches %s: %q", name, line)
 			}

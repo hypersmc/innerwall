@@ -71,7 +71,7 @@ var counters = regexp.MustCompile(`packets \d+ bytes \d+`)
 // removed, so two listings compare equal when only traffic moved them.
 func listing(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("nft", args...).CombinedOutput() //nolint:gosec // the test's own arguments
+	out, err := exec.Command("nft", args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("nft %v: %v\n%s", args, err, out)
 	}
