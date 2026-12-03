@@ -171,7 +171,7 @@ WHERE id = $1;
 -- 00019), in one statement, so a stream registering replaces the id
 -- atomically. Nothing else writes sync_stream_id. A stream opens only at a
 -- matching contract version, so it resolves a contract version refusal
--- (migration 00020); an incompatible policy stands until an APPLIED
+-- (migration 00021); an incompatible policy stands until an APPLIED
 -- acknowledgement.
 -- name: RecordWorkloadStreamOpen :execrows
 UPDATE workloads
@@ -199,7 +199,7 @@ WHERE id = sqlc.arg(id)
 -- instant. Nothing else writes last_acked_at (migration 00007). An apply
 -- that succeeded installed the owned table, so a table recorded absent is
 -- present again (migration 00012), and the agent took a policy, so no
--- refusal stands (migration 00020).
+-- refusal stands (migration 00021).
 -- name: RecordWorkloadApplied :execrows
 UPDATE workloads
 SET applied_policy_version = $2, sync_state = $3, sync_error = '', last_seen_at = $4, last_acked_at = $4,
@@ -217,7 +217,7 @@ UPDATE workloads
 SET sync_state = $2, sync_error = $3, last_seen_at = $4, last_apply_failed_at = $4
 WHERE id = $1 AND retired_at IS NULL;
 
--- A stream refused for its contract version (migration 00020): the
+-- A stream refused for its contract version (migration 00021): the
 -- degraded state, the refusal's detail, both versions, and the instant.
 -- name: RecordWorkloadContractRefused :execrows
 UPDATE workloads
@@ -228,7 +228,7 @@ SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error), last_s
     sync_refused_features = '{}'
 WHERE id = sqlc.arg(id) AND retired_at IS NULL;
 
--- An INCOMPATIBLE acknowledgement (migration 00020): the degraded state,
+-- An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
 -- the detail, the feature names the agent does not know, and the instant.
 -- It is not a failed apply and leaves last_apply_failed_at as it was.
 -- name: RecordWorkloadPolicyIncompatible :execrows

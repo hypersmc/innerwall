@@ -240,7 +240,7 @@ type Querier interface {
 	// instant. Nothing else writes last_acked_at (migration 00007). An apply
 	// that succeeded installed the owned table, so a table recorded absent is
 	// present again (migration 00012), and the agent took a policy, so no
-	// refusal stands (migration 00020).
+	// refusal stands (migration 00021).
 	RecordWorkloadApplied(ctx context.Context, arg RecordWorkloadAppliedParams) (int64, error)
 	// A FAILED acknowledgement: the degraded state, the agent's detail, and the
 	// instant. The applied version is untouched; the agent is still on it.
@@ -251,7 +251,7 @@ type Querier interface {
 	// a reading within tolerance only clears the mark, and writes nothing when
 	// there is no mark to clear, so a healthy agent's reports cost no write.
 	RecordWorkloadClockReading(ctx context.Context, arg RecordWorkloadClockReadingParams) error
-	// A stream refused for its contract version (migration 00020): the
+	// A stream refused for its contract version (migration 00021): the
 	// degraded state, the refusal's detail, both versions, and the instant.
 	RecordWorkloadContractRefused(ctx context.Context, arg RecordWorkloadContractRefusedParams) (int64, error)
 	// The receipt of one flow report (migration 00013). Never moved backwards,
@@ -278,7 +278,7 @@ type Querier interface {
 	// being retired: no row means it is unknown or retired, and the stream of a
 	// retired workload ends at the next one (ADR-0023).
 	RecordWorkloadInventory(ctx context.Context, arg RecordWorkloadInventoryParams) (int64, error)
-	// An INCOMPATIBLE acknowledgement (migration 00020): the degraded state,
+	// An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
 	// the detail, the feature names the agent does not know, and the instant.
 	// It is not a failed apply and leaves last_apply_failed_at as it was.
 	RecordWorkloadPolicyIncompatible(ctx context.Context, arg RecordWorkloadPolicyIncompatibleParams) (int64, error)
@@ -297,7 +297,7 @@ type Querier interface {
 	// 00019), in one statement, so a stream registering replaces the id
 	// atomically. Nothing else writes sync_stream_id. A stream opens only at a
 	// matching contract version, so it resolves a contract version refusal
-	// (migration 00020); an incompatible policy stands until an APPLIED
+	// (migration 00021); an incompatible policy stands until an APPLIED
 	// acknowledgement.
 	RecordWorkloadStreamOpen(ctx context.Context, arg RecordWorkloadStreamOpenParams) (int64, error)
 	// Retirement stamps the instant once; nothing clears it.

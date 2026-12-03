@@ -900,7 +900,7 @@ type RecordWorkloadAppliedParams struct {
 // instant. Nothing else writes last_acked_at (migration 00007). An apply
 // that succeeded installed the owned table, so a table recorded absent is
 // present again (migration 00012), and the agent took a policy, so no
-// refusal stands (migration 00020).
+// refusal stands (migration 00021).
 func (q *Queries) RecordWorkloadApplied(ctx context.Context, arg RecordWorkloadAppliedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordWorkloadApplied,
 		arg.ID,
@@ -991,7 +991,7 @@ type RecordWorkloadContractRefusedParams struct {
 	ID                   uuid.UUID
 }
 
-// A stream refused for its contract version (migration 00020): the
+// A stream refused for its contract version (migration 00021): the
 // degraded state, the refusal's detail, both versions, and the instant.
 func (q *Queries) RecordWorkloadContractRefused(ctx context.Context, arg RecordWorkloadContractRefusedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordWorkloadContractRefused,
@@ -1177,7 +1177,7 @@ type RecordWorkloadPolicyIncompatibleParams struct {
 	ID        uuid.UUID
 }
 
-// An INCOMPATIBLE acknowledgement (migration 00020): the degraded state,
+// An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
 // the detail, the feature names the agent does not know, and the instant.
 // It is not a failed apply and leaves last_apply_failed_at as it was.
 func (q *Queries) RecordWorkloadPolicyIncompatible(ctx context.Context, arg RecordWorkloadPolicyIncompatibleParams) (int64, error) {
@@ -1276,7 +1276,7 @@ type RecordWorkloadStreamOpenParams struct {
 // 00019), in one statement, so a stream registering replaces the id
 // atomically. Nothing else writes sync_stream_id. A stream opens only at a
 // matching contract version, so it resolves a contract version refusal
-// (migration 00020); an incompatible policy stands until an APPLIED
+// (migration 00021); an incompatible policy stands until an APPLIED
 // acknowledgement.
 func (q *Queries) RecordWorkloadStreamOpen(ctx context.Context, arg RecordWorkloadStreamOpenParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordWorkloadStreamOpen,

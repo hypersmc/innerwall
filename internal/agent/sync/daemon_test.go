@@ -624,6 +624,9 @@ func (k *countingKernel) Apply(context.Context, string) error {
 }
 func (*countingKernel) List(context.Context, string) (string, error) { return "", nil }
 func (*countingKernel) Tables(context.Context) ([]string, error)     { return nil, nil }
+func (*countingKernel) Inspect(context.Context, string) (nft.Installed, error) {
+	return nft.Installed{}, nil
+}
 
 // countingStore counts the policies the daemon asks its store to install.
 type countingStore struct {
