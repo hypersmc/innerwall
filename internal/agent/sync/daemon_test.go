@@ -636,19 +636,26 @@ func (s *countingStore) Apply(ctx context.Context, p *innerwallv1.WorkloadPolicy
 	return s.PolicyStore.Apply(ctx, p)
 }
 
-// stateFiles reads the durable files the nftables store writes: the
-// policy file and the mark allocation.
-func stateFiles(t *testing.T, dir string) [2][]byte {
+// durable is what the nftables store holds on disk: the policy file and
+// the mark allocation, byte for byte.
+type durable struct{ policy, marks []byte }
+
+func (d durable) equal(o durable) bool {
+	return bytes.Equal(d.policy, o.policy) && bytes.Equal(d.marks, o.marks)
+}
+
+// stateFiles reads the durable files the nftables store writes.
+func stateFiles(t *testing.T, dir string) durable {
 	t.Helper()
-	var out [2][]byte
-	for i, path := range []string{enforce.PolicyPath(dir), nft.MarksPath(dir)} {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[i] = b
+	policy, err := os.ReadFile(enforce.PolicyPath(dir)) //nolint:gosec // test fixture
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out
+	marks, err := os.ReadFile(nft.MarksPath(dir)) //nolint:gosec // test fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	return durable{policy: policy, marks: marks}
 }
 
 // installedOverNft runs a daemon over the nftables store in a fresh state
@@ -722,7 +729,7 @@ func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
 				}
 				want++
 			}
-			if got := stateFiles(t, dir); !bytes.Equal(got[0], before[0]) || !bytes.Equal(got[1], before[1]) {
+			if !stateFiles(t, dir).equal(before) {
 				t.Fatal("the durable state changed on a refused stream")
 			}
 			if k.applies.Load() != kernelBefore || store.applies.Load() != appliesBefore {
@@ -765,7 +772,7 @@ func TestUnknownRequiredFeatureRefusedBeforeAnyChange(t *testing.T) {
 	if k.applies.Load() != kernelBefore {
 		t.Fatalf("kernel transactions %d -> %d for an incompatible update", kernelBefore, k.applies.Load())
 	}
-	if got := stateFiles(t, dir); !bytes.Equal(got[0], before[0]) || !bytes.Equal(got[1], before[1]) {
+	if !stateFiles(t, dir).equal(before) {
 		t.Fatal("the durable state changed for an incompatible update")
 	}
 	if cur := store.Current(); !rendered.Equal(cur, v1) {
