@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
+	"strings"
 	stdsync "sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
+	"github.com/innerwall-dev/innerwall/internal/contract"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
@@ -28,6 +31,13 @@ var ErrReenrollRequired = errors.New("sync: control plane directed re-enrollment
 // agent to reconnect immediately.
 var ErrReconnectDirected = errors.New("sync: reconnect directed")
 
+// ErrContractVersion ends a stream whose HelloAck announces a contract
+// version other than this agent's, or none. Nothing from such a stream is
+// applied: the agent keeps enforcing what it holds (ADR-0011) and redials
+// with its ordinary backoff, which the refusal does not reset, until both
+// ends speak the same version (ADR-0024 decision 14).
+var ErrContractVersion = errors.New("sync: the control plane speaks another contract version")
+
 // Dialer opens a connection to the control plane. The default dials gRPC
 // over the holder's TLS configuration; tests substitute a loopback.
 type Dialer func(ctx context.Context, server string, holder *credential.Holder) (innerwallv1.AgentServiceClient, io.Closer, error)
@@ -40,9 +50,15 @@ type Config struct {
 	Holder *credential.Holder
 	// Store receives each complete policy.
 	Store enforce.PolicyStore
-	// AgentVersion and Capabilities are reported in Hello.
+	// AgentVersion and Capabilities are reported in Hello. Capabilities
+	// are informational and gate nothing (ADR-0024 decision 14).
 	AgentVersion string
 	Capabilities []string
+	// Features are the required features this agent implements, by name.
+	// A policy update naming one outside them is refused before anything
+	// durable or in the kernel changes (ADR-0024 decision 14). No feature
+	// exists in this release, so the agent leaves it empty.
+	Features []string
 	// Facts and ListeningServices are collected for Hello and for every
 	// inventory report. Either may be nil.
 	Facts             func() *innerwallv1.HostFacts
@@ -233,6 +249,7 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 		Agent:                &innerwallv1.AgentInfo{Version: d.cfg.AgentVersion, Capabilities: d.cfg.Capabilities},
 		AppliedPolicyVersion: applied,
 		Facts:                facts,
+		ContractVersion:      contract.Version,
 	}}}); err != nil {
 		return fmt.Errorf("sync: sending hello: %w", err)
 	}
@@ -268,6 +285,13 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 		ack := in.msg.GetHelloAck()
 		if ack == nil {
 			return fmt.Errorf("sync: expected HelloAck, got %T", in.msg.GetMsg())
+		}
+		if got := ack.GetContractVersion(); got != contract.Version {
+			// Returned before the stream counts as established, so the
+			// backoff that follows is not reset.
+			d.log.Error("sync: the control plane speaks another contract version; applying nothing from this stream, keeping the enforced policy, and redialing with backoff",
+				"control_plane_contract_version", got, "agent_contract_version", contract.Version)
+			return fmt.Errorf("%w: it announced version %d and this agent speaks version %d", ErrContractVersion, got, contract.Version)
 		}
 		cfg = ack.GetConfig()
 	}
@@ -400,9 +424,12 @@ func (d *Daemon) handle(ctx context.Context, out *sender, msg *innerwallv1.SyncR
 }
 
 // applyUpdate turns an update into the next complete policy, installs it
-// atomically, and acknowledges. A delta that does not apply to the current
-// version, or a store that refuses the policy, is acknowledged FAILED with
-// the reason, and the installed policy is untouched.
+// atomically, and acknowledges. An update naming a required feature this
+// agent does not know is acknowledged INCOMPATIBLE with the names, before
+// the store is asked for anything, so nothing durable or in the kernel
+// changes. A delta that does not apply to the current version, or a store
+// that refuses the policy, is acknowledged FAILED with the reason. Either
+// way the installed policy is untouched.
 func (d *Daemon) applyUpdate(ctx context.Context, out *sender, update *innerwallv1.PolicyUpdate) error {
 	current := d.cfg.Store.Current()
 	if current == nil {
@@ -417,14 +444,25 @@ func (d *Daemon) applyUpdate(ctx context.Context, out *sender, update *innerwall
 	switch u := update.GetUpdate().(type) {
 	case *innerwallv1.PolicyUpdate_Snapshot:
 		kind = "snapshot"
-		next = rendered.Canonical(u.Snapshot.GetPolicy())
-		version = next.GetVersion()
+		version = u.Snapshot.GetPolicy().GetVersion()
 	case *innerwallv1.PolicyUpdate_Delta:
 		kind = "delta"
 		version = u.Delta.GetToVersion()
-		next, err = rendered.Apply(current, u.Delta)
 	default:
 		return errors.New("sync: policy update carries neither snapshot nor delta")
+	}
+	if unknown := d.unknownFeatures(update.GetRequiredFeatures()); len(unknown) > 0 {
+		d.log.Error("policy update refused as incompatible: it requires features this agent does not know; nothing changed, staying on the installed version",
+			"kind", kind, "version", version, "current_version", current.GetVersion(), "unknown_features", unknown)
+		return out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_PolicyAck{PolicyAck: &innerwallv1.PolicyAck{
+			Version: version, Status: innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE, ErrorDetail: strings.Join(unknown, ","),
+		}}})
+	}
+	switch u := update.GetUpdate().(type) {
+	case *innerwallv1.PolicyUpdate_Snapshot:
+		next = rendered.Canonical(u.Snapshot.GetPolicy())
+	case *innerwallv1.PolicyUpdate_Delta:
+		next, err = rendered.Apply(current, u.Delta)
 	}
 	if err == nil {
 		err = d.cfg.Store.Apply(ctx, next)
@@ -445,4 +483,16 @@ func (d *Daemon) applyUpdate(ctx context.Context, out *sender, update *innerwall
 	return out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_PolicyAck{PolicyAck: &innerwallv1.PolicyAck{
 		Version: version, Status: innerwallv1.AckStatus_ACK_STATUS_APPLIED,
 	}}})
+}
+
+// unknownFeatures returns the names in required that this agent does not
+// implement, each once, in the order the update names them.
+func (d *Daemon) unknownFeatures(required []string) []string {
+	var unknown []string
+	for _, f := range required {
+		if !slices.Contains(d.cfg.Features, f) && !slices.Contains(unknown, f) {
+			unknown = append(unknown, f)
+		}
+	}
+	return unknown
 }

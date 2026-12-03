@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
+	"github.com/innerwall-dev/innerwall/internal/contract"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
@@ -96,8 +98,17 @@ func (c *conn) expectAck(t *testing.T, version uint64, st innerwallv1.AckStatus)
 	}
 }
 
+// helloAck is a HelloAck from a control plane of this release.
 func helloAck(hb, inv uint32) *innerwallv1.SyncResponse {
-	return &innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{Config: &innerwallv1.SyncConfig{HeartbeatIntervalSeconds: hb, InventoryReportIntervalSeconds: inv}}}}
+	return helloAckAt(contract.Version, hb, inv)
+}
+
+// helloAckAt is a HelloAck announcing contract version v; zero is the
+// HelloAck of a control plane that announces none.
+func helloAckAt(v, hb, inv uint32) *innerwallv1.SyncResponse {
+	return &innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{
+		Config: &innerwallv1.SyncConfig{HeartbeatIntervalSeconds: hb, InventoryReportIntervalSeconds: inv}, ContractVersion: v,
+	}}}
 }
 
 func snapshot(p *innerwallv1.WorkloadPolicy) *innerwallv1.SyncResponse {
@@ -601,4 +612,180 @@ func TestAuthenticConnectionDropUsesBackoffWithJitter(t *testing.T) {
 	c2 := <-srv.conns
 	c2.expect(t)
 	c2.send(t, helloAck(0, 0))
+}
+
+// countingKernel is an nft runner that accepts every script and counts
+// the transactions it was handed.
+type countingKernel struct{ applies atomic.Int32 }
+
+func (k *countingKernel) Apply(context.Context, string) error {
+	k.applies.Add(1)
+	return nil
+}
+func (*countingKernel) List(context.Context, string) (string, error) { return "", nil }
+func (*countingKernel) Tables(context.Context) ([]string, error)     { return nil, nil }
+func (*countingKernel) Inspect(context.Context, string) (nft.Installed, error) {
+	return nft.Installed{}, nil
+}
+
+// countingStore counts the policies the daemon asks its store to install.
+type countingStore struct {
+	enforce.PolicyStore
+	applies atomic.Int32
+}
+
+func (s *countingStore) Apply(ctx context.Context, p *innerwallv1.WorkloadPolicy) error {
+	s.applies.Add(1)
+	return s.PolicyStore.Apply(ctx, p)
+}
+
+// durable is what the nftables store holds on disk: the policy file and
+// the mark allocation, byte for byte.
+type durable struct{ policy, marks []byte }
+
+func (d durable) equal(o durable) bool {
+	return bytes.Equal(d.policy, o.policy) && bytes.Equal(d.marks, o.marks)
+}
+
+// stateFiles reads the durable files the nftables store writes.
+func stateFiles(t *testing.T, dir string) durable {
+	t.Helper()
+	policy, err := os.ReadFile(enforce.PolicyPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks, err := os.ReadFile(nft.MarksPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return durable{policy: policy, marks: marks}
+}
+
+// installedOverNft runs a daemon over the nftables store in a fresh state
+// directory, connects it, and has it apply v1 on a stream of this release,
+// so the policy file, the mark allocation and the kernel all hold v1.
+func installedOverNft(t *testing.T, cfg agentsync.Config) (srv *fakeServer, c *conn, dir string, k *countingKernel, store *countingStore) {
+	t.Helper()
+	srv, dial := startServer(t)
+	dir = t.TempDir()
+	k = &countingKernel{}
+	store = &countingStore{PolicyStore: nft.New(nft.Config{Runner: k, StateDir: dir})}
+	cfg.Dial, cfg.Store = dial, store
+	runDaemon(t, cfg)
+	c = <-srv.conns
+	if hello := c.expect(t).GetHello(); hello.GetContractVersion() != contract.Version {
+		t.Fatalf("hello contract version = %d, want %d", hello.GetContractVersion(), contract.Version)
+	}
+	c.send(t, helloAck(0, 0))
+	c.send(t, snapshot(policy(1, rule("a/tcp", "10.0.0.1/32"))))
+	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
+	return srv, c, dir, k, store
+}
+
+// TestHelloAckContractVersionMismatchAppliesNothing: a HelloAck that
+// announces no contract version, or another one, ends the stream before
+// anything on it is applied. The snapshot the control plane pipelined
+// behind it is neither installed nor acknowledged, the policy file, the
+// mark allocation and the kernel keep what they held, and the daemon
+// redials with backoff that the refusal does not reset (ADR-0024
+// decision 14, ADR-0011).
+func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version uint32
+	}{{"missing", contract.Unannounced}, {"different", contract.Version + 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			reconnects := make(chan int, 16)
+			srv, c, dir, k, store := installedOverNft(t, agentsync.Config{
+				BackoffBase: time.Millisecond, BackoffCap: 20 * time.Millisecond,
+				OnReconnect: func(attempt int, _ time.Duration) { reconnects <- attempt },
+			})
+			before, kernelBefore, appliesBefore := stateFiles(t, dir), k.applies.Load(), store.applies.Load()
+
+			// The established stream drops: the first retry is attempt 1.
+			c.close()
+			want := 1
+			for range 2 {
+				select {
+				case got := <-reconnects:
+					if got != want {
+						t.Fatalf("reconnect attempt = %d, want %d: a refused HelloAck must not reset the backoff", got, want)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("no reconnect attempt %d", want)
+				}
+				next := <-srv.conns
+				if next.expect(t).GetHello() == nil {
+					t.Fatal("expected Hello on the redialed stream")
+				}
+				next.send(t, helloAckAt(tc.version, 0, 0))
+				// Pipelined behind it, as a control plane sends it; the daemon
+				// may already have ended the stream, so a failed send is fine.
+				_ = next.stream.Send(snapshot(policy(2, rule("a/tcp", "10.0.0.9/32"))))
+				// The daemon ends the stream without a word on it.
+				select {
+				case m := <-next.in:
+					t.Fatalf("agent sent %v on a stream whose contract version is not its own", m)
+				case <-next.closed:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the daemon kept the refused stream open")
+				}
+				want++
+			}
+			if !stateFiles(t, dir).equal(before) {
+				t.Fatal("the durable state changed on a refused stream")
+			}
+			if k.applies.Load() != kernelBefore || store.applies.Load() != appliesBefore {
+				t.Fatalf("kernel transactions %d -> %d, store applies %d -> %d on a refused stream", kernelBefore, k.applies.Load(), appliesBefore, store.applies.Load())
+			}
+			if cur := store.Current(); cur.GetVersion() != 1 {
+				t.Fatalf("installed version = %d, want 1", cur.GetVersion())
+			}
+		})
+	}
+}
+
+// TestUnknownRequiredFeatureRefusedBeforeAnyChange: an update naming a
+// required feature the agent does not know, snapshot or delta, is
+// acknowledged INCOMPATIBLE with the unknown names, and the store is never
+// asked to install it: the policy file, the mark allocation and the kernel
+// are untouched. A feature the agent knows passes the guard (ADR-0024
+// decision 14).
+func TestUnknownRequiredFeatureRefusedBeforeAnyChange(t *testing.T) {
+	_, c, dir, k, store := installedOverNft(t, agentsync.Config{Features: []string{"known"}})
+	before, kernelBefore, appliesBefore := stateFiles(t, dir), k.applies.Load(), store.applies.Load()
+	v1 := store.Current()
+	v2 := policy(2, rule("a/tcp", "10.0.0.9/32"))
+
+	withFeatures := func(m *innerwallv1.SyncResponse, features ...string) *innerwallv1.SyncResponse {
+		m.GetPolicyUpdate().RequiredFeatures = features
+		return m
+	}
+	c.send(t, withFeatures(delta(rendered.Delta(v1, v2)), "known", "future-a", "future-b", "future-a"))
+	if ack := c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE); ack.GetErrorDetail() != "future-a,future-b" {
+		t.Fatalf("detail = %q, want the unknown names", ack.GetErrorDetail())
+	}
+	c.send(t, withFeatures(snapshot(policy(3, rule("b/tcp", "10.0.0.7/32"))), "future-a"))
+	if ack := c.expectAck(t, 3, innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE); ack.GetErrorDetail() != "future-a" {
+		t.Fatalf("detail = %q", ack.GetErrorDetail())
+	}
+	if store.applies.Load() != appliesBefore {
+		t.Fatalf("the store was asked to install an incompatible update (%d applies, want %d)", store.applies.Load(), appliesBefore)
+	}
+	if k.applies.Load() != kernelBefore {
+		t.Fatalf("kernel transactions %d -> %d for an incompatible update", kernelBefore, k.applies.Load())
+	}
+	if !stateFiles(t, dir).equal(before) {
+		t.Fatal("the durable state changed for an incompatible update")
+	}
+	if cur := store.Current(); !rendered.Equal(cur, v1) {
+		t.Fatalf("installed = %v, want v1", cur)
+	}
+
+	// A known feature alone is no obstacle.
+	c.send(t, withFeatures(snapshot(v2), "known"))
+	c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
+	if cur := store.Current(); !rendered.Equal(cur, v2) {
+		t.Fatalf("installed = %v, want v2", cur)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
+	"github.com/innerwall-dev/innerwall/internal/registry"
 )
 
 // The names the command line and the operator surface both speak for the
@@ -45,6 +46,28 @@ func ParseSyncState(s string) (innerwallv1.SyncState, error) {
 // SyncStateName is the inverse of ParseSyncState.
 func SyncStateName(s innerwallv1.SyncState) string {
 	return strings.ToLower(strings.TrimPrefix(s.String(), "SYNC_STATE_"))
+}
+
+// The sync refusals as the surface names them.
+const (
+	// RefusalContractVersion names a stream refused for its contract
+	// version.
+	RefusalContractVersion = "contract-version"
+	// RefusalIncompatiblePolicy names a policy update the agent refused
+	// as incompatible.
+	RefusalIncompatiblePolicy = "incompatible-policy"
+)
+
+// RefusalName is a sync refusal's kind as the surface names it.
+func RefusalName(k registry.RefusalKind) string {
+	switch k {
+	case registry.RefusalContractVersion:
+		return RefusalContractVersion
+	case registry.RefusalIncompatible:
+		return RefusalIncompatiblePolicy
+	default:
+		return "unknown"
+	}
 }
 
 // OwnedTableStateName is the owned table's state as the surface and the

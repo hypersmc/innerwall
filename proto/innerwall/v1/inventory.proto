@@ -95,7 +95,9 @@ enum SyncState {
   SYNC_STATE_SYNCED = 1;
   // A newer rendered version exists that the agent has not yet acknowledged.
   SYNC_STATE_PENDING = 2;
-  // The agent reported a failed apply and remains on its last good version.
+  // The agent reported a failed apply, or synchronization or a policy update
+  // was refused (ADR-0024 decision 14); the agent remains on its last good
+  // version.
   SYNC_STATE_DEGRADED = 3;
   // No live sync stream for this workload.
   SYNC_STATE_OFFLINE = 4;

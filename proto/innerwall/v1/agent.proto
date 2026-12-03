@@ -29,9 +29,11 @@ service EnrollmentService {
 service AgentService {
   // The desired-state sync stream. Lifecycle:
   //   1. Agent connects and sends Hello (agent info, host facts, last
-  //      applied policy version — 0 if none).
-  //   2. Server replies HelloAck (sync configuration), then unconditionally
-  //      sends a PolicySnapshot. Deltas are only ever sent within a live
+  //      applied policy version — 0 if none, contract version).
+  //   2. Server checks the contract version and ends the stream with a
+  //      refusal naming both versions when it is not its own. Otherwise it
+  //      replies HelloAck (sync configuration, contract version), then
+  //      unconditionally sends a PolicySnapshot. Deltas are only ever sent within a live
   //      stream, after the snapshot; reconnection always restarts from a
   //      snapshot. This trades a few kilobytes on reconnect for the
   //      elimination of cross-session divergence as a failure class.
@@ -39,7 +41,8 @@ service AgentService {
   //      applies updates strictly in order and acks each one. Apply is
   //      atomic: on failure the agent remains on its last good version and
   //      acks FAILED, and the server's recovery move is a fresh snapshot,
-  //      never a retried delta.
+  //      never a retried delta. An update naming a feature the agent does
+  //      not know is acked INCOMPATIBLE and answered with nothing.
   // Low-volume control traffic only. Flow telemetry is deliberately a
   // separate RPC so that reporting volume can never head-of-line-block a
   // policy update.
@@ -126,11 +129,22 @@ message Hello {
   // regardless of this value.
   uint64 applied_policy_version = 2;
   HostFacts facts = 3;
+  // The wire contract version this agent speaks. Zero, which is what an
+  // agent that predates the field sends, is a version no release speaks.
+  // The control plane reads it before it sends any policy and refuses the
+  // stream, naming both versions, when it is not its own: the two ends
+  // synchronize only at the same contract version (ADR-0024 decision 14).
+  uint32 contract_version = 4;
 }
 
 // First server message on every stream.
 message HelloAck {
   SyncConfig config = 1;
+  // The wire contract version this control plane speaks, zero from one
+  // that predates the field. An agent that receives a version other than
+  // its own applies nothing from the stream, keeps enforcing what it
+  // holds, and redials with its backoff (ADR-0024 decision 14).
+  uint32 contract_version = 2;
 }
 
 // Server-assigned operating parameters. Centralizing these means fleet-wide
@@ -147,6 +161,12 @@ message PolicyUpdate {
     PolicySnapshot snapshot = 1;
     PolicyDelta delta = 2;
   }
+  // The features the policy this update produces depends on, by name. An
+  // agent that does not know every one refuses the update before it changes
+  // anything durable or in the kernel, keeps what it holds, and acknowledges
+  // INCOMPATIBLE (ADR-0024 decision 14). Empty means the policy depends on
+  // nothing beyond the contract version.
+  repeated string required_features = 3;
 }
 
 enum AckStatus {
@@ -157,13 +177,21 @@ enum AckStatus {
   // Partial application is not representable by design: a version number is
   // only meaningful if it describes the complete installed state.
   ACK_STATUS_FAILED = 2;
+  // The update names a required feature the agent does not know. Nothing was
+  // changed, durable or in the kernel; the agent remains on its previous
+  // version. Unlike FAILED this is permanent for the update, so the control
+  // plane does not answer it with a snapshot, which would be refused again
+  // (ADR-0024 decision 14).
+  ACK_STATUS_INCOMPATIBLE = 3;
 }
 
 message PolicyAck {
   // The to-version of the update being acknowledged.
   uint64 version = 1;
   AckStatus status = 2;
-  // Populated when status is FAILED.
+  // Populated when status is FAILED, with the reason. When status is
+  // INCOMPATIBLE it is the unknown feature names, comma-separated and
+  // nothing else.
   string error_detail = 3;
 }
 

@@ -144,7 +144,9 @@ const (
 	SyncState_SYNC_STATE_SYNCED SyncState = 1
 	// A newer rendered version exists that the agent has not yet acknowledged.
 	SyncState_SYNC_STATE_PENDING SyncState = 2
-	// The agent reported a failed apply and remains on its last good version.
+	// The agent reported a failed apply, or synchronization or a policy update
+	// was refused (ADR-0024 decision 14); the agent remains on its last good
+	// version.
 	SyncState_SYNC_STATE_DEGRADED SyncState = 3
 	// No live sync stream for this workload.
 	SyncState_SYNC_STATE_OFFLINE SyncState = 4

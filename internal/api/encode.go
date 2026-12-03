@@ -293,6 +293,34 @@ type syncJSON struct {
 	// acknowledged an applied version and last reported a failed apply.
 	LastAckedAt       *string `json:"last_acked_at"`
 	LastApplyFailedAt *string `json:"last_apply_failed_at"`
+	// Refusal is the refusal that stands between the workload and its
+	// policy, or null.
+	Refusal *refusalJSON `json:"refusal"`
+}
+
+// refusalJSON is a sync refusal: both contract versions for a contract
+// version refusal, the unknown feature names for an incompatible policy.
+type refusalJSON struct {
+	Kind                        string   `json:"kind"`
+	At                          string   `json:"at"`
+	AgentContractVersion        *uint32  `json:"agent_contract_version"`
+	ControlPlaneContractVersion *uint32  `json:"control_plane_contract_version"`
+	Features                    []string `json:"features"`
+}
+
+func refusal(r *registry.SyncRefusal) *refusalJSON {
+	if r == nil {
+		return nil
+	}
+	out := &refusalJSON{Kind: readmodel.RefusalName(r.Kind), At: timestamp(r.At), Features: r.Features}
+	if out.Features == nil {
+		out.Features = []string{}
+	}
+	if r.Kind == registry.RefusalContractVersion {
+		agent, cp := r.AgentContract, r.ControlPlaneContract
+		out.AgentContractVersion, out.ControlPlaneContractVersion = &agent, &cp
+	}
+	return out
 }
 
 type credentialJSON struct {
@@ -371,7 +399,7 @@ func workloadJSON(w *readmodel.Workload) workloadResponse {
 		ListeningServices: make([]listeningServiceJSON, 0, len(w.ListeningServices)),
 		Sync: syncJSON{State: readmodel.SyncStateName(w.Sync.State), AppliedVersion: w.Sync.AppliedVersion, LatestVersion: w.Sync.LatestVersion,
 			LatestRenderedAt: optionalTimestamp(w.Sync.LatestRenderedAt), Error: w.Sync.Error, LastSnapshotSentAt: optionalTimestamp(w.Sync.LastSnapshotSentAt),
-			LastAckedAt: optionalTimestamp(w.Sync.LastAckedAt), LastApplyFailedAt: optionalTimestamp(w.Sync.LastApplyFailedAt)},
+			LastAckedAt: optionalTimestamp(w.Sync.LastAckedAt), LastApplyFailedAt: optionalTimestamp(w.Sync.LastApplyFailedAt), Refusal: refusal(w.Sync.Refusal)},
 		Health: healthJSON{
 			LastSeenAt:       optionalTimestamp(w.Health.LastSeenAt),
 			LastFlowReportAt: optionalTimestamp(w.Health.LastFlowReportAt),

@@ -18,7 +18,9 @@ An upgrade that keeps the database and the authority directory keeps everything:
 
 ## Order
 
-Upgrade the control plane first, then the agents. An older agent keeps working against a newer control plane; each release's notes in [CHANGELOG.md](../../CHANGELOG.md) say what it keeps doing and what works in full only once both ends are upgraded.
+Upgrade the control plane first, then the agents. Each release's notes in [CHANGELOG.md](../../CHANGELOG.md) say what an older agent keeps doing against a newer control plane and what works in full only once both ends are upgraded.
+
+A control plane and an agent of different contract versions do not synchronize. Each end announces its contract version when a sync stream opens, the version changes only in a release that breaks the wire, and the control plane refuses an agent of another version before it sends any policy: the workload reads degraded with the refusal and both versions, and the agent logs it. An agent that is refused keeps enforcing the policy it holds and keeps retrying with its backoff, so the host stays enforced through the gap; once its binary is replaced with the control plane's release, its next stream is served.
 
 ## The control plane
 

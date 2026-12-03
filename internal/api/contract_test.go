@@ -5,12 +5,14 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/innerwall-dev/innerwall/internal/api"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
+	"github.com/innerwall-dev/innerwall/internal/registry"
 )
 
 // contract is the hand-authored operator surface contract, as far as
@@ -245,5 +247,78 @@ func TestContractDeclaresTheOriginGuard(t *testing.T) {
 				t.Errorf("%s %s declares no 403 for the origin guard", strings.ToUpper(method), path)
 			}
 		}
+	}
+}
+
+// TestWorkloadReadShowsSyncRefusal: the workload read carries the refusal
+// that stands between a workload and its policy (ADR-0024 decision 14): a
+// contract version refusal with both versions, an incompatible policy with
+// the unknown feature names, each with its instant, and null when none
+// stands. The keys written are the keys the contract requires.
+func TestWorkloadReadShowsSyncRefusal(t *testing.T) {
+	s := newReadSurface(t)
+	at := time.Date(2026, 9, 13, 11, 50, 0, 0, time.UTC)
+	for i := range s.fx.store.Workloads {
+		w := &s.fx.store.Workloads[i].Workload
+		switch w.ID {
+		case s.fx.db:
+			w.Refusal = &registry.SyncRefusal{Kind: registry.RefusalContractVersion, At: at, AgentContract: 0, ControlPlaneContract: 1, Features: []string{}}
+		case s.fx.web:
+			w.Refusal = &registry.SyncRefusal{Kind: registry.RefusalIncompatible, At: at, Features: []string{"future-a", "future-b"}}
+		}
+	}
+	_, db := s.get(t, "/api/v1/workloads/"+s.fx.db.String())
+	r, _ := field(db, "sync.refusal").(map[string]any)
+	if r == nil || r["kind"] != "contract-version" || r["at"] != "2026-09-13T11:50:00Z" || r["agent_contract_version"] != float64(0) || r["control_plane_contract_version"] != float64(1) || len(r["features"].([]any)) != 0 {
+		t.Fatalf("db-1 refusal = %v", field(db, "sync"))
+	}
+	_, web := s.get(t, "/api/v1/workloads/"+s.fx.web.String())
+	w, _ := field(web, "sync.refusal").(map[string]any)
+	if w == nil || w["kind"] != "incompatible-policy" || w["at"] != "2026-09-13T11:50:00Z" || !hasNull(w, "agent_contract_version") || !hasNull(w, "control_plane_contract_version") ||
+		field(web, "sync.refusal.features.0") != "future-a" || field(web, "sync.refusal.features.1") != "future-b" {
+		t.Fatalf("web-1 refusal = %v", field(web, "sync"))
+	}
+
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				Workload struct {
+					Properties struct {
+						Sync struct {
+							Required   []string `yaml:"required"`
+							Properties struct {
+								Refusal struct {
+									Required []string `yaml:"required"`
+								} `yaml:"refusal"`
+							} `yaml:"properties"`
+						} `yaml:"sync"`
+					} `yaml:"properties"`
+				} `yaml:"Workload"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	raw, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for what, pair := range map[string][2][]string{
+		"sync":         {doc.Components.Schemas.Workload.Properties.Sync.Required, keys(db["sync"].(map[string]any))},
+		"sync.refusal": {doc.Components.Schemas.Workload.Properties.Sync.Properties.Refusal.Required, keys(r)},
+	} {
+		documented := append([]string(nil), pair[0]...)
+		sort.Strings(documented)
+		if strings.Join(documented, "|") != strings.Join(pair[1], "|") {
+			t.Errorf("%s required = %v, encoded = %v", what, documented, pair[1])
+		}
+	}
+
+	// None standing reads as null.
+	s.fx.store.Workloads[0].Refusal, s.fx.store.Workloads[1].Refusal = nil, nil
+	_, db = s.get(t, "/api/v1/workloads/"+s.fx.db.String())
+	if !hasNull(db["sync"].(map[string]any), "refusal") {
+		t.Fatalf("db-1 sync = %v", db["sync"])
 	}
 }

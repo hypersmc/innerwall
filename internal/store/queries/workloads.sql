@@ -169,11 +169,17 @@ WHERE id = $1;
 -- The open of a sync stream, once the serving replica has registered it:
 -- the stream's state and the random id the replica gave it (migration
 -- 00019), in one statement, so a stream registering replaces the id
--- atomically. Nothing else writes sync_stream_id.
+-- atomically. Nothing else writes sync_stream_id. A stream opens only at a
+-- matching contract version, so it resolves a contract version refusal
+-- (migration 00021); an incompatible policy stands until an APPLIED
+-- acknowledgement.
 -- name: RecordWorkloadStreamOpen :execrows
 UPDATE workloads
 SET sync_state = sqlc.arg(sync_state), sync_error = '', last_seen_at = sqlc.arg(last_seen_at),
-    sync_stream_id = sqlc.arg(sync_stream_id)::uuid
+    sync_stream_id = sqlc.arg(sync_stream_id)::uuid,
+    sync_refusal = CASE WHEN sync_refusal = 1 THEN 0 ELSE sync_refusal END,
+    sync_refused_at = CASE WHEN sync_refusal = 1 THEN NULL ELSE sync_refused_at END,
+    sync_refused_agent_contract = NULL, sync_refused_control_plane_contract = NULL
 WHERE id = sqlc.arg(id);
 
 -- The offline mark of an ending sync stream, written only while the
@@ -192,12 +198,15 @@ WHERE id = sqlc.arg(id)
 -- An APPLIED acknowledgement: the version, the resulting state, and the
 -- instant. Nothing else writes last_acked_at (migration 00007). An apply
 -- that succeeded installed the owned table, so a table recorded absent is
--- present again (migration 00012).
+-- present again (migration 00012), and the agent took a policy, so no
+-- refusal stands (migration 00021).
 -- name: RecordWorkloadApplied :execrows
 UPDATE workloads
 SET applied_policy_version = $2, sync_state = $3, sync_error = '', last_seen_at = $4, last_acked_at = $4,
     owned_table_state = CASE WHEN owned_table_state = 2 THEN 1 ELSE owned_table_state END,
-    owned_table_absent_since = NULL
+    owned_table_absent_since = NULL,
+    sync_refusal = 0, sync_refused_at = NULL, sync_refused_agent_contract = NULL,
+    sync_refused_control_plane_contract = NULL, sync_refused_features = '{}'
 WHERE id = $1 AND retired_at IS NULL;
 
 -- A FAILED acknowledgement: the degraded state, the agent's detail, and the
@@ -207,6 +216,28 @@ WHERE id = $1 AND retired_at IS NULL;
 UPDATE workloads
 SET sync_state = $2, sync_error = $3, last_seen_at = $4, last_apply_failed_at = $4
 WHERE id = $1 AND retired_at IS NULL;
+
+-- A stream refused for its contract version (migration 00021): the
+-- degraded state, the refusal's detail, both versions, and the instant.
+-- name: RecordWorkloadContractRefused :execrows
+UPDATE workloads
+SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error), last_seen_at = sqlc.arg(refused_at),
+    sync_refusal = 1, sync_refused_at = sqlc.arg(refused_at),
+    sync_refused_agent_contract = sqlc.arg(agent_contract)::bigint,
+    sync_refused_control_plane_contract = sqlc.arg(control_plane_contract)::bigint,
+    sync_refused_features = '{}'
+WHERE id = sqlc.arg(id) AND retired_at IS NULL;
+
+-- An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
+-- the detail, the feature names the agent does not know, and the instant.
+-- It is not a failed apply and leaves last_apply_failed_at as it was.
+-- name: RecordWorkloadPolicyIncompatible :execrows
+UPDATE workloads
+SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error), last_seen_at = sqlc.arg(refused_at),
+    sync_refusal = 2, sync_refused_at = sqlc.arg(refused_at),
+    sync_refused_agent_contract = NULL, sync_refused_control_plane_contract = NULL,
+    sync_refused_features = sqlc.arg(features)::text[]
+WHERE id = sqlc.arg(id) AND retired_at IS NULL;
 
 -- name: RecordWorkloadHeartbeatSeen :execrows
 UPDATE workloads
@@ -248,6 +279,8 @@ SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at,
        w.late_renewal_at, w.late_renewal_expired_at, w.retired_at,
        w.presented_credential_serial, w.presented_credential_expires_at,
+       w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract,
+       w.sync_refused_control_plane_contract, w.sync_refused_features,
        w.sync_rank::integer AS sync_rank, w.seen_key::timestamptz AS seen_key,
        p.version AS latest_version, p.rendered_at AS latest_rendered_at
 FROM (

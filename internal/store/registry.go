@@ -93,6 +93,16 @@ func workloadFromRow(row *db.Workload, labels []registry.Label, addrs []netip.Ad
 	if row.PresentedCredentialSerial != nil && row.PresentedCredentialExpiresAt != nil {
 		w.PresentedCredential = &registry.PresentedCredential{Serial: *row.PresentedCredentialSerial, ExpiresAt: *row.PresentedCredentialExpiresAt}
 	}
+	if row.SyncRefusal != 0 && row.SyncRefusedAt != nil {
+		w.Refusal = &registry.SyncRefusal{Kind: registry.RefusalKind(row.SyncRefusal), At: *row.SyncRefusedAt, Features: row.SyncRefusedFeatures}
+		if w.Refusal.Features == nil {
+			w.Refusal.Features = []string{}
+		}
+		if row.SyncRefusedAgentContract.Valid && row.SyncRefusedControlPlaneContract.Valid {
+			w.Refusal.AgentContract = uint32(row.SyncRefusedAgentContract.Int64)               //nolint:gosec // written from a uint32
+			w.Refusal.ControlPlaneContract = uint32(row.SyncRefusedControlPlaneContract.Int64) //nolint:gosec // written from a uint32
+		}
+	}
 	if row.ClockSkewOffsetMs.Valid && row.ClockSkewObservedAt != nil {
 		w.ClockSkew = &registry.ClockSkew{Offset: time.Duration(row.ClockSkewOffsetMs.Int64) * time.Millisecond, ObservedAt: *row.ClockSkewObservedAt, Current: row.ClockSkewCurrent}
 	}
@@ -447,6 +457,38 @@ func (s *Store) RecordApplyFailed(ctx context.Context, id identity.WorkloadID, d
 	n, err := s.q.RecordWorkloadApplyFailed(ctx, db.RecordWorkloadApplyFailedParams{ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_DEGRADED), SyncError: detail, LastSeenAt: &now})
 	if err != nil {
 		return fmt.Errorf("store: recording failed apply: %w", err)
+	}
+	if n == 0 {
+		return absent(ctx, s.q, id)
+	}
+	return nil
+}
+
+// RecordContractRefused implements registry.Store.
+func (s *Store) RecordContractRefused(ctx context.Context, id identity.WorkloadID, agentContract, controlPlaneContract uint32, detail string, now time.Time) error {
+	n, err := s.q.RecordWorkloadContractRefused(ctx, db.RecordWorkloadContractRefusedParams{
+		ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_DEGRADED), SyncError: detail, RefusedAt: &now,
+		AgentContract: int64(agentContract), ControlPlaneContract: int64(controlPlaneContract),
+	})
+	if err != nil {
+		return fmt.Errorf("store: recording contract version refusal: %w", err)
+	}
+	if n == 0 {
+		return absent(ctx, s.q, id)
+	}
+	return nil
+}
+
+// RecordPolicyIncompatible implements registry.Store.
+func (s *Store) RecordPolicyIncompatible(ctx context.Context, id identity.WorkloadID, features []string, detail string, now time.Time) error {
+	if features == nil {
+		features = []string{}
+	}
+	n, err := s.q.RecordWorkloadPolicyIncompatible(ctx, db.RecordWorkloadPolicyIncompatibleParams{
+		ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_DEGRADED), SyncError: detail, RefusedAt: &now, Features: features,
+	})
+	if err != nil {
+		return fmt.Errorf("store: recording incompatible policy: %w", err)
 	}
 	if n == 0 {
 		return absent(ctx, s.q, id)

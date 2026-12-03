@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
+	"github.com/innerwall-dev/innerwall/internal/contract"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -97,6 +99,15 @@ type session struct {
 	// FAILED ack. Failed acks for versions at or below it are stale
 	// deltas that were already in flight and need no second snapshot.
 	recovery uint64
+	// incompatible is set once the agent refuses an update on this
+	// stream as incompatible, naming the version it refused. Sending
+	// again would be refused again (ADR-0024 decision 14), so nothing
+	// more is pushed on this stream: no recovery snapshot, no delta. The
+	// stream's next open sends the workload's snapshot once, as every
+	// open does. An APPLIED ack for a later version, from a snapshot
+	// already in flight, says the agent holds policy it took, and clears it.
+	incompatible        bool
+	incompatibleVersion uint64
 }
 
 // enqueue queues one message for the writer, preserving order under the
@@ -327,6 +338,13 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 		log.Error("recording agent", "error", err)
 		return status.Error(codes.Internal, "recording agent")
 	}
+	// The contract version is checked after the Hello is recorded, which
+	// is where a retired workload meets its opaque refusal first, and
+	// before anything else happens on the stream: no policy is ever sent
+	// at another version (ADR-0024 decision 14).
+	if announced := hello.GetContractVersion(); announced != contract.Version {
+		return s.refuseContract(ctx, log, id, announced, now)
+	}
 	factsChanged := false
 	if hello.GetFacts() != nil {
 		changed, err := s.registry.RecordFacts(ctx, id, hello.GetFacts(), now)
@@ -412,7 +430,7 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 		}
 	}()
 
-	sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{Config: s.syncConfig}}})
+	sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{Config: s.syncConfig, ContractVersion: contract.Version}}})
 
 	// Facts that changed the workload's addresses are a render trigger:
 	// its peers' policies resolve to those addresses. Rendering before the
@@ -494,6 +512,33 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 			return nil
 		}
 	}
+}
+
+// contractRefusal is the refusal a stream ends with when its agent
+// announces a contract version other than the control plane's. Unlike a
+// retired identity's refusal it names its reason and both versions: it is
+// for the party operating the agent, and what to do next, bring both ends
+// to one release, follows from it.
+func contractRefusal(announced uint32) string {
+	return fmt.Sprintf("contract version mismatch: the agent speaks contract version %d and the control plane speaks contract version %d; "+
+		"they synchronize only at the same version, so upgrade both to one release; the agent keeps enforcing the policy it holds", announced, contract.Version)
+}
+
+// refuseContract ends a stream whose Hello announced another contract
+// version, before it is registered and before anything is sent on it. The
+// refusal is recorded on the workload with both versions, so the operator
+// surface shows it, and logged. A write that finds the workload retired
+// ends the stream with the opaque refusal instead (ADR-0023).
+func (s *Server) refuseContract(ctx context.Context, log *slog.Logger, id identity.WorkloadID, announced uint32, now time.Time) error {
+	msg := contractRefusal(announced)
+	if err := s.registry.RecordContractRefused(ctx, id, announced, contract.Version, msg, now); err != nil {
+		if isRetired(err) {
+			return refuseRetired(log, err, "sync stream open")
+		}
+		log.Error("recording contract version refusal", "error", err)
+	}
+	log.Warn("sync stream refused: the agent speaks another contract version", "agent_contract_version", announced, "control_plane_contract_version", contract.Version)
+	return status.Error(codes.FailedPrecondition, msg)
 }
 
 // openFailed ends a stream whose open could not be recorded, before
@@ -648,12 +693,17 @@ func heartbeatUptime(seconds uint64) time.Duration {
 // workload to SYNCED when it names the tip of what was sent and PENDING
 // while more is in flight. FAILED records DEGRADED with the agent's
 // detail and answers with a fresh snapshot of the current version, never
-// a retried delta (ADR-0015).
+// a retried delta (ADR-0015). INCOMPATIBLE records the refusal with the
+// feature names, distinct from a failed apply, and answers with nothing:
+// the stream is sent nothing more (ADR-0024 decision 14).
 func (s *Server) handleAck(ctx context.Context, log *slog.Logger, sess *session, ack *innerwallv1.PolicyAck, now time.Time) error {
 	switch ack.GetStatus() {
 	case innerwallv1.AckStatus_ACK_STATUS_APPLIED:
 		sess.mu.Lock()
 		tip := sess.lastSent.GetVersion()
+		if sess.incompatible && ack.GetVersion() > sess.incompatibleVersion {
+			sess.incompatible = false
+		}
 		sess.mu.Unlock()
 		state := innerwallv1.SyncState_SYNC_STATE_PENDING
 		if ack.GetVersion() >= tip {
@@ -664,7 +714,29 @@ func (s *Server) handleAck(ctx context.Context, log *slog.Logger, sess *session,
 		}
 		log.Info("policy applied", "version", ack.GetVersion(), "state", state)
 		return nil
+	case innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE:
+		features := splitFeatures(ack.GetErrorDetail())
+		log.Error("policy refused by agent as incompatible: it names required features the agent does not know; sending nothing more on this stream",
+			"version", ack.GetVersion(), "unknown_features", features)
+		sess.mu.Lock()
+		sess.incompatible, sess.incompatibleVersion = true, ack.GetVersion()
+		sess.mu.Unlock()
+		if err := s.registry.RecordPolicyIncompatible(ctx, sess.id, features, incompatibleDetail(ack.GetVersion(), features), now); err != nil {
+			return s.writeFailed(log, err, "recording incompatible policy")
+		}
+		return nil
 	case innerwallv1.AckStatus_ACK_STATUS_FAILED:
+		sess.mu.Lock()
+		refused := sess.incompatible
+		sess.mu.Unlock()
+		if refused {
+			// A delta pipelined behind the refused update: the agent kept
+			// its previous version, so it holds no base for it. The
+			// failure is the refusal's consequence, which stands recorded,
+			// and a recovery snapshot would be refused in turn.
+			log.Info("failed ack after an incompatible refusal on this stream; not recording or resending", "version", ack.GetVersion(), "detail", ack.GetErrorDetail())
+			return nil
+		}
 		log.Error("policy apply failed on agent", "version", ack.GetVersion(), "detail", ack.GetErrorDetail())
 		if err := s.registry.RecordApplyFailed(ctx, sess.id, ack.GetErrorDetail(), now); err != nil {
 			return s.writeFailed(log, err, "recording failed apply")
@@ -682,10 +754,29 @@ func (s *Server) handleAck(ctx context.Context, log *slog.Logger, sess *session,
 		}
 		return s.sendRecoverySnapshot(ctx, log, sess)
 	case innerwallv1.AckStatus_ACK_STATUS_UNSPECIFIED:
-		return status.Error(codes.InvalidArgument, "ack status must be APPLIED or FAILED")
+		return status.Error(codes.InvalidArgument, "ack status must be APPLIED, FAILED or INCOMPATIBLE")
 	default:
 		return status.Error(codes.InvalidArgument, "unknown ack status")
 	}
+}
+
+// splitFeatures reads the feature names an INCOMPATIBLE ack carries in its
+// detail, comma-separated, skipping empty names.
+func splitFeatures(detail string) []string {
+	features := []string{}
+	for _, f := range strings.Split(detail, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			features = append(features, f)
+		}
+	}
+	return features
+}
+
+// incompatibleDetail is the sync detail recorded for an update the agent
+// refused as incompatible.
+func incompatibleDetail(version uint64, features []string) string {
+	return fmt.Sprintf("policy version %d refused by the agent as incompatible: it requires features the agent does not know (%s); "+
+		"the agent keeps enforcing the policy it holds, and nothing more is sent until its stream reopens", version, strings.Join(features, ", "))
 }
 
 // sendRecoverySnapshot answers a failed apply with the current persisted
@@ -838,6 +929,12 @@ func (s *Server) pushLatest(sess *session) {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if sess.incompatible {
+		// The agent refused this stream's policy; the next stream gets the
+		// snapshot.
+		log.Info("policy push withheld: the agent refused an update on this stream as incompatible", "refused_version", sess.incompatibleVersion, "latest_version", policy.GetVersion())
+		return
+	}
 	if sess.lastSent == nil || policy.GetVersion() <= sess.lastSent.GetVersion() {
 		return
 	}
