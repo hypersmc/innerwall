@@ -75,12 +75,19 @@ type Querier interface {
 	// The caller loops until a batch deletes nothing, so no single statement
 	// holds locks for the whole backlog (ADR-0019).
 	DeleteFlowWindowsBefore(ctx context.Context, arg DeleteFlowWindowsBeforeParams) (int64, error)
+	DeleteLabelSelectorIndexEntry(ctx context.Context, arg DeleteLabelSelectorIndexEntryParams) error
 	DeleteOperatorSession(ctx context.Context, idHash []byte) (int64, error)
+	DeletePeerSet(ctx context.Context, id string) error
+	DeletePeerSetMembers(ctx context.Context, setID string) error
+	DeleteRenderBasisAuthored(ctx context.Context, arg DeleteRenderBasisAuthoredParams) error
+	DeleteRenderBasisWorkload(ctx context.Context, workloadID uuid.UUID) error
 	DeleteRules(ctx context.Context, rulesetID uuid.UUID) error
 	DeleteRuleset(ctx context.Context, arg DeleteRulesetParams) (int64, error)
 	DeleteRulesetScopeMatches(ctx context.Context, rulesetID uuid.UUID) error
+	DeleteSegment(ctx context.Context, id string) error
 	DeleteService(ctx context.Context, arg DeleteServiceParams) (int64, error)
 	DeleteServiceEntries(ctx context.Context, serviceID uuid.UUID) error
+	DeleteTargetDesiredState(ctx context.Context, arg DeleteTargetDesiredStateParams) error
 	DeleteWorkloadAddresses(ctx context.Context, workloadID uuid.UUID) error
 	DeleteWorkloadLabels(ctx context.Context, workloadID uuid.UUID) error
 	DeleteWorkloadListeningServices(ctx context.Context, workloadID uuid.UUID) error
@@ -117,6 +124,9 @@ type Querier interface {
 	// touch flow_windows, flow_totals, and flow_gaps; every caller goes through
 	// the FlowStore interface in internal/flowstore.
 	InsertFlowWindows(ctx context.Context, arg []InsertFlowWindowsParams) (int64, error)
+	InsertLabelSelectorIndexEntry(ctx context.Context, arg InsertLabelSelectorIndexEntryParams) error
+	InsertPeerSetMembers(ctx context.Context, arg InsertPeerSetMembersParams) error
+	InsertSegment(ctx context.Context, arg InsertSegmentParams) error
 	ListAddressGroupCIDRs(ctx context.Context, addressGroupID uuid.UUID) ([]AddressGroupCidr, error)
 	ListAddressGroups(ctx context.Context) ([]AddressGroup, error)
 	ListAllAddressGroupCIDRs(ctx context.Context) ([]AddressGroupCidr, error)
@@ -143,13 +153,24 @@ type Querier interface {
 	// peer; a zero protocol means every service.
 	ListFlowWindowPage(ctx context.Context, arg ListFlowWindowPageParams) ([]FlowWindow, error)
 	ListFlowWindows(ctx context.Context, arg ListFlowWindowsParams) ([]FlowWindow, error)
+	ListLabelSelectorIndex(ctx context.Context) ([]ListLabelSelectorIndexRow, error)
 	ListModeChangeWorkloads(ctx context.Context, modeChangeID uuid.UUID) ([]ModeChangeWorkload, error)
 	ListOperatorTokens(ctx context.Context) ([]OperatorToken, error)
+	ListPeerSetMembers(ctx context.Context) ([]PeerSetMember, error)
+	// The effective-state structure the render maintains (ADR-0024 decisions
+	// 2, 3, 4, 10). The render reads it whole and writes back exactly the rows
+	// that changed, inside the transaction that holds the render lock.
+	ListPeerSets(ctx context.Context) ([]ListPeerSetsRow, error)
 	ListProvisioningTokenLabels(ctx context.Context, tokenID uuid.UUID) ([]ProvisioningTokenLabel, error)
 	ListProvisioningTokens(ctx context.Context) ([]ProvisioningToken, error)
+	ListRenderBasisAuthored(ctx context.Context) ([]RenderBasisAuthored, error)
+	ListRenderBasisWorkloads(ctx context.Context) ([]RenderBasisWorkload, error)
+	ListRenderCounters(ctx context.Context) ([]int64, error)
 	ListRulesets(ctx context.Context) ([]Ruleset, error)
+	ListSegments(ctx context.Context) ([]ListSegmentsRow, error)
 	ListServiceEntries(ctx context.Context, serviceID uuid.UUID) ([]ServiceEntry, error)
 	ListServices(ctx context.Context) ([]Service, error)
+	ListTargetDesiredStates(ctx context.Context) ([]ListTargetDesiredStatesRow, error)
 	ListWorkloadAddresses(ctx context.Context, workloadID uuid.UUID) ([]string, error)
 	ListWorkloadAddressesFor(ctx context.Context, workloadIds []uuid.UUID) ([]WorkloadAddress, error)
 	ListWorkloadLabels(ctx context.Context, workloadID uuid.UUID) ([]WorkloadLabel, error)
@@ -176,6 +197,11 @@ type Querier interface {
 	// runs most recently retired first through the same cursor.
 	ListWorkloadPage(ctx context.Context, arg ListWorkloadPageParams) ([]ListWorkloadPageRow, error)
 	ListWorkloadPolicies(ctx context.Context) ([]WorkloadPolicy, error)
+	ListWorkloadPoliciesOf(ctx context.Context, ids []uuid.UUID) ([]WorkloadPolicy, error)
+	// The adapter's reads of the per-workload rendered policy: the version of
+	// every persisted policy, and the policies of the workloads a render can
+	// have changed.
+	ListWorkloadPolicyVersions(ctx context.Context) ([]ListWorkloadPolicyVersionsRow, error)
 	// --- inventory and status (ADR-0018) ------------------------------------------
 	ListWorkloads(ctx context.Context) ([]Workload, error)
 	// --- retirement (ADR-0023) ----------------------------------------------------
@@ -309,6 +335,7 @@ type Querier interface {
 	// edges of the dependency map. Inbound only in this version, so the
 	// source is the peer and the destination is the workload.
 	RollupFlowsBySrcDst(ctx context.Context, arg RollupFlowsBySrcDstParams) ([]RollupFlowsBySrcDstRow, error)
+	SaveRenderCounters(ctx context.Context, setGeneration int64) error
 	SetOperator(ctx context.Context, arg SetOperatorParams) (Operator, error)
 	SetWorkloadMode(ctx context.Context, arg SetWorkloadModeParams) (int64, error)
 	SetWorkloadModes(ctx context.Context, arg SetWorkloadModesParams) (int64, error)
@@ -332,6 +359,10 @@ type Querier interface {
 	// for an unconditional write. Every write advances the version by one.
 	UpdateService(ctx context.Context, arg UpdateServiceParams) (int64, error)
 	UpsertFlowTotal(ctx context.Context, arg []UpsertFlowTotalParams) *UpsertFlowTotalBatchResults
+	UpsertPeerSet(ctx context.Context, arg UpsertPeerSetParams) error
+	UpsertRenderBasisAuthored(ctx context.Context, arg UpsertRenderBasisAuthoredParams) error
+	UpsertRenderBasisWorkload(ctx context.Context, arg UpsertRenderBasisWorkloadParams) error
+	UpsertTargetDesiredState(ctx context.Context, arg UpsertTargetDesiredStateParams) error
 	UpsertWorkloadPolicy(ctx context.Context, arg UpsertWorkloadPolicyParams) error
 }
 

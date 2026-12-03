@@ -78,6 +78,14 @@ type FlowWindow struct {
 	ProcessName     string
 }
 
+type LabelSelectorIndex struct {
+	Key          string
+	Value        string
+	SelectorKind int32
+	SelectorRef  string
+	RegionID     string
+}
+
 type ModeChange struct {
 	ID                 uuid.UUID
 	RegionID           string
@@ -123,6 +131,24 @@ type OperatorToken struct {
 	LastUsedAt  *time.Time
 }
 
+type PeerSet struct {
+	ID             string
+	RegionID       string
+	Kind           int32
+	Selector       []byte
+	AddressGroupID *uuid.UUID
+	Prefixes       []string
+	ObserverDomain string
+	ElementType    int32
+	Reach          int32
+	Generation     int64
+}
+
+type PeerSetMember struct {
+	SetID   string
+	Element string
+}
+
 type ProvisioningToken struct {
 	ID          uuid.UUID
 	RegionID    string
@@ -140,6 +166,25 @@ type ProvisioningTokenLabel struct {
 	TokenID uuid.UUID
 	Key     string
 	Value   string
+}
+
+type RenderBasisAuthored struct {
+	Kind   int32
+	ID     uuid.UUID
+	Digest string
+	Scope  []byte
+}
+
+type RenderBasisWorkload struct {
+	WorkloadID uuid.UUID
+	Labels     []byte
+	Addresses  []string
+	Mode       int32
+}
+
+type RenderCounter struct {
+	RegionID      string
+	SetGeneration int64
 }
 
 type Rule struct {
@@ -199,6 +244,12 @@ type RulesetScopeMatch struct {
 	Values    []string
 }
 
+type Segment struct {
+	ID       string
+	RegionID string
+	Content  string
+}
+
 type Service struct {
 	ID        uuid.UUID
 	RegionID  string
@@ -214,6 +265,17 @@ type ServiceEntry struct {
 	Protocol  int32
 	PortStart *int32
 	PortEnd   *int32
+}
+
+type TargetDesiredState struct {
+	WorkloadID uuid.UUID
+	Direction  int32
+	RegionID   string
+	Revision   int64
+	SegmentIds []string
+	Mode       int32
+	Barrier    []byte
+	RenderedAt time.Time
 }
 
 type Workload struct {

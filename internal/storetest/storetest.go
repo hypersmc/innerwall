@@ -31,7 +31,7 @@ const testLockKey = 0x1_4e4e_4552_5445
 // keys between them never order the work. It stays one literal statement,
 // reviewable as written (ADR-0006), and ResetTables reads the list back
 // out of it for the test that holds it to the migrated schema.
-const resetStatement = "TRUNCATE mode_change_workloads, mode_changes, operator_tokens, operator_sessions, operators, flow_gaps, flow_totals, flow_windows, workload_listening_services, workload_addresses, workload_policies, rule_service_entries, rule_service_refs, rule_peer_matches, rule_peers, rules, ruleset_scope_matches, rulesets, address_group_cidrs, address_groups, service_entries, services, workload_labels, workloads, provisioning_token_labels, provisioning_tokens"
+const resetStatement = "TRUNCATE render_counters, render_basis_authored, render_basis_workloads, label_selector_index, target_desired_states, segments, peer_set_members, peer_sets, mode_change_workloads, mode_changes, operator_tokens, operator_sessions, operators, flow_gaps, flow_totals, flow_windows, workload_listening_services, workload_addresses, workload_policies, rule_service_entries, rule_service_refs, rule_peer_matches, rule_peers, rules, ruleset_scope_matches, rulesets, address_group_cidrs, address_groups, service_entries, services, workload_labels, workloads, provisioning_token_labels, provisioning_tokens"
 
 // ResetTables returns the tables Reset empties, as its statement names
 // them. They must be every table the migrations create apart from goose's

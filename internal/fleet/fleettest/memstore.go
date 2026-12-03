@@ -57,6 +57,10 @@ type MemStore struct {
 	// lock released, so a test can land a write between that read and
 	// anything the caller reads after it.
 	AfterRulesetsRead func()
+
+	// effective is the render's persisted structure (sets, segments,
+	// desired state, label index), derived state that counts as no write.
+	effective *compiler.Effective
 }
 
 var (
@@ -154,6 +158,7 @@ type snapshot struct {
 	gaps      map[identity.WorkloadID][]flowstore.Gap
 	ended     []identity.WorkloadID
 	writes    int
+	effective *compiler.Effective
 }
 
 func (m *MemStore) snapshot() snapshot {
@@ -176,12 +181,15 @@ func (m *MemStore) snapshot() snapshot {
 	for id, p := range m.Policies {
 		s.policies[id] = rendered.Canonical(p)
 	}
+	if m.effective != nil {
+		s.effective = m.effective.Clone()
+	}
 	return s
 }
 
 func (m *MemStore) restore(s snapshot) {
 	m.Workloads, m.Services, m.AddressGroups, m.Rulesets, m.Policies, m.ModeChanges, m.Writes = s.workloads, s.services, s.groups, s.rulesets, s.policies, s.changes, s.writes
-	m.Gaps, m.Ended = s.gaps, s.ended
+	m.Gaps, m.Ended, m.effective = s.gaps, s.ended, s.effective
 }
 
 // --- policy.Store ------------------------------------------------------------
@@ -592,6 +600,48 @@ func (t *memTx) LoadPolicies(context.Context) (map[identity.WorkloadID]*innerwal
 	t.m.mu.Lock()
 	defer t.m.mu.Unlock()
 	return t.m.policies(), nil
+}
+
+// LoadEffective implements compiler.Tx.
+func (t *memTx) LoadEffective(context.Context) (*compiler.Effective, error) {
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	if t.m.effective == nil {
+		return compiler.NewEffective(), nil
+	}
+	return t.m.effective.Clone(), nil
+}
+
+// SaveEffective implements compiler.Tx.
+func (t *memTx) SaveEffective(_ context.Context, ch *compiler.EffectiveChange, _ time.Time) error {
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	t.m.effective = ch.Next.Clone()
+	return nil
+}
+
+// LoadPoliciesOf implements compiler.Tx.
+func (t *memTx) LoadPoliciesOf(_ context.Context, ids []identity.WorkloadID) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(ids))
+	for _, id := range ids {
+		if p, ok := t.m.Policies[id]; ok {
+			out[id] = rendered.Canonical(p)
+		}
+	}
+	return out, nil
+}
+
+// PolicyVersions implements compiler.Tx.
+func (t *memTx) PolicyVersions(context.Context) (map[identity.WorkloadID]uint64, error) {
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	out := make(map[identity.WorkloadID]uint64, len(t.m.Policies))
+	for id, p := range t.m.Policies {
+		out[id] = p.GetVersion()
+	}
+	return out, nil
 }
 
 // SavePolicy implements compiler.Tx.
