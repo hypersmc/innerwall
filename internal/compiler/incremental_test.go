@@ -167,7 +167,7 @@ func (e *estate) activeWorkload() *registry.Workload {
 }
 
 func newEstate(seed uint64) *estate {
-	e := &estate{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), in: &compiler.Inputs{}}
+	e := &estate{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), in: &compiler.Inputs{}} //nolint:gosec // reproducible test sequences, not secrecy
 	e.in.Services = []policy.Service{{ID: uuid.New(), Name: "svc", Entries: e.entries()}}
 	e.in.AddressGroups = []policy.AddressGroup{{ID: uuid.New(), Name: "grp", CIDRs: e.cidrs()}}
 	for range 6 {
