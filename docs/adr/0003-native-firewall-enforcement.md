@@ -1,4 +1,4 @@
-# ADR-0003: Enforce via native OS firewalls with an owned, atomically replaced ruleset
+# ADR-0003: Enforce via native OS firewalls with an owned table, changed atomically
 
 **Status:** Accepted
 
@@ -23,4 +23,4 @@ Enforcement could be built as a custom datapath (kernel module, packet-processin
 ## Amendments
 
 - **2026-09-13 (ADR-0020).** The core decision stands: the native host firewall, one owned table never mutated by or mutating other software, atomic application, conntrack first. The atomicity bullet is corrected in place to state the unit of atomicity precisely: a kernel transaction. A full apply replaces the table as a unit; a peer-only change updates the rule's named sets inside the owned table in one transaction, which is the high-churn path ADR-0015's rendered model was designed for. Both are all-or-nothing, and neither can leave a mixture of versions installed. ADR-0020 carries the enforcement design in full.
-- **2026-12-03 (ADR-0024).** The core decision stands: the native host firewall, one owned table never mutated by or mutating other software, atomic application, conntrack first. The unit that is replaced atomically is no longer the table. The atomicity bullet is corrected in place: every application is one kernel transaction that touches only what changes, and the owned table is built whole only when it is absent or of another layout (ADR-0024 decision 9); the versions N and N+1 the bullet named are gone with the per-workload version.
+- **2026-12-03 (ADR-0024).** The core decision stands: the native host firewall, one owned table never mutated by or mutating other software, atomic application, conntrack first. The unit that is replaced atomically is no longer the table. The atomicity bullet is corrected in place: every application is one kernel transaction that touches only what changes, and the owned table is built whole only when it is absent or of another layout (ADR-0024 decision 9); the versions N and N+1 the bullet named are gone with the per-workload version. The title is corrected from "Enforce via native OS firewalls with an owned, atomically replaced ruleset" to "Enforce via native OS firewalls with an owned table, changed atomically".
