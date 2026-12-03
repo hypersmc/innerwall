@@ -31,8 +31,9 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/identity"
 )
 
-// recordingRunner stands in for nft: it records every script and reports
-// the owned table present.
+// recordingRunner stands in for nft: it records every script, reports
+// the owned table present in the table list, and reads back no table of
+// the current layout, so every apply builds the table whole.
 type recordingRunner struct {
 	mu      sync.Mutex
 	scripts []string
@@ -49,6 +50,10 @@ func (r *recordingRunner) List(context.Context, string) (string, error) { return
 
 func (r *recordingRunner) Tables(context.Context) ([]string, error) {
 	return []string{nft.DefaultTable}, nil
+}
+
+func (r *recordingRunner) Inspect(context.Context, string) (nft.Installed, error) {
+	return nft.Installed{}, nil
 }
 
 func (r *recordingRunner) applied() []string {

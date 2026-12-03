@@ -30,15 +30,26 @@ func multiRule(mode innerwallv1.EnforcementMode) *innerwallv1.WorkloadPolicy {
 	}}
 }
 
-// render renders policy with a fresh allocation, which numbers rules in
-// canonical order from 1: the numbering every golden file pins.
-func render(t *testing.T, policy *innerwallv1.WorkloadPolicy, opts Options) string {
+// model models policy with a fresh allocation, which numbers rules in
+// canonical order from 1, and a fresh adapter, which starts every set at
+// generation 1: the numbering every golden file pins.
+func model(t *testing.T, policy *innerwallv1.WorkloadPolicy) *Inbound {
 	t.Helper()
 	marks, err := NewAllocator().Allocate(policy, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := Render(policy, marks, opts)
+	in, err := NewAdapter().Inbound(policy, marks, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+// render renders the full build of policy's model.
+func render(t *testing.T, policy *innerwallv1.WorkloadPolicy, opts Options) string {
+	t.Helper()
+	script, err := RenderFull(model(t, policy), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,25 +68,31 @@ func goldenCases() map[string]*innerwallv1.WorkloadPolicy {
 	}
 }
 
-// TestRenderGolden pins the exact script each policy shape renders to.
-// Run with -update to rewrite the files after a deliberate change.
+// golden compares got with the golden file name, or rewrites it with
+// -update.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name+".nft")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil { //nolint:gosec // test fixture
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path) //nolint:gosec // test fixture
+	if err != nil {
+		t.Fatalf("reading golden file: %v (run with -update to create it)", err)
+	}
+	if got != string(want) {
+		t.Fatalf("rendering differs from %s:\n--- got ---\n%s\n--- want ---\n%s", path, got, want)
+	}
+}
+
+// TestRenderGolden pins the exact full build each policy shape renders
+// to. Run with -update to rewrite the files after a deliberate change.
 func TestRenderGolden(t *testing.T) {
 	for name, policy := range goldenCases() {
 		t.Run(name, func(t *testing.T) {
-			got := render(t, policy, Options{})
-			path := filepath.Join("testdata", name+".nft")
-			if *update {
-				if err := os.WriteFile(path, []byte(got), 0o644); err != nil { //nolint:gosec // test fixture
-					t.Fatal(err)
-				}
-			}
-			want, err := os.ReadFile(path) //nolint:gosec // test fixture
-			if err != nil {
-				t.Fatalf("reading golden file: %v (run with -update to create it)", err)
-			}
-			if got != string(want) {
-				t.Fatalf("rendering differs from %s:\n--- got ---\n%s\n--- want ---\n%s", path, got, want)
-			}
+			golden(t, name, render(t, policy, Options{}))
 		})
 	}
 }
@@ -125,6 +142,10 @@ func TestVisibilityObservesOnly(t *testing.T) {
 	want := "table inet iwtest {}\n" +
 		"delete table inet iwtest\n" +
 		"table inet iwtest {\n" +
+		"\tcomment \"" + LayoutMarker + "\"\n" +
+		"\tmap " + GenerationMap + " {\n" +
+		"\t\ttype " + generationMapType + "\n" +
+		"\t}\n" +
 		"\tchain " + ObserveChainName + " {\n" +
 		"\t\ttype filter hook input priority " + Priority + "; policy accept;\n" +
 		"\t\tct state new counter accept comment \"innerwall observation visibility\"\n" +
@@ -133,8 +154,9 @@ func TestVisibilityObservesOnly(t *testing.T) {
 	if script != want {
 		t.Fatalf("visibility rendering:\n%s\nwant:\n%s", script, want)
 	}
+	_, chain, _ := strings.Cut(script, "\tchain ")
 	for _, never := range []string{"drop", "reject", "log", "mark", "set ", "@", "policy drop"} {
-		if strings.Contains(script, never) {
+		if strings.Contains(chain, never) {
 			t.Fatalf("visibility rendering contains %q:\n%s", never, script)
 		}
 	}
@@ -144,16 +166,18 @@ func TestVisibilityObservesOnly(t *testing.T) {
 	}
 }
 
-// TestRenderStructure checks the invariants every enforced rendering has:
-// one transaction (declare, delete, recreate), loopback and established
-// accepted before any rule, one set per rule and family, rules in
-// canonical order carrying the rule id and mark in their comment, and the
-// terminal rule last.
+// TestRenderStructure checks the invariants every enforced full build
+// has: one transaction (declare, delete, create), the layout marker and
+// the generation map, loopback and established accepted before any rule,
+// one kernel set per model set and family, host addresses in plain sets
+// and prefixes in interval sets, rules in canonical order carrying the
+// rule id and mark in their comment, and the terminal rule last.
 func TestRenderStructure(t *testing.T) {
 	script := render(t, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), Options{Table: "iwtest", NflogGroup: 7})
 	lines := strings.Split(strings.TrimSpace(script), "\n")
-	if lines[0] != "table inet iwtest {}" || lines[1] != "delete table inet iwtest" || lines[2] != "table inet iwtest {" {
-		t.Fatalf("transaction prologue = %v", lines[:3])
+	if lines[0] != "table inet iwtest {}" || lines[1] != "delete table inet iwtest" || lines[2] != "table inet iwtest {" ||
+		lines[3] != "\tcomment \""+LayoutMarker+"\"" || lines[4] != "\tmap "+GenerationMap+" {" {
+		t.Fatalf("transaction prologue = %v", lines[:5])
 	}
 	if !strings.Contains(script, "hook input priority filter + 10; policy accept;") {
 		t.Fatal("chain priority or policy missing")
@@ -177,16 +201,38 @@ func TestRenderStructure(t *testing.T) {
 		}
 		last = i
 	}
-	for _, id := range []string{ruleWeb, ruleDNS, rulePng} {
+	for _, c := range []struct {
+		rule string
+		t    ElementType
+	}{{ruleWeb, ElementHosts}, {ruleWeb, ElementPrefixes}, {ruleDNS, ElementPrefixes}, {rulePng, ElementPrefixes}} {
+		id := AdapterSetID(c.rule, c.t)
 		for _, v6 := range []bool{false, true} {
-			if !strings.Contains(script, "set "+SetName(id, v6)+" {") {
-				t.Fatalf("set for %s v6=%v missing", id, v6)
+			kind := "ipv4_addr"
+			if v6 {
+				kind = "ipv6_addr"
+			}
+			decl := "set " + SetName(id, v6) + " {\n\t\ttype " + kind + "\n"
+			if c.t == ElementPrefixes {
+				decl += "\t\tflags interval\n"
+			}
+			if !strings.Contains(script, decl) {
+				t.Fatalf("%s set for %s v6=%v missing or of the wrong kind:\n%s", c.t, c.rule, v6, script)
+			}
+			if c.t == ElementHosts && strings.Contains(script, decl+"\t\tflags interval") {
+				t.Fatalf("host set for %s is an interval set", c.rule)
 			}
 		}
+		if !strings.Contains(script, generationKey(id)+" : "+generationValue(1)) {
+			t.Fatalf("generation map has no entry for %s %s", c.rule, c.t)
+		}
 	}
-	// Canonicalized peers: the host route and the unmasked prefix.
-	if !strings.Contains(script, "elements = { 10.0.0.20/32, 192.168.1.0/24 }") {
-		t.Fatalf("web v4 elements not canonical:\n%s", script)
+	if strings.Contains(script, AdapterSetID(ruleDNS, ElementHosts)) || strings.Contains(script, AdapterSetID(rulePng, ElementHosts)) {
+		t.Fatalf("a rule with no host peers has a host set:\n%s", script)
+	}
+	// Canonicalized peers: the host route written bare in its plain set,
+	// and the unmasked prefix masked in its interval set.
+	if !strings.Contains(script, "elements = { 10.0.0.20 }") || !strings.Contains(script, "elements = { 192.168.1.0/24 }") || !strings.Contains(script, "elements = { fd00::20 }") {
+		t.Fatalf("web elements not canonical:\n%s", script)
 	}
 	if !strings.Contains(script, "tcp dport { 80, 443, 8000-8010 }") {
 		t.Fatalf("ports not canonical:\n%s", script)
@@ -200,8 +246,8 @@ func TestRenderStructure(t *testing.T) {
 		"ct mark set (ct mark & 0x0000ffff) | 0x00020000 accept",
 		"ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept",
 	} {
-		if strings.Count(script, want) != 2 {
-			t.Fatalf("%q should appear once per family:\n%s", want, script)
+		if strings.Count(script, want) < 2 {
+			t.Fatalf("%q should appear once per set and family:\n%s", want, script)
 		}
 	}
 	if strings.Contains(script, "ct mark set 0x") || strings.Contains(script, "ct mark set 1") {
@@ -243,8 +289,10 @@ func TestAdmitVerdictIndependentOfConnectionTracking(t *testing.T) {
 					}
 				}
 			}
-			if marking != 6 || untracked != 6 {
-				t.Fatalf("marking accepts = %d, untracked accepts = %d, want one each per rule and family", marking, untracked)
+			// Web has a host set and a prefix set, DNS and ping one prefix
+			// set each: four sets, two families.
+			if marking != 8 || untracked != 8 {
+				t.Fatalf("marking accepts = %d, untracked accepts = %d, want one each per set and family", marking, untracked)
 			}
 			terminal := strings.TrimSpace(lines[len(lines)-4])
 			if mode == innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED {
@@ -270,18 +318,18 @@ func TestAdmitVerdictIndependentOfConnectionTracking(t *testing.T) {
 // rendered one does, for every value and any prior mark, so no earlier
 // region bits survive either way.
 func TestMarkWriteMask(t *testing.T) {
-	marks, err := NewAllocator().Allocate(multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), nil)
+	in := model(t, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED))
+	script, err := RenderFull(in, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := render(t, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), Options{})
-	for id, index := range marks {
-		want := fmt.Sprintf("ct mark set (ct mark & 0x0000ffff) | 0x%08x accept comment \"innerwall rule %s mark %d\"", RuleMark(index), id, index)
-		if strings.Count(script, want) != 2 {
-			t.Fatalf("rule %s: want %q once per family:\n%s", id, want, script)
+	for _, r := range in.Rules {
+		want := fmt.Sprintf("ct mark set (ct mark & 0x0000ffff) | 0x%08x accept comment \"innerwall rule %s mark %d\"", RuleMark(r.Mark), r.ID, r.Mark)
+		if strings.Count(script, want) != 2*len(r.Sets) {
+			t.Fatalf("rule %s: want %q once per set and family:\n%s", r.ID, want, script)
 		}
 	}
-	if strings.Count(script, "ct mark & 0x0000ffff") != 6 || strings.Count(script, "ct mark &") != 6 {
+	if strings.Count(script, "ct mark & 0x0000ffff") != 8 || strings.Count(script, "ct mark &") != 8 {
 		t.Fatalf("a mark write masks with something other than the foreign bits:\n%s", script)
 	}
 	priors := []uint32{0, 0x2a, 0xffff, 0x00010000, 0x00040000, 0x0005002a, 0xfffe0000, 0xffffffff, 0xdeadbeef}
@@ -315,11 +363,15 @@ func TestMarkRegion(t *testing.T) {
 }
 
 func TestSetNameAndMarks(t *testing.T) {
-	if got := SetName(ruleWeb, false); got != "r_0191e5c0_0000_7000_8000_000000000001_tcp_v4" {
+	id := AdapterSetID(ruleWeb, ElementHosts)
+	if got := SetName(id, false); got != "s_"+id+"_v4" || len(id) != 32 {
 		t.Fatalf("SetName = %s", got)
 	}
-	if got := SetName("a-b/udp", true); got != "r_a_b_udp_v6" {
+	if got := SetName(id, true); got != "s_"+id+"_v6" {
 		t.Fatalf("SetName = %s", got)
+	}
+	if AdapterSetID(ruleWeb, ElementPrefixes) == id || AdapterSetID(ruleDNS, ElementHosts) == id {
+		t.Fatal("set ids collide across element types or rules")
 	}
 	marks, err := NewAllocator().Allocate(multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), nil)
 	if err != nil {
@@ -331,76 +383,7 @@ func TestSetNameAndMarks(t *testing.T) {
 	// A rule the allocation gives no value is refused, never rendered
 	// with a made-up one.
 	delete(marks, ruleDNS)
-	if _, err := Render(multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), marks, Options{}); !errors.Is(err, ErrUnallocatedRule) {
-		t.Fatalf("Render without a value for every rule: %v", err)
-	}
-}
-
-// TestRenderDelta checks that peer-only differences become set element
-// operations in one script and that anything else falls back to a full
-// rendering.
-func TestRenderDelta(t *testing.T) {
-	from := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	to := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	to.Version = 8
-	to.InboundRules[1].PeerCidrs = []string{"10.0.0.21/32", "fd00::20/128", "fd00::21/128", "192.168.1.0/24"}
-	script, ok := RenderDelta(from, to, Options{})
-	if !ok {
-		t.Fatal("peer-only change was not a delta")
-	}
-	want := "add element inet innerwall " + SetName(ruleWeb, false) + " { 10.0.0.21/32 }\n" +
-		"add element inet innerwall " + SetName(ruleWeb, true) + " { fd00::21/128 }\n" +
-		"delete element inet innerwall " + SetName(ruleWeb, false) + " { 10.0.0.20/32 }\n"
-	if script != want {
-		t.Fatalf("delta script:\n%s\nwant:\n%s", script, want)
-	}
-
-	if _, ok := RenderDelta(from, from, Options{}); ok {
-		t.Fatal("no change rendered a delta")
-	}
-	mode := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION)
-	if _, ok := RenderDelta(from, mode, Options{}); ok {
-		t.Fatal("a mode change rendered a delta")
-	}
-	portsChanged := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	portsChanged.InboundRules[2].Ports = []*innerwallv1.PortRange{{Start: 5353, End: 5353}}
-	if _, ok := RenderDelta(from, portsChanged, Options{}); ok {
-		t.Fatal("a port change rendered a delta")
-	}
-	removed := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	removed.InboundRules = removed.InboundRules[:2]
-	if _, ok := RenderDelta(from, removed, Options{}); ok {
-		t.Fatal("a rule removal rendered a delta")
-	}
-	// A visibility table carries no sets, so a peer-only change there is
-	// a full rendering, never a set update the kernel would refuse
-	// (issue #45). Simulation carries the same sets as enforcement.
-	visFrom := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY)
-	visTo := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY)
-	visTo.Version = 8
-	visTo.InboundRules[1].PeerCidrs = to.InboundRules[1].PeerCidrs
-	if script, ok := RenderDelta(visFrom, visTo, Options{}); ok {
-		t.Fatalf("a peer-only change on a visibility table rendered a set update:\n%s", script)
-	}
-	unspecified := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED)
-	unspecifiedTo := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED)
-	unspecifiedTo.InboundRules[1].PeerCidrs = to.InboundRules[1].PeerCidrs
-	if _, ok := RenderDelta(unspecified, unspecifiedTo, Options{}); ok {
-		t.Fatal("a peer-only change on an unspecified-mode table rendered a set update")
-	}
-	simFrom := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION)
-	simTo := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION)
-	simTo.InboundRules[1].PeerCidrs = to.InboundRules[1].PeerCidrs
-	if _, ok := RenderDelta(simFrom, simTo, Options{}); !ok {
-		t.Fatal("a peer-only change on a simulation table was not a delta")
-	}
-
-	// Peers changed on one rule and ports on another: the whole thing is
-	// a full rendering.
-	both := multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	both.InboundRules[1].PeerCidrs = append(both.InboundRules[1].PeerCidrs, "10.0.0.22/32")
-	both.InboundRules[2].Ports = nil
-	if _, ok := RenderDelta(from, both, Options{}); ok {
-		t.Fatal("a mixed change rendered a delta")
+	if _, err := NewAdapter().Inbound(multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), marks, nil); !errors.Is(err, ErrUnallocatedRule) {
+		t.Fatalf("modeling without a value for every rule: %v", err)
 	}
 }

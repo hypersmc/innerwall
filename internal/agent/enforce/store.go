@@ -11,9 +11,10 @@ import (
 // PolicyStore is the installed desired state of one host. The sync loop
 // computes each complete next policy (from a snapshot, or by applying a
 // delta to the current policy) and calls Apply with it; it never asks the
-// store to mutate rules incrementally. That is what lets an implementation
-// replace the host's owned firewall table as a unit: a host runs version N
-// or version N+1, never a mixture (ADR-0003, ADR-0015).
+// store to mutate rules incrementally. How the kernel gets from what it
+// holds to that policy is the implementation's: one transaction that
+// touches only what changes, so a host runs the previous state or the new
+// one, never a mixture (ADR-0003, ADR-0024).
 type PolicyStore interface {
 	// Apply installs policy as the complete desired state. On success it is
 	// the installed state; on error the previously installed state is

@@ -1,22 +1,25 @@
 table inet innerwall {}
 delete table inet innerwall
 table inet innerwall {
-	set r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 {
-		type ipv4_addr
-		flags interval
+	comment "innerwall layout 2"
+	map generations {
+		type mark . mark . mark . mark : mark . mark
+		elements = { 0x7291532e . 0x6ef2b1f3 . 0x3409da39 . 0x9a731143 : 0x00000000 . 0x00000001 }
 	}
-	set r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 {
+	set s_7291532e6ef2b1f33409da399a731143_v4 {
+		type ipv4_addr
+	}
+	set s_7291532e6ef2b1f33409da399a731143_v6 {
 		type ipv6_addr
-		flags interval
 	}
 	chain inbound {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept
 		ct state established,related accept
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 meta l4proto tcp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 meta l4proto tcp ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 meta l4proto tcp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 meta l4proto tcp ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 meta l4proto tcp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 meta l4proto tcp ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 meta l4proto tcp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 meta l4proto tcp ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
 		log prefix "innerwall " group 200 drop comment "innerwall terminal enforced"
 	}
 }

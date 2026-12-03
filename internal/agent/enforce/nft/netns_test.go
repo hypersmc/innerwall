@@ -338,6 +338,14 @@ func TestEnforcementInNamespace(t *testing.T) {
 	if _, err := os.Stat(enforce.PolicyPath(stateDir)); err != nil {
 		t.Fatalf("teardown removed the persisted policy: %v", err)
 	}
+
+	// An apply after the kill switch builds the table whole again.
+	reinstall := newChild(t, inNamespace(os.Args[0], "-test.run=^TestNetnsRole$", "-test.v"), "reinstall")
+	reinstall.wait()
+	if out := nftList(); !strings.Contains(out, "innerwall terminal enforced") || !strings.Contains(out, nft.LayoutMarker) {
+		t.Fatalf("table after an apply following the kill switch:\n%s", out)
+	}
+	expectDial(t, peerIP, portDenied, timedOut)
 	// The other table on the host is untouched by every apply and by the
 	// teardown.
 	if out, err := inNamespace("nft", "list", "table", "inet", foreignTable).CombinedOutput(); err != nil || !strings.Contains(string(out), "premark") {
@@ -485,6 +493,29 @@ func TestNetnsRole(t *testing.T) {
 		if s.LastApply() != nft.ApplyFull {
 			t.Fatalf("restore kind = %s", s.LastApply())
 		}
+	case "reinstall":
+		s := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
+		if err := s.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if present, err := s.TablePresent(context.Background()); err != nil || present {
+			t.Fatalf("table present before the apply = %v, %v", present, err)
+		}
+		if err := s.Apply(context.Background(), policyAt(8, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32")); err != nil {
+			t.Fatal(err)
+		}
+		if s.LastApply() != nft.ApplyFull {
+			t.Fatalf("apply after the kill switch = %s", s.LastApply())
+		}
+		if present, err := s.TablePresent(context.Background()); err != nil || !present {
+			t.Fatalf("table present after the apply = %v, %v", present, err)
+		}
+	case "inplace":
+		runInPlace(t)
+	case "inplace-restart":
+		runInPlaceRestart(t)
+	case "legacy":
+		runLegacy(t)
 	case "down":
 		// The presence read a heartbeat carries sees the table before the
 		// kill switch and its absence after (issue #64).
@@ -700,11 +731,11 @@ func runTarget(t *testing.T) {
 		t.Fatalf("installed mark write is not (ct mark & %#08x) ^ %#08x: %v\n%s", nft.ForeignMask, nft.RuleMark(1), err, out)
 	}
 
-	// Delta: the second peer address joins rule A's set; no full reload.
+	// Membership: the second peer address joins rule A's host set; the chain is not touched.
 	if err := store.Apply(ctx, policyAt(2, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32", peer2IP+"/32")); err != nil {
 		t.Fatal(err)
 	}
-	if store.LastApply() != nft.ApplyDelta {
+	if store.LastApply() != nft.ApplyMembers {
 		t.Fatalf("peer-only change applied as %s", store.LastApply())
 	}
 	fmt.Println("READY delta")
@@ -762,7 +793,7 @@ func runTarget(t *testing.T) {
 	if err := store.Apply(ctx, policyAt(6, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, peerIP+"/32", peer2IP+"/32")); err != nil {
 		t.Fatal(err)
 	}
-	if store.LastApply() != nft.ApplyFull {
+	if store.LastApply() != nft.ApplyInPlace {
 		t.Fatalf("mode change applied as %s", store.LastApply())
 	}
 	fmt.Println("READY simulation")
@@ -786,7 +817,7 @@ func runTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	listing, err := store.List(ctx)
-	if err != nil || !strings.Contains(listing, "innerwall terminal enforced") || !strings.Contains(listing, nft.SetName(ruleA, false)) {
+	if err != nil || !strings.Contains(listing, "innerwall terminal enforced") || !strings.Contains(listing, nft.SetName(nft.AdapterSetID(ruleA, nft.ElementHosts), false)) {
 		t.Fatalf("listing = %v\n%s", err, listing)
 	}
 	fmt.Println("READY final")
@@ -936,9 +967,13 @@ func runVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(listing, "chain "+nft.ObserveChainName+" {") || !strings.Contains(listing, "ct state new") ||
+	// Beside the layout marker and the generation map, which is empty,
+	// the table is the observation chain and nothing else.
+	_, chain, _ := strings.Cut(listing, "\tchain ")
+	if !strings.Contains(listing, nft.LayoutMarker) || !strings.Contains(listing, "map "+nft.GenerationMap+" {") || strings.Contains(listing, "elements") ||
+		!strings.Contains(listing, "chain "+nft.ObserveChainName+" {") || !strings.Contains(chain, "ct state new") ||
 		strings.Count(listing, "chain ") != 1 || strings.Contains(listing, "set ") ||
-		strings.Contains(listing, "drop") || strings.Contains(listing, "log ") || strings.Contains(listing, "mark") {
+		strings.Contains(chain, "drop") || strings.Contains(chain, "log ") || strings.Contains(chain, "mark") {
 		t.Fatalf("visibility table is not exactly the observation chain:\n%s", listing)
 	}
 	fmt.Println("READY visibility")

@@ -1,51 +1,67 @@
 table inet innerwall {}
 delete table inet innerwall
 table inet innerwall {
-	set r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 {
-		type ipv4_addr
-		flags interval
-		elements = { 10.0.0.20/32, 192.168.1.0/24 }
+	comment "innerwall layout 2"
+	map generations {
+		type mark . mark . mark . mark : mark . mark
+		elements = { 0x589e84ff . 0xaa0cb7c4 . 0x8623a61b . 0xd2e22974 : 0x00000000 . 0x00000001, 0x7291532e . 0x6ef2b1f3 . 0x3409da39 . 0x9a731143 : 0x00000000 . 0x00000001, 0x84cb417c . 0x6961355a . 0xf3115811 . 0x0196d38d : 0x00000000 . 0x00000001, 0x8c7bb684 . 0xe9446ef9 . 0x5c97dd89 . 0x0f4731be : 0x00000000 . 0x00000001 }
 	}
-	set r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 {
-		type ipv6_addr
-		flags interval
-		elements = { fd00::20/128 }
-	}
-	set r_0191e5c0_0000_7000_8000_000000000002_udp_v4 {
-		type ipv4_addr
-		flags interval
-		elements = { 10.0.0.0/24 }
-	}
-	set r_0191e5c0_0000_7000_8000_000000000002_udp_v6 {
-		type ipv6_addr
-		flags interval
-	}
-	set r_0191e5c0_0000_7000_8000_000000000003_icmp_v4 {
+	set s_589e84ffaa0cb7c48623a61bd2e22974_v4 {
 		type ipv4_addr
 		flags interval
 		elements = { 10.0.0.0/8 }
 	}
-	set r_0191e5c0_0000_7000_8000_000000000003_icmp_v6 {
+	set s_589e84ffaa0cb7c48623a61bd2e22974_v6 {
 		type ipv6_addr
 		flags interval
 		elements = { fd00::/64 }
+	}
+	set s_7291532e6ef2b1f33409da399a731143_v4 {
+		type ipv4_addr
+		elements = { 10.0.0.20 }
+	}
+	set s_7291532e6ef2b1f33409da399a731143_v6 {
+		type ipv6_addr
+		elements = { fd00::20 }
+	}
+	set s_84cb417c6961355af31158110196d38d_v4 {
+		type ipv4_addr
+		flags interval
+		elements = { 192.168.1.0/24 }
+	}
+	set s_84cb417c6961355af31158110196d38d_v6 {
+		type ipv6_addr
+		flags interval
+	}
+	set s_8c7bb684e9446ef95c97dd890f4731be_v4 {
+		type ipv4_addr
+		flags interval
+		elements = { 10.0.0.0/24 }
+	}
+	set s_8c7bb684e9446ef95c97dd890f4731be_v6 {
+		type ipv6_addr
+		flags interval
 	}
 	chain inbound {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept
 		ct state established,related accept
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v4 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000001_tcp_v6 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000002_udp_v4 udp dport { 53 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp untracked"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000002_udp_v4 udp dport { 53 } ct mark set (ct mark & 0x0000ffff) | 0x00020000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp mark 2"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000002_udp_v6 udp dport { 53 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp untracked"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000002_udp_v6 udp dport { 53 } ct mark set (ct mark & 0x0000ffff) | 0x00020000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp mark 2"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000003_icmp_v4 meta l4proto icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
-		ip saddr @r_0191e5c0_0000_7000_8000_000000000003_icmp_v4 meta l4proto icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000003_icmp_v6 meta l4proto ipv6-icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
-		ip6 saddr @r_0191e5c0_0000_7000_8000_000000000003_icmp_v6 meta l4proto ipv6-icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
+		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip6 saddr @s_7291532e6ef2b1f33409da399a731143_v6 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip saddr @s_84cb417c6961355af31158110196d38d_v4 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip saddr @s_84cb417c6961355af31158110196d38d_v4 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip6 saddr @s_84cb417c6961355af31158110196d38d_v6 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
+		ip6 saddr @s_84cb417c6961355af31158110196d38d_v6 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
+		ip saddr @s_8c7bb684e9446ef95c97dd890f4731be_v4 udp dport { 53 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp untracked"
+		ip saddr @s_8c7bb684e9446ef95c97dd890f4731be_v4 udp dport { 53 } ct mark set (ct mark & 0x0000ffff) | 0x00020000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp mark 2"
+		ip6 saddr @s_8c7bb684e9446ef95c97dd890f4731be_v6 udp dport { 53 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp untracked"
+		ip6 saddr @s_8c7bb684e9446ef95c97dd890f4731be_v6 udp dport { 53 } ct mark set (ct mark & 0x0000ffff) | 0x00020000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000002/udp mark 2"
+		ip saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v4 meta l4proto icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
+		ip saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v4 meta l4proto icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
+		ip6 saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v6 meta l4proto ipv6-icmp ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp untracked"
+		ip6 saddr @s_589e84ffaa0cb7c48623a61bd2e22974_v6 meta l4proto ipv6-icmp ct mark set (ct mark & 0x0000ffff) | 0x00030000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000003/icmp mark 3"
 		log prefix "innerwall " group 200 counter ct mark set (ct mark & 0x0000ffff) | 0xffff0000 accept comment "innerwall terminal simulation"
 	}
 }

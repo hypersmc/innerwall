@@ -233,12 +233,16 @@ func TestFailedApplyKeepsLastGoodAndAcksFailed(t *testing.T) {
 	}
 }
 
-// kernel is an nft runner that accepts every script.
+// kernel is an nft runner that accepts every script and reads back no
+// table, so every apply builds the table whole.
 type kernel struct{}
 
 func (kernel) Apply(context.Context, string) error          { return nil }
 func (kernel) List(context.Context, string) (string, error) { return "", nil }
 func (kernel) Tables(context.Context) ([]string, error)     { return nil, nil }
+func (kernel) Inspect(context.Context, string) (nft.Installed, error) {
+	return nft.Installed{}, nil
+}
 
 // TestUnpersistedApplyAcksFailed runs the daemon over the nftables store
 // with a kernel that accepts everything and a state directory that stops
