@@ -19,7 +19,10 @@ type Inputs struct {
 	AddressGroups []policy.AddressGroup
 }
 
-// Render produces the policy of every active workload in the inputs.
+// Render produces the policy of every active workload in the inputs, from
+// the whole authored model. It is the oracle the incremental render is
+// tested against (through Derive and Join) and the dry run's renderer; the
+// engine does not call it.
 // Versions are left at zero: assigning them is Plan's job, because a
 // version is a statement about change and rendering knows nothing about
 // the past. A retired workload is no input to policy (ADR-0023): it is not
@@ -149,6 +152,10 @@ func (r *resolver) resolvePeers(peers []policy.Peer) []string {
 // into port lists per protocol. A nil list means every port of the
 // protocol, which any entry with no ports establishes for its protocol.
 func (r *resolver) expandServices(rule *policy.Rule) map[innerwallv1.Protocol][]policy.PortRange {
+	return expandServices(rule, r.services)
+}
+
+func expandServices(rule *policy.Rule, services map[uuid.UUID]*policy.Service) map[innerwallv1.Protocol][]policy.PortRange {
 	out := map[innerwallv1.Protocol][]policy.PortRange{}
 	allPorts := map[innerwallv1.Protocol]bool{}
 	add := func(e *policy.ServiceEntry) {
@@ -163,7 +170,7 @@ func (r *resolver) expandServices(rule *policy.Rule) map[innerwallv1.Protocol][]
 		out[e.Protocol] = append(out[e.Protocol], e.Ports...)
 	}
 	for _, id := range rule.ServiceIDs {
-		if s, ok := r.services[id]; ok {
+		if s, ok := services[id]; ok {
 			for i := range s.Entries {
 				add(&s.Entries[i])
 			}

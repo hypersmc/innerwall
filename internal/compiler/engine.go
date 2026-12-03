@@ -14,9 +14,21 @@ import (
 // inside a single transaction that holds the render lock.
 type Tx interface {
 	LoadInputs(ctx context.Context) (*Inputs, error)
+	// LoadEffective returns the persisted effective-state structure: sets
+	// with their members and generations, segments, each target's desired
+	// state, the label index and the basis they were built from. A
+	// database that has none yet returns the empty structure.
+	LoadEffective(ctx context.Context) (*Effective, error)
+	// SaveEffective persists exactly the rows a render changed.
+	SaveEffective(ctx context.Context, change *EffectiveChange, now time.Time) error
 	// LoadPolicies returns the persisted policy of every workload that has
 	// one, with its version.
 	LoadPolicies(ctx context.Context) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error)
+	// LoadPoliciesOf returns the persisted policy, with its version, of
+	// each of ids that has one.
+	LoadPoliciesOf(ctx context.Context, ids []identity.WorkloadID) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error)
+	// PolicyVersions returns the version of every persisted policy.
+	PolicyVersions(ctx context.Context) (map[identity.WorkloadID]uint64, error)
 	// SavePolicy persists a changed policy at the version it carries and
 	// announces the change so the stream holding the workload pushes it
 	// once the transaction commits.
@@ -71,7 +83,8 @@ type Change struct {
 
 // Report summarizes one render.
 type Report struct {
-	// Workloads is how many workloads were rendered: every active one.
+	// Workloads is how many active workloads the estate holds, each a
+	// target with a desired state.
 	Workloads int
 	// Changed lists the workloads whose rendered output changed, and
 	// therefore whose version advanced and whose stream is pushed.
@@ -79,7 +92,7 @@ type Report struct {
 }
 
 // Engine renders on demand. Callers invoke Render after every change that
-// can affect a rendered policy: authored mutations, enrollment, label and
+// can affect desired state: authored mutations, enrollment, label and
 // mode changes, inventory reports that changed a workload's addresses, and
 // a workload's retirement.
 type Engine struct {
@@ -103,8 +116,8 @@ func (e *Engine) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Render re-renders every workload and persists the ones whose output
-// changed. It is synchronous: when it returns, every changed version is
+// Render renders what changed since the last render and persists the
+// result. It is synchronous: when it returns, every changed version is
 // durable and announced.
 func (e *Engine) Render(ctx context.Context) (*Report, error) {
 	var report *Report
@@ -123,27 +136,35 @@ func (e *Engine) Render(ctx context.Context) (*Report, error) {
 // the render lock, for a mutation that must be applied and rendered as
 // one unit (a bulk mode change). Changed versions are announced when the
 // caller's transaction commits.
+//
+// The incremental render (Advance) moves the persisted structure to the
+// inputs, and the structure's changed rows are saved in the same
+// transaction. The adapter then saves and announces the WorkloadPolicy of
+// each workload whose joined output changed.
 func (e *Engine) RenderIn(ctx context.Context, tx Tx) (*Report, error) {
-	report := &Report{}
 	in, err := tx.LoadInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	previous, err := tx.LoadPolicies(ctx)
+	prev, err := tx.LoadEffective(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ch, err := Advance(prev, in)
 	if err != nil {
 		return nil, err
 	}
 	now := e.now()
-	for _, o := range Plan(previous, Render(in)) {
-		report.Workloads++
-		if !o.Changed {
-			continue
-		}
-		if err := tx.SavePolicy(ctx, o.ID, o.Policy, now); err != nil {
+	if !ch.Empty() {
+		if err := tx.SaveEffective(ctx, ch, now); err != nil {
 			return nil, err
 		}
-		report.Changed = append(report.Changed, Change{ID: o.ID, Version: o.Policy.GetVersion(), Changes: len(o.Changes)})
 	}
+	changed, err := adapt(ctx, tx, ch, now)
+	if err != nil {
+		return nil, err
+	}
+	report := &Report{Workloads: len(ch.Next.Targets), Changed: changed}
 	for _, c := range report.Changed {
 		e.log().Info("policy rendered", "workload_id", c.ID, "version", c.Version, "changes", c.Changes)
 	}
