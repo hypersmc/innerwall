@@ -17,6 +17,7 @@ option go_package = "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v
 // connected agents; agents acknowledge what they have applied.
 
 import "google/protobuf/timestamp.proto";
+import "innerwall/v1/desired.proto";
 import "innerwall/v1/inventory.proto";
 import "innerwall/v1/policy.proto";
 
@@ -110,6 +111,11 @@ message SyncRequest {
     PolicyAck policy_ack = 2;
     InventoryReport inventory = 3;
     Heartbeat heartbeat = 4;
+    // The effective state of one target, read back from the kernel: the
+    // acknowledgement of a stream that carries DesiredUpdate, sent after
+    // every convergence attempt and whenever the read-back changes. Never
+    // sent on a stream that carries PolicyUpdate (ADR-0024 decision 6).
+    EffectiveState effective_state = 5;
   }
 }
 
@@ -118,6 +124,12 @@ message SyncResponse {
     HelloAck hello_ack = 1;
     PolicyUpdate policy_update = 2;
     Directive directive = 3;
+    // One piece of a target's desired state: segments, sets and the
+    // desired state of each direction (ADR-0024). A stream carries either
+    // PolicyUpdate or DesiredUpdate, decided by the first snapshot the
+    // control plane sends on it, and every stream that carries DesiredUpdate
+    // begins with a snapshot of each target.
+    DesiredUpdate desired_update = 4;
   }
 }
 

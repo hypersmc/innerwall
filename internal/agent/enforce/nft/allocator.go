@@ -94,11 +94,27 @@ func (a *Allocator) Clone() *Allocator {
 // the store allocates on a clone.
 func (a *Allocator) Allocate(next, installed *innerwallv1.WorkloadPolicy) (map[string]uint32, error) {
 	rules := rendered.Canonical(next).GetInboundRules()
-	a.gen++
-	out := make(map[string]uint32, len(rules))
-	var fresh []string
+	ids := make([]string, 0, len(rules))
 	for _, r := range rules {
-		id := r.GetRuleId()
+		ids = append(ids, r.GetRuleId())
+	}
+	var live []string
+	for _, r := range installed.GetInboundRules() {
+		live = append(live, r.GetRuleId())
+	}
+	return a.AllocateIDs(ids, live)
+}
+
+// AllocateIDs is Allocate over rule ids: next are the ids of the rules to
+// number, in the order new rules take values, and installed the ids of the
+// rules the kernel holds now, whose values are never handed to another
+// rule. It is how a caller that holds rules without a WorkloadPolicy
+// numbers them, under exactly the same allocation.
+func (a *Allocator) AllocateIDs(next, installed []string) (map[string]uint32, error) {
+	a.gen++
+	out := make(map[string]uint32, len(next))
+	var fresh []string
+	for _, id := range next {
 		if s, ok := a.byID[id]; ok {
 			s.gen = a.gen
 			out[id] = s.mark
@@ -135,10 +151,10 @@ func (a *Allocator) Allocate(next, installed *innerwallv1.WorkloadPolicy) (map[s
 // reusable returns the values free to hand to another rule, freed longest
 // ago first: held by no rule of the current allocation and by no rule of
 // installed.
-func (a *Allocator) reusable(installed *innerwallv1.WorkloadPolicy) []uint32 {
+func (a *Allocator) reusable(installed []string) []uint32 {
 	live := map[string]bool{}
-	for _, r := range installed.GetInboundRules() {
-		live[r.GetRuleId()] = true
+	for _, id := range installed {
+		live[id] = true
 	}
 	type cand struct {
 		mark uint32

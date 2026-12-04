@@ -101,6 +101,23 @@ type Config struct {
 	// OnReconnect reports reconnect attempts and their scheduled wait; nil
 	// when unused.
 	OnReconnect func(attempt int, wait time.Duration)
+	// Desired is the desired-state path (ADR-0024). A stream on which the
+	// control plane's first snapshot is a DesiredUpdate is handed to it;
+	// nil refuses desired state, and only policy updates are handled.
+	Desired DesiredPath
+	// Gate decides which path writes the kernel. The agent's runners ask
+	// it before every transaction, and the daemon hands it over only when
+	// a full snapshot of the other path is accepted. A private gate when
+	// nil.
+	Gate *enforce.Gate
+	// ReleasePolicy is called when the desired-state path takes the kernel
+	// from the policy path: it removes the persisted policy, so a restart
+	// restores desired state. Nothing when nil.
+	ReleasePolicy func() error
+	// TakePolicy is called when the policy path takes the kernel from the
+	// desired-state path, before the snapshot is applied: it reloads what
+	// the policy path persisted. Nothing when nil.
+	TakePolicy func() error
 }
 
 // Daemon is the agent's sync loop.
@@ -109,6 +126,10 @@ type Daemon struct {
 	log     *slog.Logger
 	rng     *rand.Rand
 	started time.Time
+	// releaseDesired says the policy path took the kernel and the
+	// persisted desired state is to be removed once a policy snapshot is
+	// installed (routePolicy).
+	releaseDesired bool
 }
 
 // New builds a daemon.
@@ -127,6 +148,9 @@ func New(cfg Config) *Daemon {
 	}
 	if cfg.Dial == nil {
 		cfg.Dial = DialGRPC
+	}
+	if cfg.Gate == nil {
+		cfg.Gate = &enforce.Gate{}
 	}
 	return &Daemon{
 		cfg:     cfg,
@@ -303,6 +327,10 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 	if d.cfg.OnSyncConfig != nil {
 		d.cfg.OnSyncConfig(cfg)
 	}
+	sess := &session{}
+	if d.cfg.Desired != nil {
+		d.cfg.Desired.BeginStream()
+	}
 
 	heartbeat := newTicker(cfg.GetHeartbeatIntervalSeconds())
 	defer heartbeat.Stop()
@@ -317,7 +345,7 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 			if in.err != nil {
 				return in.err
 			}
-			if err := d.handle(ctx, out, in.msg); err != nil {
+			if err := d.handle(ctx, out, sess, in.msg); err != nil {
 				return err
 			}
 		case <-heartbeat.C:
@@ -330,6 +358,9 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 				OwnedTable:             d.ownedTable(ctx),
 			}}}); err != nil {
 				return fmt.Errorf("sync: sending heartbeat: %w", err)
+			}
+			if err := d.observeDesired(ctx, out, sess); err != nil {
+				return err
 			}
 		case <-inventory.C:
 			report := &innerwallv1.InventoryReport{}
@@ -399,10 +430,19 @@ func newTicker(seconds uint32) *time.Ticker {
 }
 
 // handle processes one server message.
-func (d *Daemon) handle(ctx context.Context, out *sender, msg *innerwallv1.SyncResponse) error {
+func (d *Daemon) handle(ctx context.Context, out *sender, sess *session, msg *innerwallv1.SyncResponse) error {
 	switch m := msg.GetMsg().(type) {
 	case *innerwallv1.SyncResponse_PolicyUpdate:
-		return d.applyUpdate(ctx, out, m.PolicyUpdate)
+		if err := d.routePolicy(sess, m.PolicyUpdate); err != nil {
+			return err
+		}
+		if err := d.applyUpdate(ctx, out, m.PolicyUpdate); err != nil {
+			return err
+		}
+		d.afterPolicy(m.PolicyUpdate)
+		return nil
+	case *innerwallv1.SyncResponse_DesiredUpdate:
+		return d.handleDesired(ctx, out, sess, m.DesiredUpdate)
 	case *innerwallv1.SyncResponse_Directive:
 		switch m.Directive.GetDirective().(type) {
 		case *innerwallv1.Directive_Reconnect:

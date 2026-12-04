@@ -1,0 +1,326 @@
+syntax = "proto3";
+
+package innerwall.v1;
+
+option go_package = "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1;innerwallv1";
+
+// Desired and effective state per target (ADR-0024).
+//
+// The control plane describes what a target should enforce as a desired
+// state per direction: an ordered list of content-addressed segments, a
+// mode, and a barrier. Segments hold resolved rules that reference peer
+// sets by id; sets hold the peers and carry a generation. A segment holds
+// no address and no generation, so a change of membership travels as a
+// change to one set and touches nothing else. The agent converges the
+// kernel to that desired state and acknowledges with effective state read
+// back from the kernel: what is installed, not what was received.
+//
+// Agents never evaluate selectors. Everything here is resolved by the
+// control plane; the agent's behaviour is determined by segments and sets
+// alone (ADR-0024 decision 2).
+
+import "google/protobuf/timestamp.proto";
+import "innerwall/v1/inventory.proto";
+import "innerwall/v1/policy.proto";
+
+// ---------------------------------------------------------------------------
+// Segments and sets
+// ---------------------------------------------------------------------------
+
+// A content-addressed list of resolved rules. Two targets with the same
+// rules hold the same segment, so it is stored once and sent by id.
+message Segment {
+  // The segment's content address, computed by the control plane from its
+  // canonical serialization. The agent treats it as an opaque key: it never
+  // recomputes it, and a segment received again under the same id is the
+  // same segment.
+  string id = 1;
+  // The rules in the order the chain evaluates them. Order inside a
+  // segment does not change what is admitted, since every rule admits; it
+  // fixes the order rules are rendered in, so the installed chain reads the
+  // same way on every target.
+  repeated SegmentRule rules = 2;
+}
+
+// One resolved rule inside a segment: one protocol, its ports, and the sets
+// that hold its peers. It carries no address and no generation, so a peer
+// joining or leaving changes a set and never a segment.
+message SegmentRule {
+  // The resolved rule's identity, `<authored-rule-id>/<protocol>`: an
+  // authored rule that permits several protocols renders one resolved rule
+  // per protocol. Provenance is the part before the slash, and the agent
+  // gives each id its own connection-mark value, so a connection names the
+  // rule that admitted it (ADR-0020, ADR-0024 decision 2).
+  string rule_id = 1;
+  Protocol protocol = 2;
+  // The destination ports admitted; empty means every port of the
+  // protocol, which is what ICMP, having none, always is.
+  repeated PortRange ports = 3;
+  // The ids of the sets holding the rule's peers. A peer in any of them is
+  // admitted. A set referenced here and not held by the agent keeps the
+  // direction from activating (DirectionDesired.barrier).
+  repeated string set_ids = 4;
+}
+
+// What a set's members are, which decides how the kernel holds them.
+enum SetElementType {
+  SET_ELEMENT_TYPE_UNSPECIFIED = 0;
+  // Host addresses, written bare (`10.0.0.1`, `fd00::1`). They go in plain
+  // kernel sets, whose element changes touch that set alone (ADR-0024
+  // decision 3).
+  SET_ELEMENT_TYPE_ADDRESS = 1;
+  // Prefixes in canonical, masked form (`10.0.0.0/24`). Only these go in
+  // interval sets.
+  SET_ELEMENT_TYPE_PREFIX = 2;
+}
+
+// How a set's peers are reached, in the one vocabulary every surface uses
+// (ADR-0024 decision 3). Every set in this release is exact.
+enum Reach {
+  REACH_UNSPECIFIED = 0;
+  // The members are exactly the peers' addresses.
+  REACH_EXACT = 1;
+  // The peers are reached through a service address.
+  REACH_SERVICE = 2;
+  // The members approximate the peers; refused unless the rule that
+  // references the set opts in.
+  REACH_APPROXIMATE = 3;
+  // The peers cannot be expressed as members at all.
+  REACH_UNSUPPORTED = 4;
+}
+
+// A set, whole: the snapshot of its membership at one generation.
+message PeerSet {
+  // The set's id: the control plane's hash of its identity (selector or
+  // address group, observer domain, element type, reach), as 64 lowercase
+  // hexadecimal characters. Editing a selector makes a different set; a
+  // set is never redefined under an id. The agent names its kernel sets
+  // and its generation map entries from this id.
+  string set_id = 1;
+  SetElementType element_type = 2;
+  Reach reach = 3;
+  // The generation of this membership. It advances on every change of
+  // members and at no other time, and it is what the barrier and the
+  // kernel's generation map compare. At least 1.
+  uint64 generation = 4;
+  // Every member, sorted and unique, in the form element_type names.
+  repeated string members = 5;
+}
+
+// A change of one set's membership from one generation to another. It is
+// valid only on the stream on which the agent was sent the set at
+// from_generation, by a snapshot or by an earlier change: nothing sent on
+// an earlier stream counts as held (ADR-0024 decision 7). A change whose
+// base the agent does not hold on this stream is not applied and is
+// reported in EffectiveState.refused_set_changes; the sender then sends
+// the set whole.
+message PeerSetChange {
+  string set_id = 1;
+  // The generation the change applies to: the one the agent must hold.
+  uint64 from_generation = 2;
+  // The generation after the change. Greater than from_generation.
+  uint64 to_generation = 3;
+  // Members that join, in the set's element form. A member already held
+  // stays.
+  repeated string added = 4;
+  // Members that leave. A member not held is ignored.
+  repeated string removed = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Desired state
+// ---------------------------------------------------------------------------
+
+// The desired state of one direction of one target (ADR-0024 decision 4).
+message DirectionDesired {
+  Direction direction = 1;
+  // The desired revision. It advances when the segment list, the mode or
+  // the barrier changes, and at no other time: a change of membership
+  // alone advances that set's generation and nothing here.
+  uint64 revision = 2;
+  // The segments in the order the chain evaluates them: baseline, then
+  // application. This release sends exactly one application segment, and
+  // only the inbound direction has rules (ADR-0010).
+  repeated string segment_ids = 3;
+  // The mode belongs to the direction of the logical workload, never to a
+  // segment, so targets that share a segment may differ in mode (ADR-0024
+  // decision 5).
+  EnforcementMode mode = 4;
+  // The floor of every set the segments reference: the minimum generation
+  // of the set the direction requires, which is its generation when this
+  // revision was rendered. The agent activates the direction only when it
+  // holds every referenced set at or above its floor; until then the
+  // previous complete state of the direction keeps enforcing. A floor, not
+  // a snapshot: the agent may activate with newer sets than these. A set
+  // the segments reference and this map does not name has floor 1: it must
+  // be held.
+  map<string, uint64> barrier = 5;
+}
+
+// The desired state of one target.
+message TargetDesiredState {
+  // The target: one network namespace the agent programs (ADR-0024
+  // decision 1). This release has one target per agent, the host's own
+  // network namespace, whose id is "host". Nothing in the contract assumes
+  // one target per stream.
+  string target = 1;
+  // The inbound direction's desired state.
+  DirectionDesired inbound = 2;
+  // The features this desired state depends on, by name. An agent that
+  // does not know every one refuses it before it changes anything durable
+  // or in the kernel, keeps the effective state it has, and reports the
+  // refusal (EffectiveState.refused); the control plane does not answer
+  // that with a snapshot, which would be refused again (ADR-0024 decision
+  // 14). The same list and behaviour as PolicyUpdate.required_features.
+  repeated string required_features = 3;
+}
+
+// Everything one target needs: its desired state, every segment that
+// desired state names, and every set those segments reference.
+message DesiredSnapshot {
+  TargetDesiredState desired = 1;
+  repeated Segment segments = 2;
+  repeated PeerSet sets = 3;
+}
+
+// One piece of desired state for one target, server -> agent. Every new
+// stream begins with a snapshot for each target, and nothing sent on an
+// earlier stream counts as held; incremental pieces follow on the same
+// stream. The agent persists each piece durably before anything acts on
+// it, then converges the kernel and answers with EffectiveState.
+message DesiredUpdate {
+  // The target this piece is for. On a snapshot it equals the snapshot's
+  // TargetDesiredState.target.
+  string target = 1;
+  oneof piece {
+    // The target's complete desired state. It replaces everything the
+    // agent held for the target.
+    DesiredSnapshot snapshot = 2;
+    // A segment, whole. Held for the target until a desired state that no
+    // longer names it replaces the one that did.
+    Segment segment = 3;
+    // A set, whole: replaces whatever the agent held of it. This is also
+    // the answer to a refused set change.
+    PeerSet set = 4;
+    // A change of one set's membership.
+    PeerSetChange set_change = 5;
+    // A new desired state. Segments and sets it needs are sent before it or
+    // after it; until every one is held, the direction waits.
+    TargetDesiredState desired = 6;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Effective state
+// ---------------------------------------------------------------------------
+
+// Where a direction's desired revision stands.
+enum ActivationState {
+  ACTIVATION_STATE_UNSPECIFIED = 0;
+  // Installed and being validated before it is committed. Defined by the
+  // contract; this release validates nothing and never reports it.
+  ACTIVATION_STATE_VALIDATING = 1;
+  // The desired revision is the one the kernel holds.
+  ACTIVATION_STATE_COMMITTED = 2;
+  // The agent holds a desired revision the kernel does not: the reason
+  // says why (a set or segment not yet held, a set below its floor, a
+  // kernel failure). The installed revision keeps enforcing.
+  ACTIVATION_STATE_NOT_ACTIVATED = 3;
+  // The agent cannot say: the kernel could not be read back, or the
+  // persisted desired state could not be loaded. The reason says which.
+  ACTIVATION_STATE_UNKNOWN = 4;
+}
+
+// A set a direction's desired revision references that the agent does not
+// hold at or above its floor.
+message SetBehindFloor {
+  string set_id = 1;
+  // The floor the desired revision requires.
+  uint64 floor = 2;
+  // The generation held; 0 when the set is not held at all.
+  uint64 held_generation = 3;
+}
+
+// One direction of a target's effective state. Three things are kept
+// apart: the revision the agent holds as desired (desired_revision), the
+// revision the kernel holds (revision, mode, activated_at, read back from
+// the owned table), and whether the first is committed as the second
+// (activation).
+message DirectionEffective {
+  Direction direction = 1;
+  // The structure revision installed in the kernel, read back from the
+  // owned table; 0 when the kernel holds none of this contract.
+  uint64 revision = 2;
+  // The mode installed with that revision, read back from the kernel.
+  EnforcementMode mode = 3;
+  // Where the desired revision stands against the installed one.
+  ActivationState activation = 4;
+  // Why the desired revision is not committed: set with NOT_ACTIVATED and
+  // UNKNOWN, empty otherwise.
+  string reason = 5;
+  // When the installed revision was activated, read back from the kernel.
+  google.protobuf.Timestamp activated_at = 6;
+  // The desired revision the agent holds, persisted and not necessarily
+  // installed; 0 when it holds none.
+  uint64 desired_revision = 7;
+  // The sets keeping the desired revision from activating.
+  repeated SetBehindFloor sets_behind_floor = 8;
+  // The segments the desired revision names that the agent does not hold.
+  repeated string missing_segment_ids = 9;
+}
+
+// The generation of one set as the kernel holds it.
+message InstalledSet {
+  // The set's id as the agent holds it. A set the kernel holds that the
+  // agent's held state does not name is reported by its kernel key, the
+  // first 32 hexadecimal characters of its id.
+  string set_id = 1;
+  // The generation recorded in the owned table's generation map, written
+  // in the same transaction as the set's elements.
+  uint64 generation = 2;
+}
+
+// A set change the agent did not apply because it does not hold its base
+// on this stream (PeerSetChange). The sender answers with the set whole.
+message RefusedSetChange {
+  string set_id = 1;
+  uint64 from_generation = 2;
+  uint64 to_generation = 3;
+  // The generation the agent holds on this stream; 0 when it holds none.
+  uint64 held_generation = 4;
+}
+
+// A desired state the agent refused before changing anything, durable or
+// in the kernel: the effective state beside it is the one it kept.
+message RefusedDesired {
+  // The revision of the refused inbound desired state.
+  uint64 revision = 1;
+  // The required features the agent does not know, when that is the
+  // reason: the refusal is permanent for this desired state and is not
+  // answered with a snapshot (ADR-0024 decision 14).
+  repeated string unknown_features = 2;
+  // Why the desired state was refused, when it is not incompatible: it is
+  // malformed (an id, a member or a mode the contract does not allow).
+  string reason = 3;
+}
+
+// A target's effective state, agent -> server. It is the acknowledgement
+// of this contract: sent after every convergence attempt and whenever the
+// kernel read-back changes, it describes what the kernel holds, read back
+// from the kernel, never what was received (ADR-0024 decision 6). Whether
+// the owned table is in the kernel at all stays on every heartbeat
+// (Heartbeat.owned_table).
+message EffectiveState {
+  // The target described.
+  string target = 1;
+  // The inbound direction.
+  DirectionEffective inbound = 2;
+  // Every set the kernel holds for the target, with the generation the
+  // owned table records for it.
+  repeated InstalledSet installed_sets = 3;
+  // Set changes refused since the previous EffectiveState on this stream.
+  repeated RefusedSetChange refused_set_changes = 4;
+  // The most recent desired state the agent refused on this stream; unset
+  // when it refused none, or accepted one since.
+  RefusedDesired refused = 5;
+}

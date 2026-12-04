@@ -16,6 +16,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
 	"github.com/innerwall-dev/innerwall/internal/agent/inventory"
+	"github.com/innerwall-dev/innerwall/internal/agent/reconcile"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
 	"github.com/innerwall-dev/innerwall/internal/cli"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
@@ -24,9 +25,9 @@ import (
 // runDaemon runs the agent: the sync stream with its apply loop into the
 // owned nftables table, periodic inventory and heartbeats, the credential
 // renewal timer, and the flow collection loop with its reporter. Before
-// dialing the control plane it re-applies the policy it last
-// acknowledged, from disk, so a restart or reboot changes nothing on the
-// host (ADR-0011). An expired credential is never a reason to exit, at
+// dialing the control plane it restores what it persisted, from disk: the
+// desired state it holds, or the policy it last acknowledged, so a
+// restart or reboot changes nothing on the host (ADR-0011). An expired credential is never a reason to exit, at
 // start or later: the daemon keeps enforcing from disk and keeps retrying
 // renewal, which the control plane accepts within its renewal grace, and
 // everything else resumes on the fresh credential (ADR-0016 as amended).
@@ -99,39 +100,8 @@ func daemon(ctx context.Context, o daemonOptions) error {
 		log.Warn("the stored credential has expired; enforcing from the persisted policy and retrying renewal until it succeeds", "expired_at", leaf.NotAfter)
 	}
 
-	// Enforcement: the persisted policy is re-applied before anything is
-	// dialed. A corrupt file applies nothing and is reported; the kernel
-	// keeps whatever it holds. A failed re-apply is reported and the
-	// daemon carries on: the next snapshot from the control plane is the
-	// retry, and it is acknowledged FAILED if the kernel still refuses.
-	store := nft.New(nft.Config{Runner: o.runner, StateDir: o.stateDir, Table: o.table, NflogGroup: o.nflogGroup, Log: log.With("loop", "reconcile")})
-	// What the sources, the open window, and the buffer know they lost is
-	// recorded as evidence gaps and shipped with the windows; so is the
-	// time the owned table is gone from the kernel, which every heartbeat
-	// reads and reports (issue #64).
 	gaps := &collect.Gaps{Log: log.With("loop", "collect")}
-	presence := &enforce.Presence{
-		Probe:     store.TablePresent,
-		Installed: func() bool { return store.Current() != nil },
-		Removed:   func(since time.Time) { gaps.Open(collect.GapNoSource, collect.GapTableRemoved, since) },
-		Restored:  func(at time.Time) { gaps.Close(collect.GapNoSource, at) },
-		Log:       log.With("loop", "sync"),
-	}
-	if err := store.Load(); err != nil {
-		if errors.Is(err, enforce.ErrCorruptPolicyFile) {
-			log.Error("PERSISTED POLICY IS CORRUPT; applying nothing from it, the kernel keeps its current rules until the control plane sends a snapshot", "error", err)
-		} else {
-			log.Error("reading persisted policy", "error", err)
-		}
-	} else if cur := store.Current(); cur != nil {
-		if err := store.Restore(ctx); err != nil {
-			log.Error("re-applying persisted policy failed; the kernel keeps its current rules", "version", cur.GetVersion(), "error", err)
-		} else {
-			presence.MarkInstalled(time.Now())
-		}
-	} else {
-		log.Info("no persisted policy; the host stays as it is until the first snapshot")
-	}
+	enf := restoreEnforcement(ctx, o, gaps)
 
 	renewer := &credential.Renewer{Holder: holder, Server: o.server, Log: log.With("loop", "renew")}
 
@@ -144,8 +114,8 @@ func daemon(ctx context.Context, o daemonOptions) error {
 	sources := o.sources
 	if sources == nil {
 		sources = collect.Sources{
-			&conntrack.Source{Log: log.With("loop", "collect"), Classify: store.Classify, Gaps: gaps, ReadBuffer: o.netlinkBuffer, DumpMax: o.dumpMax},
-			&nflog.Source{Group: o.nflogGroup, Decide: store.TerminalDecision, Log: log.With("loop", "collect"), Gaps: gaps, ReadBuffer: o.netlinkBuffer},
+			&conntrack.Source{Log: log.With("loop", "collect"), Classify: enf.classify, Gaps: gaps, ReadBuffer: o.netlinkBuffer, DumpMax: o.dumpMax},
+			&nflog.Source{Group: o.nflogGroup, Decide: enf.terminalDecision, Log: log.With("loop", "collect"), Gaps: gaps, ReadBuffer: o.netlinkBuffer},
 		}
 	}
 	collector := &collect.Collector{
@@ -167,7 +137,11 @@ func daemon(ctx context.Context, o daemonOptions) error {
 	daemon := agentsync.New(agentsync.Config{
 		Server:             o.server,
 		Holder:             holder,
-		Store:              enforce.Watched{PolicyStore: store, Presence: presence},
+		Store:              enforce.Watched{PolicyStore: enf.store, Presence: enf.presence},
+		Desired:            enf.host,
+		Gate:               enf.gate,
+		ReleasePolicy:      enforce.PolicyFile{Path: enforce.PolicyPath(o.stateDir)}.Remove,
+		TakePolicy:         enf.store.Load,
 		AgentVersion:       version,
 		Facts:              inventory.Facts,
 		ListeningServices:  inventory.ListeningServices,
@@ -175,7 +149,7 @@ func daemon(ctx context.Context, o daemonOptions) error {
 		SourceOverruns:     gaps.Overruns,
 		RenewalError:       renewer.LastError,
 		CheckRenewal:       renewer.Check,
-		OwnedTable:         presence.Check,
+		OwnedTable:         enf.presence.Check,
 		OnSyncConfig: func(cfg *innerwallv1.SyncConfig) {
 			collector.SetConfig(cfg)
 			reporter.SetConfig(cfg)
@@ -199,4 +173,105 @@ func daemon(ctx context.Context, o daemonOptions) error {
 	case err := <-errc:
 		return err
 	}
+}
+
+// enforcement is the agent's two paths into the owned table and what
+// decides between them: the per-workload policy store, the desired-state
+// path with its one reconciler for the host's network namespace, the gate
+// that lets exactly one of them write the kernel, and the presence check
+// every heartbeat carries.
+type enforcement struct {
+	store    *nft.Store
+	host     *reconcile.Host
+	rec      *reconcile.Reconciler
+	gate     *enforce.Gate
+	presence *enforce.Presence
+}
+
+// restoreEnforcement builds both paths and restores the one whose state
+// is persisted, before anything is dialed (ADR-0011): persisted desired
+// state when a desired-state file is on disk, the persisted policy
+// otherwise. That path takes the gate. Desired state that cannot be
+// loaded (corrupt, of a newer format or of an earlier one) loads nothing,
+// leaves the kernel as it is and is reported; with no table in the kernel
+// the heartbeat then reports the owned table absent, and nothing is
+// installed in its place (ADR-0024 decision 8). A corrupt policy file is
+// handled as before: nothing applied from it, the kernel keeps its rules
+// until the next snapshot.
+func restoreEnforcement(ctx context.Context, o daemonOptions, gaps *collect.Gaps) *enforcement {
+	log := o.log
+	runner := o.runner
+	if runner == nil {
+		runner = nft.ExecRunner{}
+	}
+	e := &enforcement{gate: &enforce.Gate{}}
+	e.store = nft.New(nft.Config{Runner: nft.GatedRunner{Runner: runner, Gate: e.gate, Writer: enforce.WriterPolicy},
+		StateDir: o.stateDir, Table: o.table, NflogGroup: o.nflogGroup, Log: log.With("loop", "reconcile")})
+	e.rec = reconcile.New(reconcile.Config{
+		Target: reconcile.HostTarget, Runner: nft.GatedRunner{Runner: runner, Gate: e.gate, Writer: enforce.WriterDesired},
+		File: reconcile.File{Path: reconcile.FilePath(o.stateDir, reconcile.HostTarget)}, MarksPath: nft.MarksPath(o.stateDir),
+		Table: o.table, NflogGroup: o.nflogGroup, Log: log.With("loop", "reconcile"),
+	})
+	e.host = reconcile.NewHost(e.rec)
+	// What the sources, the open window, and the buffer know they lost is
+	// recorded as evidence gaps and shipped with the windows; so is the
+	// time the owned table is gone from the kernel, which every heartbeat
+	// reads and reports (issue #64).
+	e.presence = &enforce.Presence{
+		Probe:     e.store.TablePresent,
+		Installed: func() bool { return e.store.Current() != nil || e.host.Expected() },
+		Removed:   func(since time.Time) { gaps.Open(collect.GapNoSource, collect.GapTableRemoved, since) },
+		Restored:  func(at time.Time) { gaps.Close(collect.GapNoSource, at) },
+		Log:       log.With("loop", "sync"),
+	}
+
+	if e.host.Persisted() {
+		e.gate.Hand(enforce.WriterDesired)
+		if err := e.host.Restore(ctx); err != nil {
+			log.Error("PERSISTED DESIRED STATE NOT RESTORED; loading nothing from it, the kernel keeps whatever it holds until the control plane sends a snapshot", "error", err)
+		} else {
+			e.presence.MarkInstalled(time.Now())
+		}
+		return e
+	}
+
+	// The per-workload policy: re-applied before anything is dialed. A
+	// failed re-apply is reported and the daemon carries on: the next
+	// snapshot from the control plane is the retry, and it is acknowledged
+	// FAILED if the kernel still refuses.
+	if err := e.store.Load(); err != nil {
+		if errors.Is(err, enforce.ErrCorruptPolicyFile) {
+			log.Error("PERSISTED POLICY IS CORRUPT; applying nothing from it, the kernel keeps its current rules until the control plane sends a snapshot", "error", err)
+		} else {
+			log.Error("reading persisted policy", "error", err)
+		}
+	} else if cur := e.store.Current(); cur != nil {
+		e.gate.Hand(enforce.WriterPolicy)
+		if err := e.store.Restore(ctx); err != nil {
+			log.Error("re-applying persisted policy failed; the kernel keeps its current rules", "version", cur.GetVersion(), "error", err)
+		} else {
+			e.presence.MarkInstalled(time.Now())
+		}
+	} else {
+		log.Info("no persisted policy; the host stays as it is until the first snapshot")
+	}
+	return e
+}
+
+// classify attributes a connection mark through the allocation of the
+// path that holds the kernel.
+func (e *enforcement) classify(mark uint32) (innerwallv1.PolicyDecision, string) {
+	if e.gate.Holder() == enforce.WriterDesired {
+		return e.rec.Classify(mark)
+	}
+	return e.store.Classify(mark)
+}
+
+// terminalDecision is what a logged packet means under the mode the path
+// holding the kernel installed.
+func (e *enforcement) terminalDecision() innerwallv1.PolicyDecision {
+	if e.gate.Holder() == enforce.WriterDesired {
+		return e.rec.TerminalDecision()
+	}
+	return e.store.TerminalDecision()
 }
