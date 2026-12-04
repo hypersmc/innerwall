@@ -89,10 +89,10 @@ func (t *table) has(id uint32) bool {
 	return slices.ContainsFunc(t.conns, func(c conntrack.Conn) bool { return c.ID == id })
 }
 
-// tcpIn is a TCP connection the peer src opened to the target's port.
-func tcpIn(id uint32, src string, port uint16, mark uint32) conntrack.Conn {
-	return conntrack.Conn{ID: id, Mark: mark, Proto: 6, Protocol: innerwallv1.Protocol_PROTOCOL_TCP,
-		Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(local), SrcPort: 40000 + uint16(id), DstPort: port}
+// tcpIn is a TCP connection the peer src opened to the target's port 80.
+func tcpIn(id uint16, src string, mark uint32) conntrack.Conn {
+	return conntrack.Conn{ID: uint32(id), Mark: mark, Proto: 6, Protocol: innerwallv1.Protocol_PROTOCOL_TCP,
+		Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(local), SrcPort: 40000 + id, DstPort: 80}
 }
 
 // passRig is a rig whose reconciler runs passes over an in-memory table,
@@ -270,8 +270,8 @@ func TestPassFor(t *testing.T) {
 // pending record goes.
 func TestPassRevokesRemovedPeer(t *testing.T) {
 	g := newPassRig(t,
-		tcpIn(1, "10.0.0.1", 80, nft.RuleMark(1)|0x2a),
-		tcpIn(2, "10.0.0.2", 80, nft.RuleMark(1)),
+		tcpIn(1, "10.0.0.1", nft.RuleMark(1)|0x2a),
+		tcpIn(2, "10.0.0.2", nft.RuleMark(1)),
 		conntrack.Conn{ID: 3, Mark: nft.SystemIndex << nft.MarkShift, Proto: 6, Protocol: innerwallv1.Protocol_PROTOCOL_TCP,
 			Src: netip.MustParseAddr("10.0.0.1"), Dst: netip.MustParseAddr(local), DstPort: 22},
 	)
@@ -330,7 +330,7 @@ func TestPassRevokesRemovedPeer(t *testing.T) {
 
 	// The next revoked entry is cleared when the direction leaves
 	// enforced mode.
-	g.conns.conns = append(g.conns.conns, tcpIn(4, "10.0.0.7", 80, nft.RevokedMark))
+	g.conns.conns = append(g.conns.conns, tcpIn(4, "10.0.0.7", nft.RevokedMark))
 	g.send(snap(desired(2, simulation, []string{"seg1"}, map[string]uint64{"A": 3}),
 		[]*innerwallv1.Segment{segment("seg1", tcpRule("a/tcp", 80, "A"))}, addrSet("A", 3, "10.0.0.1", "10.0.0.2")))
 	rc = g.r.RunPending(context.Background())
@@ -343,7 +343,7 @@ func TestPassRevokesRemovedPeer(t *testing.T) {
 // runs: the next start loads the pending record and the pass runs against
 // what the kernel holds; a start with nothing pending runs none.
 func TestPendingPassResumesAfterRestart(t *testing.T) {
-	g := newPassRig(t, tcpIn(1, "10.0.0.1", 80, nft.RuleMark(1)), tcpIn(2, "10.0.0.2", 80, nft.RuleMark(1)))
+	g := newPassRig(t, tcpIn(1, "10.0.0.1", nft.RuleMark(1)), tcpIn(2, "10.0.0.2", nft.RuleMark(1)))
 	g.enforce("10.0.0.1", "10.0.0.2")
 	g.send(pieceChange("A", 1, 2, nil, []string{"10.0.0.1"}))
 	if !g.pendingOnDisk() || g.conns.lists != 0 {
@@ -396,8 +396,8 @@ func TestPendingPassResumesAfterRestart(t *testing.T) {
 // the restored peer's connection is never revoked.
 func TestSupersededPassStops(t *testing.T) {
 	g := newPassRig(t,
-		tcpIn(1, "10.0.0.3", 80, nft.RuleMark(1)), // never admitted: revoked in the first batch
-		tcpIn(2, "10.0.0.1", 80, nft.RuleMark(1)), // removed, then restored before the second batch
+		tcpIn(1, "10.0.0.3", nft.RuleMark(1)), // never admitted: revoked in the first batch
+		tcpIn(2, "10.0.0.1", nft.RuleMark(1)), // removed, then restored before the second batch
 	)
 	g.batch = 1
 	g.r = g.reconciler()
@@ -432,7 +432,7 @@ func TestSupersededPassStops(t *testing.T) {
 // table that cannot be read keeps the work pending, and a scan cut short
 // at its limit is reported incomplete and is not run again.
 func TestPassReportsFailureAndLimit(t *testing.T) {
-	g := newPassRig(t, tcpIn(1, "10.0.0.3", 80, 0), tcpIn(2, "10.0.0.4", 80, 0), tcpIn(3, "10.0.0.5", 80, 0))
+	g := newPassRig(t, tcpIn(1, "10.0.0.3", 0), tcpIn(2, "10.0.0.4", 0), tcpIn(3, "10.0.0.5", 0))
 	g.enforce("10.0.0.1")
 	g.send(pieceChange("A", 1, 2, nil, []string{"10.0.0.1"}))
 	g.conns.listErr = errors.New("netlink is unhappy")
@@ -457,7 +457,7 @@ func TestPoolBoundsWorkers(t *testing.T) {
 	block := make(chan struct{})
 	var rigs []*passRig
 	for range 2 {
-		g := newPassRig(t, tcpIn(1, "10.0.0.3", 80, 0))
+		g := newPassRig(t, tcpIn(1, "10.0.0.3", 0))
 		g.r.cfg.Connections = g.conns
 		g.r.pool = pool
 		g.hook = func(context.Context) {
