@@ -470,7 +470,7 @@ func TestWorkloadRecordNamesTheSetsBehindTheFloor(t *testing.T) {
 		func() (*readmodel.WorkloadRecord, error) {
 			page, err := s.ListWorkloadPage(ctx, readmodel.WorkloadPageQuery{IDs: []identity.WorkloadID{f.DB}, Limit: 10})
 			if err != nil || len(page) != 1 {
-				return nil, fmt.Errorf("page = %d records, %v", len(page), err)
+				return nil, fmt.Errorf("page = %d records: %w", len(page), err)
 			}
 			return &page[0], nil
 		},

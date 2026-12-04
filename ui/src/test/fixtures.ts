@@ -136,7 +136,7 @@ export function notActivated(
 }
 
 // waitingSet is a set a direction waits for, standing for the workloads
-// labelled role=db; held is the generation the agent holds.
+// labeled role=db; held is the generation the agent holds.
 export function waitingSet(
 	id: string,
 	floor: number,

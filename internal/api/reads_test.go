@@ -575,7 +575,7 @@ func TestFlowGapsEndpoint(t *testing.T) {
 	}
 }
 
-// webSetID is the id of the set the workloads labelled role=web are held
+// webSetID is the id of the set the workloads labeled role=web are held
 // in.
 func webSetID() string {
 	set := compiler.SelectorSet(policy.Selector{"role": {"web"}})

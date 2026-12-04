@@ -16,22 +16,34 @@ A connection a rule admits is recorded as `allowed` in simulation and enforced.
 
 ## Sync states
 
-A workload's sync state is its convergence with its latest rendered policy, as its sync stream reports it. The API's `sync.state` is one of four values; the console draws each with a glyph as well as a word, so color is never the only signal.
+A workload's sync state is its convergence with its desired state, derived by the control plane from the effective state its agent reads back from the kernel and reports (ADR-0024 decision 16). The API's `sync.state` is one of four values; the console draws each with a glyph as well as a word, so color is never the only signal, and `innerwall workload status` prints the same word.
 
 | State | Glyph | Meaning | What to do |
 |---|---|---|---|
-| Synced | solid disc | The agent acknowledged applying the latest rendered version. | Nothing. |
-| Pending | half-filled ring | A stream is open and the agent has not yet acknowledged the latest version: it was just rendered, or the stream just began. | Wait; it clears when the agent applies. If it stays, read the agent's journal. |
-| Degraded | solid triangle | The agent reported that applying the latest version failed. The host keeps the policy it had before. | Read the failure on the workload page (`innerwall workload status` prints the sync error), fix its cause on the host, then **Resend snapshot**. |
+| Synced | solid disc | The kernel enforces the desired revision, committed, with every set it references at or above its floor. | Nothing. |
+| Pending | half-filled ring | Something sent is not yet reported effective (the revision was just rendered, or the stream just began), or the direction waits for a set or segment it references. While it waits, the revision it had before keeps enforcing. | Wait; it clears when the agent reports the revision committed. If a set stays behind its floor, the workload page names it. |
+| Degraded | solid triangle | The desired revision was not activated, with a reason (an activation that failed on the kernel); or the agent cannot say what its kernel holds; or synchronization was refused (a contract version the two ends do not share, or a desired state naming a feature the agent does not know). The host keeps enforcing the last complete state it activated. | Read the reason on the workload page (`innerwall workload status` prints it), fix its cause on the host. A transient kernel failure the agent retries by itself; the control plane never answers a failure with a fresh snapshot, which would loop. |
 | Offline | × in a square | The control plane recorded the workload's sync stream ending, or the agent has never connected. | Check the host and the agent. Enforcement on the host is unchanged (fail static). |
 
-![The Workloads table: each workload's labels, mode, sync state with its note, applied version, credential, and agent version](../img/console/13-fleet-workloads-dark.png "The Workloads table, in attention order.")
+Beside the state, each direction reports its **desired** revision and mode against its **effective** state: the revision and mode the kernel enforces, when that revision was activated, the **activation** state, and the desired revision the agent holds. Only the inbound direction has rules in this release.
 
-The note beside the state says more: the version not yet applied, when an apply failed, or how long there has been no contact ("no contact for 2h", "never connected").
+| Activation | API value | Meaning |
+|---|---|---|
+| committed | `committed` | The kernel holds the desired revision the agent holds. |
+| not activated | `not-activated` | The agent holds a desired revision the kernel does not, and says why: a set or segment not yet held, a set below its floor, a kernel failure. The revision installed before it keeps enforcing. |
+| unknown | `unknown` | The agent cannot say what its kernel holds (the table could not be read back, or the persisted state could not be loaded), and says why. |
+
+A set's members change without any revision changing: each change advances the set's generation, and a desired revision names, for each set it references, the lowest generation it needs (its floor). A direction **waiting for a set** is pending and names each such set by what it holds (the workloads a selector matches, an address group, or prefixes) with the generation it needs and the one the agent holds; on the workload page this is the **waiting for** row of the Policy card, and in `workload status` a `waiting for set` line.
+
+There is no per-workload policy version any more: the API's `applied_version` and `latest_version` are gone, and the console's Workloads table shows each workload's **Effective** revision (with the desired one beside it, `r4 → r5`, while the two differ) where it showed an applied version.
+
+![The Workloads table: each workload's labels, mode, sync state with its note, revision, credential, and agent version](../img/console/13-fleet-workloads-dark.png "The Workloads table, in attention order.")
+
+The note beside the state says more: the revision sent and not yet reported, the sets a pending direction waits for ("revision 5 waiting for 2 sets"), the revision not activated and when it failed, an unknown effective state or a refusal, or how long there has been no contact ("no contact for 2h", "never connected").
 
 **Reconnecting.** A workload whose sync stream is down while its flow reports still arrive reads **Reconnecting** instead of Offline: the control channel is reconnecting, but the agent is running and reporting ("control channel down · flow reports arriving"). Flow reports count as live when one arrived within two flow windows (two minutes by default) of the read; the API's `health.telemetry_live`. In the API it is still `sync.state` `offline`, and the simulation review counts the workload as offline.
 
-**Enforcement removed on host.** A workload whose agent reports that its owned table is gone from the kernel (the local kill switch, or anything else that deleted it) reads **Enforcement removed on host**, whatever its sync state: nothing on the host is enforced or observed. The API's `health.owned_table.state` is `absent`. The fleet's `removed` filter selects these workloads, they rank with the degraded ones at the top of the fleet's order, and `GET /api/v1/workloads/counts` counts them in `removed` and in no sync state. The stored sync state still records the version the agent acknowledged, so the sync-state filters (the fleet's state chips, `GET /api/v1/workloads?sync_state=…`) still match a removed workload by that state: a kill-switched host whose last acknowledgment was synced is listed under `synced`, where its row reads Enforcement removed on host, but is not in the `synced` count. To restore the table, **Resend snapshot** ([the kill switch](../guides/promotion-and-enforcement.md#the-kill-switch)).
+**Enforcement removed on host.** A workload whose agent reports that its owned table is gone from the kernel (the local kill switch, or anything else that deleted it) reads **Enforcement removed on host**, whatever its sync state: nothing on the host is enforced or observed. The API's `health.owned_table.state` is `absent`. The fleet's `removed` filter selects these workloads, they rank with the degraded ones at the top of the fleet's order, and `GET /api/v1/workloads/counts` counts them in `removed` and in no sync state. The stored sync state still records what the agent last reported, so the sync-state filters (the fleet's state chips, `GET /api/v1/workloads?sync_state=…`) still match a removed workload by that state: a kill-switched host whose last report was synced is listed under `synced`, where its row reads Enforcement removed on host, but is not in the `synced` count. To restore the table, **Resend snapshot** ([the kill switch](../guides/promotion-and-enforcement.md#the-kill-switch)).
 
 ### Retired
 

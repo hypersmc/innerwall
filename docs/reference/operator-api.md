@@ -26,7 +26,7 @@ A request without a valid credential is `401 unauthenticated`. A request that is
 - **Conditional writes.** Every authored object (ruleset, rule, service, address group) and a workload's label set carries an opaque `version`, also returned as the `ETag`. Updating or deleting one requires `If-Match` with that version: without it the write is `428 precondition-required`, and against a version that has moved it is `412 precondition-failed` with the current version. Creating needs no precondition.
 - **Cursors.** Unbounded reads page by an opaque `cursor`; a page carries `next_cursor`, null on the last page.
 - **Timestamps** are RFC 3339 in UTC; fields are `snake_case`.
-- **Fan-out** is acknowledged, not awaited. `POST /mode-changes` records an intent; convergence is observed on the workload reads as each workload's applied version against its latest. `POST /workloads/{id}/resend-snapshot` is best-effort by design ([states](states.md#resend-snapshot)).
+- **Fan-out** is acknowledged, not awaited. `POST /mode-changes` records an intent; convergence is observed on the workload reads as each workload's effective revision against its desired one ([effective state](#effective-state-on-the-workload-read)). `POST /workloads/{id}/resend-snapshot` is best-effort by design ([states](states.md#resend-snapshot)).
 - **Filters.** `label` filters are repeatable `key=value` requirements in the label grammar, ANDed. The `sync_state` filter on `GET /workloads` matches the stored sync state, so it does not exclude workloads whose enforcement was removed on the host; `GET /workloads/counts` counts those in `removed` and in no sync state ([states](states.md#sync-states)). `GET /workloads` lists the active fleet; `lifecycle=retired` lists the retired workloads instead ([states](states.md#retired)).
 
 ## Endpoints
@@ -48,11 +48,23 @@ Paths are relative to `/api/v1`. Parameters, request and response schemas, and e
 | `GET` | `/workloads` | One page of the fleet in fleet order. |
 | `GET` | `/workloads/counts` | How many workloads the active fleet holds, in total, in each sync state, and with enforcement removed, and how many are retired. |
 | `GET` | `/workloads/{id}` | One workload, in the shape the list uses. |
-| `GET` | `/workloads/{id}/rendered-policy` | The persisted rendered policy of one workload. |
+| `GET` | `/workloads/{id}/rendered-policy` | One workload's persisted desired state read as rules, each naming the sets its peers are held in and their generations. |
 | `GET` | `/workloads/{id}/labels` | A workload's labels, as the resource a label edit is conditioned on. |
 | `PUT` | `/workloads/{id}/labels` | Replace a workload's labels. |
 | `POST` | `/workloads/{id}/resend-snapshot` | Direct a workload's agent to reconnect and receive a fresh snapshot. |
 | `POST` | `/workloads/{id}/retire` | Retire a workload, one way: its credential is refused from then on and it leaves every peer set ([states](states.md#retired)). |
+
+### Effective state on the workload read
+
+The workload read (`GET /workloads` and `GET /workloads/{id}`, one object shape) describes what each host enforces as its agent read it back from the kernel, beside what the control plane wants it to enforce (ADR-0024 decision 16). There is no per-workload policy version. Under `sync`:
+
+- **`state`** is one of the four sync states, derived by the control plane from the effective state the agent reports: `synced` when the kernel enforces the desired revision, committed, with every set it references at or above its floor; `pending` while something sent is not yet reported effective, or while the direction waits for a set or segment it references; `degraded` for an activation that failed (not activated, with a reason), an effective state the agent cannot read, or a refusal; `offline` when no sync stream is recorded open ([states](states.md#sync-states)). The `sync_state` filter, the counts and the fleet order read the same state.
+- **`inbound`** is the inbound direction, the one direction with rules in this release. `inbound.desired` is its desired revision, mode and render instant, null before anything has been rendered. `inbound.effective` is the latest effective state the agent reported for it, null before any report: the revision and mode the kernel enforces and when that revision was activated; `activation`, which is `committed`, `not-activated` (with `reason`) or `unknown` (with `reason`); `held_revision`, the desired revision the agent holds on the host; `sets_behind_floor`, each set the held revision waits for with the generation it needs (`floor`), the one the agent holds, and what the set holds (`peers`: a selector, an address group by id and current name, or prefixes); and `missing_segment_ids`. The report outlives the stream that sent it: an offline workload's is what its kernel held when it was last heard from.
+- **`error`**, **`refusal`**, **`last_acked_at`** (the last effective-state report), **`last_apply_failed_at`** and **`last_snapshot_sent_at`** are as before.
+
+`applied_version`, `latest_version` and `latest_rendered_at` are removed: automation that read them reads `sync.inbound.effective.revision`, `sync.inbound.desired.revision` and `sync.inbound.desired.rendered_at` instead, and looks at the sets separately. A set's membership changes advance its generation and no revision, so comparing two revisions alone no longer says whether a host holds the addresses its rules name.
+
+The rendered-policy read and the dry run keep their shapes. Rules are resolved from the stored segments and sets when they are read; each rule's `peer_cidrs` are its sets' members, and each rule now names its `sets`, each with its `id`, `generation` and `peers`. In a dry run, a set the hypothetical rules would create has no generation yet (`null`).
 
 ### Flows
 
@@ -86,7 +98,7 @@ Paths are relative to `/api/v1`. Parameters, request and response schemas, and e
 | `PUT` | `/address-groups/{id}` | Replace an address group's name and members. |
 | `DELETE` | `/address-groups/{id}` | Delete an address group no rule references. |
 | `POST` | `/selectors/preview` | What a selector resolves to now. |
-| `POST` | `/policies/render-dryrun` | Render a hypothetical policy set and report what would change, persisting nothing. |
+| `POST` | `/policies/render-dryrun` | Render a hypothetical policy set and report what would change, persisting nothing; each reported rule names its sets and their generations. |
 
 ### Mode changes
 

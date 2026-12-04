@@ -40,7 +40,7 @@ const issueText = {
 	offline: () => "takes the change when it reconnects",
 } as const;
 
-// issueLabel is the workload's sync state, labelled as everywhere else.
+// issueLabel is the workload's sync state, labeled as everywhere else.
 const issueLabel = {
 	degraded: syncStates.degraded.label,
 	pending: syncStates.pending.label,
