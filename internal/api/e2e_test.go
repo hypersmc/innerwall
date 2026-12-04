@@ -129,7 +129,7 @@ func TestOperatorWritesEndToEnd(t *testing.T) {
 		t.Fatalf("web-1 was in the change: %v", body)
 	}
 	latest := f.DBVersion + 2
-	if err := st.RecordApplied(ctx, f.DB, latest, innerwallv1.SyncState_SYNC_STATE_SYNCED, tick()); err != nil {
+	if _, err := storetest.Report(ctx, st, f.DB, storetest.Committed(latest), tick()); err != nil {
 		t.Fatal(err)
 	}
 	_, body = ws.call(t, http.MethodGet, "/api/v1/workloads?sync_state=synced&mode=enforced", "", nil)

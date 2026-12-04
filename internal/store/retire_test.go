@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/innerwall-dev/innerwall/internal/authn"
 	"github.com/innerwall-dev/innerwall/internal/compiler"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
@@ -120,10 +122,12 @@ func TestRetiredWorkloadRefusesStreamWrites(t *testing.T) {
 	_, err := s.RecordFacts(ctx, id, &innerwallv1.HostFacts{Hostname: "h"}, now)
 	wantRetired("facts", err)
 	wantRetired("listening services", s.RecordListeningServices(ctx, id, nil, now))
-	wantRetired("hello", s.RecordAgent(ctx, id, registry.AgentInfo{Version: "test"}, 1, nil, now))
+	wantRetired("hello", s.RecordAgent(ctx, id, registry.AgentInfo{Version: "test"}, nil, now))
 	wantRetired("heartbeat", s.RecordHeartbeat(ctx, id, registry.Heartbeat{}, now))
-	wantRetired("applied", s.RecordApplied(ctx, id, 1, innerwallv1.SyncState_SYNC_STATE_SYNCED, now))
-	wantRetired("apply failed", s.RecordApplyFailed(ctx, id, "x", now))
+	_, err = s.RecordEffective(ctx, id, uuid.New(), storetest.Committed(1), now)
+	wantRetired("effective state", err)
+	_, err = s.MarkStreamPending(ctx, id, uuid.New(), now)
+	wantRetired("pending mark", err)
 	wantRetired("renewal", s.RecordRenewal(ctx, id, "2", now.Add(time.Hour), now, nil))
 	wantRetired("labels", s.ReplaceWorkloadLabels(ctx, id, []registry.Label{{Key: "a", Value: "b"}}, ""))
 

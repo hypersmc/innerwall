@@ -174,17 +174,17 @@ func TestRegistryAndRenderTx(t *testing.T) {
 	if err := s.SetWorkloadMode(ctx, id, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "v", Capabilities: []string{"a"}}, 3, nil, now); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "v", Capabilities: []string{"a"}}, nil, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordApplied(ctx, id, 4, innerwallv1.SyncState_SYNC_STATE_SYNCED, now); err != nil {
+	if _, err := storetest.Report(ctx, s, id, storetest.Committed(4), now); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordHeartbeat(ctx, id, registry.Heartbeat{DroppedFlowRecords: 7, SourceOverruns: 2}, now); err != nil {
 		t.Fatal(err)
 	}
 	w, _ = s.LookupWorkload(ctx, id)
-	if len(w.Labels) != 2 || w.Labels[0].Key != "env" || w.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED || w.Agent.Version != "v" || w.AppliedVersion != 4 || w.SyncState != innerwallv1.SyncState_SYNC_STATE_SYNCED || w.DroppedFlowRecords != 7 || w.SourceOverruns != 2 {
+	if len(w.Labels) != 2 || w.Labels[0].Key != "env" || w.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED || w.Agent.Version != "v" || w.EffectiveRevision != 4 || w.SyncState != innerwallv1.SyncState_SYNC_STATE_SYNCED || w.DroppedFlowRecords != 7 || w.SourceOverruns != 2 {
 		t.Fatalf("workload = %+v", w)
 	}
 	if err := s.SetSyncState(ctx, id, innerwallv1.SyncState_SYNC_STATE_DEGRADED, "boom", now); err != nil {
@@ -199,8 +199,9 @@ func TestRegistryAndRenderTx(t *testing.T) {
 		t.Fatalf("unknown err = %v", err)
 	}
 
-	// Render transaction: inputs reflect everything above; policies persist
-	// with versions and announce on the channel.
+	// Render transaction: inputs reflect everything above; desired state
+	// persists with a revision, and the target is announced on the
+	// channel.
 	notified := make(chan compiler.Announcement, 8)
 	ready := make(chan struct{})
 	lctx, cancel := context.WithCancel(ctx)
@@ -215,12 +216,12 @@ func TestRegistryAndRenderTx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Workloads != 1 || len(rep.Changed) != 1 || rep.Changed[0].Version != 1 {
-		t.Fatalf("report = %+v", rep) // mode is ENFORCED, which differs from the empty policy
+	if rep.Workloads != 1 || len(rep.Changed) != 1 || rep.Changed[0].Revision != 1 {
+		t.Fatalf("report = %+v", rep)
 	}
 	select {
 	case c := <-notified:
-		if c.ID != id || c.Version != 1 {
+		if c.Kind != compiler.AnnounceTarget || c.ID != id || c.Revision != 1 {
 			t.Fatalf("notification = %+v", c)
 		}
 	case <-time.After(5 * time.Second):

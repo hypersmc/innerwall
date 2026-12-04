@@ -60,7 +60,7 @@ func TestOfflineMarkNamesItsStream(t *testing.T) {
 
 	// A record from before the migration names no stream: the mark of a
 	// stream that was open across the upgrade is written as it was.
-	if err := s.RecordApplied(ctx, id, 1, innerwallv1.SyncState_SYNC_STATE_SYNCED, at); err != nil {
+	if err := s.SetSyncState(ctx, id, innerwallv1.SyncState_SYNC_STATE_SYNCED, "", at); err != nil {
 		t.Fatal(err)
 	}
 	if !mark(uuid.New(), at.Add(time.Second)) {
@@ -80,8 +80,8 @@ func TestOfflineMarkNamesItsStream(t *testing.T) {
 	if err := s.RecordStreamOpen(ctx, id, b, at.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordApplied(ctx, id, 1, innerwallv1.SyncState_SYNC_STATE_SYNCED, at.Add(4*time.Second)); err != nil {
-		t.Fatal(err)
+	if written, err := s.RecordEffective(ctx, id, b, storetest.Committed(1), at.Add(4*time.Second)); err != nil || !written {
+		t.Fatalf("stream b's report: written %v, %v", written, err)
 	}
 	if mark(a, at.Add(5*time.Second)) {
 		t.Fatal("the mark of a stream older than the one the record names was written")

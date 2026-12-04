@@ -78,7 +78,7 @@ func newWriteSurface(t *testing.T) *writeSurface {
 	}
 	// The agents applied the first render.
 	for i := range mem.Workloads {
-		mem.Workloads[i].AppliedVersion = 1
+		mem.Workloads[i].EffectiveRevision = 1
 	}
 	reads := &readmodel.Reader{Store: mem, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
 	ws.directives = &fleettest.Directives{}

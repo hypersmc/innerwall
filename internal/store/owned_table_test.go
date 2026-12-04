@@ -73,10 +73,10 @@ func TestOwnedTableStateFollowsHeartbeatsAndAcks(t *testing.T) {
 	heartbeat(innerwallv1.OwnedTableState_OWNED_TABLE_STATE_UNSPECIFIED, removed.Add(time.Minute))
 	check("unknown after absent", innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT, &removed)
 
-	if err := s.RecordApplied(ctx, id, 3, innerwallv1.SyncState_SYNC_STATE_SYNCED, removed.Add(2*time.Minute)); err != nil {
+	if _, err := storetest.Report(ctx, s, id, storetest.Committed(3), removed.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	check("after an applied ack", innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT, nil)
+	check("after a committed activation", innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT, nil)
 
 	heartbeat(innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT, removed.Add(3*time.Minute))
 	heartbeat(innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT, removed.Add(4*time.Minute))
@@ -85,7 +85,7 @@ func TestOwnedTableStateFollowsHeartbeatsAndAcks(t *testing.T) {
 	// An agent that predates the field never reported a state; an applied
 	// ack does not invent one for it.
 	other := enrollWorkload(t, s)
-	if err := s.RecordApplied(ctx, other, 1, innerwallv1.SyncState_SYNC_STATE_SYNCED, at); err != nil {
+	if _, err := storetest.Report(ctx, s, other, storetest.Committed(1), at); err != nil {
 		t.Fatal(err)
 	}
 	if w, err := s.LookupWorkload(ctx, other); err != nil || w.OwnedTable != innerwallv1.OwnedTableState_OWNED_TABLE_STATE_UNSPECIFIED {
@@ -175,7 +175,7 @@ func TestRemovedTableRanksAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordApplied(ctx, f.Web, pol.GetVersion(), innerwallv1.SyncState_SYNC_STATE_SYNCED, f.Now.Add(time.Minute)); err != nil {
+	if _, err := storetest.Report(ctx, s, f.Web, storetest.Committed(pol.GetVersion()), f.Now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	order("restored", "db-1", "cache-1", "web-1")

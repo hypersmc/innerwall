@@ -210,7 +210,7 @@ func TestExpiredCredentialMayOnlyRenewWithinGrace(t *testing.T) {
 	if err := agent.cred.ReplaceCertificate(renewed.CertificatePEM, renewed.BundlePEM); err != nil {
 		t.Fatal(err)
 	}
-	agent.connect(0, facts("grace-1", "10.9.0.1/24"))
+	agent.connect(facts("grace-1", "10.9.0.1/24"))
 	agent.expectHelloAck()
 	agent.disconnect()
 

@@ -131,6 +131,7 @@ func TestServeRefusesExpiredCredentialAfterRestart(t *testing.T) {
 		Server:       gateway,
 		Holder:       holder,
 		Store:        &enforce.MemoryStore{},
+		Desired:      testDesiredPath(t),
 		Facts:        func() *innerwallv1.HostFacts { return facts },
 		BackoffBase:  50 * time.Millisecond,
 		BackoffCap:   250 * time.Millisecond,

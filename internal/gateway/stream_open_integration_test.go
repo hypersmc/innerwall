@@ -64,10 +64,10 @@ func notHeld(t *testing.T, h *harness, a *testAgent) {
 // SYNCED, ends it, and waits for its end to be recorded OFFLINE.
 func syncedThenOffline(t *testing.T, st *store.Store, a *testAgent, what string) {
 	t.Helper()
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
-	snap := a.expectSnapshot()
-	a.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	a.expectSnapshot()
+	a.applied()
 	waitFor(t, st, a.id, what+": synced", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED
 	})
@@ -97,7 +97,7 @@ func TestStreamEndsWhenItsOpenIsNotRecorded(t *testing.T) {
 	syncedThenOffline(t, st, a, "the first stream")
 
 	fail.errs <- errStoreDown
-	a.connect(1, nil)
+	a.connect(nil)
 	err = streamEnded(t, a)
 	wantCode(t, err, codes.Unavailable)
 	if strings.Contains(err.Error(), "connection reset") {
@@ -128,7 +128,7 @@ func TestStreamOpenRecordedButReportedFailedEndsOffline(t *testing.T) {
 	a := enrollAgent(t, h, token, "h-1", "10.0.0.10/24")
 
 	fail.errs <- errStoreDown
-	a.connect(0, nil)
+	a.connect(nil)
 	wantCode(t, streamEnded(t, a), codes.Unavailable)
 	notHeld(t, h, a)
 	if w, err := st.LookupWorkload(ctx, a.id); err != nil || w.SyncState != innerwallv1.SyncState_SYNC_STATE_OFFLINE {
@@ -155,10 +155,10 @@ func TestFailedStreamOpenLeavesAnotherReplicasStream(t *testing.T) {
 	}
 	live := enrollAgent(t, a, token, "h-1", "10.0.0.10/24")
 	live.h = b
-	live.connect(0, nil)
+	live.connect(nil)
 	live.expectHelloAck()
-	snap := live.expectSnapshot()
-	live.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	live.expectSnapshot()
+	live.applied()
 	waitFor(t, st, live.id, "synced on replica B", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED
 	})
@@ -166,13 +166,13 @@ func TestFailedStreamOpenLeavesAnotherReplicasStream(t *testing.T) {
 	failed := live.twin()
 	failed.h = a
 	fail.errs <- errStoreDown
-	failed.connect(snap.GetVersion(), nil)
+	failed.connect(nil)
 	wantCode(t, streamEnded(t, failed), codes.Unavailable)
 	notHeld(t, a, failed)
 	if w, err := st.LookupWorkload(ctx, live.id); err != nil || w.SyncState != innerwallv1.SyncState_SYNC_STATE_SYNCED {
 		t.Fatalf("a failed open on replica A left the workload served on replica B reading %v (err %v)", w.SyncState, err)
 	}
-	live.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	live.applied()
 	live.disconnect()
 	waitFor(t, st, live.id, "offline once replica B's stream ends", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_OFFLINE
@@ -210,7 +210,7 @@ func TestStreamOpenRefusalsAnswerAsHello(t *testing.T) {
 			}
 			a := enrollAgent(t, h, token, "h-1", "10.0.0.10/24")
 			fail.errs <- tc.err
-			a.connect(0, nil)
+			a.connect(nil)
 			tc.want(t, streamEnded(t, a))
 			notHeld(t, h, a)
 			syncedThenOffline(t, st, a, "the stream after the refused one")
@@ -278,7 +278,7 @@ func TestStreamEndWaitsForItsSnapshotStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := enrollAgent(t, h, token, "h-1", "10.0.0.10/24")
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	a.expectSnapshot()
 	select {

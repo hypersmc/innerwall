@@ -281,7 +281,7 @@ func TestFlowPipelineEndToEnd(t *testing.T) {
 	}
 
 	// The heartbeat's renewal status lands in the registry and clears.
-	db.connect(0, facts("db-1", "10.0.0.10/24"))
+	db.connect(facts("db-1", "10.0.0.10/24"))
 	db.expectHelloAck()
 	db.expectSnapshot()
 	db.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Heartbeat{Heartbeat: &innerwallv1.Heartbeat{UptimeSeconds: 1, DroppedFlowRecords: 9, SourceOverruns: 4, CredentialRenewalError: "renewal refused: boom"}}})

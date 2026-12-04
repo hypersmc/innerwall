@@ -60,16 +60,16 @@ type AgentInfo struct {
 // Workload is the control plane's record of one workload: identity plus
 // everything mutable that lives beside it rather than in the credential.
 type Workload struct {
-	ID                 identity.WorkloadID
-	Hostname           string
-	Labels             []Label
-	Mode               innerwallv1.EnforcementMode
-	Facts              *innerwallv1.HostFacts
-	Addresses          []netip.Addr
-	Agent              AgentInfo
-	EnrolledAt         time.Time
-	LastSeenAt         *time.Time
-	SyncState          innerwallv1.SyncState
+	ID         identity.WorkloadID
+	Hostname   string
+	Labels     []Label
+	Mode       innerwallv1.EnforcementMode
+	Facts      *innerwallv1.HostFacts
+	Addresses  []netip.Addr
+	Agent      AgentInfo
+	EnrolledAt time.Time
+	LastSeenAt *time.Time
+	SyncState  innerwallv1.SyncState
 	// EffectiveRevision is the inbound revision the agent last reported
 	// its kernel enforcing (ADR-0024 decision 6), zero before any report.
 	EffectiveRevision  uint64

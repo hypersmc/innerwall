@@ -75,7 +75,7 @@ func TestModeChangeTransaction(t *testing.T) {
 	// The read model sees the drift the change produced: latest ahead
 	// of applied on the workloads that moved.
 	rec2, err := s.GetWorkloadRecord(ctx, f.DB)
-	if err != nil || rec2.LatestVersion != dbV+1 || rec2.AppliedVersion != 0 {
+	if err != nil || rec2.LatestVersion != dbV+1 || rec2.EffectiveRevision != 0 {
 		t.Fatalf("db record = %+v %v", rec2, err)
 	}
 	// A change by id records no selector.
