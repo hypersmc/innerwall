@@ -516,6 +516,10 @@ func TestNetnsRole(t *testing.T) {
 		runInPlaceRestart(t)
 	case "legacy":
 		runLegacy(t)
+	case "desired":
+		runDesired(t)
+	case "desired-restart":
+		runDesiredRestart(t)
 	case "down":
 		// The presence read a heartbeat carries sees the table before the
 		// kill switch and its absence after (issue #64).
