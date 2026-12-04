@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft/nfttest"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
 
@@ -142,7 +143,7 @@ func (s *sim) deliver(u *innerwallv1.DesiredUpdate) {
 
 func (s *sim) check(eff *innerwallv1.EffectiveState) {
 	s.t.Helper()
-	tb := s.g.k.snapshot()
+	tb := s.g.k.Snapshot()
 	in := eff.GetInbound()
 	var rec struct {
 		rev  uint64
@@ -150,10 +151,10 @@ func (s *sim) check(eff *innerwallv1.EffectiveState) {
 	}
 	gens := map[string]uint64{}
 	if tb != nil {
-		if r, ok := tb.dirs[uint32(inbound)]; ok {
+		if r, ok := tb.Dirs[uint32(inbound)]; ok {
 			rec.rev, rec.mode = r.Revision, r.Mode
 		}
-		gens = tb.gens
+		gens = tb.Gens
 	}
 	got := map[string]uint64{}
 	for id, g := range installed(eff) {
@@ -326,9 +327,9 @@ func (s *sim) step() {
 	case op < 15:
 		s.flush(s.rng.IntN(4) - 1)
 	case op < 16:
-		s.g.k.fail(1 + s.rng.IntN(5))
+		s.g.k.Fail(1 + s.rng.IntN(5))
 	case op < 17:
-		s.g.k.drop()
+		s.g.k.Drop()
 	case op < 18:
 		// A change on a base the agent does not hold.
 		if refs := s.referenced(); len(refs) > 0 {
@@ -345,7 +346,7 @@ func (s *sim) step() {
 // quiesce delivers everything held back, with no failure injected, until
 // the agent has nothing more to say.
 func (s *sim) quiesce() *innerwallv1.EffectiveState {
-	s.g.k.fail(0)
+	s.g.k.Fail(0)
 	var eff *innerwallv1.EffectiveState
 	for range 10 {
 		s.flush(-1)
@@ -372,15 +373,15 @@ func TestReconcilerConvergesProperty(t *testing.T) {
 			s.rules = []cpRule{{id: "r0/tcp", port: 1000, sets: []string{setName(0)}}}
 			s.bump()
 			// (a), after every committed transaction.
-			s.g.k.onCommit = func(tb *fkTable) {
-				rec, ok := tb.dirs[uint32(inbound)]
+			s.g.k.OnCommit = func(tb *nfttest.Table) {
+				rec, ok := tb.Dirs[uint32(inbound)]
 				if !ok {
 					return
 				}
 				floors := s.barrier[rec.Revision]
-				for _, key := range tb.referencedKeys() {
+				for _, key := range tb.ReferencedKeys() {
 					id := sid(names[key])
-					if gen := tb.gens[key]; gen < max(floors[id], 1) {
+					if gen := tb.Gens[key]; gen < max(floors[id], 1) {
 						t.Fatalf("(a) revision %d active with set %s at %d, below its floor %d", rec.Revision, names[key], gen, floors[id])
 					}
 				}
@@ -396,12 +397,12 @@ func TestReconcilerConvergesProperty(t *testing.T) {
 			if in.GetActivation() != committed || in.GetRevision() != s.rev || in.GetMode() != s.mode || in.GetDesiredRevision() != s.rev {
 				t.Fatalf("(b) after quiescing: %v; desired revision %d mode %v", eff, s.rev, s.mode)
 			}
-			tb := s.g.k.snapshot()
+			tb := s.g.k.Snapshot()
 			want := map[string]uint64{}
 			if s.mode != visibility {
 				for _, n := range s.referenced() {
 					want[sid(n)] = s.sets[n].gen
-					if got := tb.members(KernelKey(sid(n))); !slices.Equal(got, s.sets[n].members) {
+					if got := tb.Members(KernelKey(sid(n))); !slices.Equal(got, s.sets[n].members) {
 						t.Fatalf("(b) set %s holds %v in the kernel, desired %v", n, got, s.sets[n].members)
 					}
 				}

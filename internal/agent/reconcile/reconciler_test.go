@@ -11,6 +11,7 @@ import (
 
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
+	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft/nfttest"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
 
@@ -33,12 +34,12 @@ func baseline(g *rig) *innerwallv1.EffectiveState {
 func TestActivationIsReadBackFromTheKernel(t *testing.T) {
 	g := newRig(t)
 	eff := baseline(g)
-	tb := g.k.snapshot()
+	tb := g.k.Snapshot()
 	key := KernelKey(sid("A"))
-	if tb.dirs[uint32(inbound)].Revision != 1 || tb.dirs[uint32(inbound)].Mode != enforced || tb.gens[key] != 3 {
-		t.Fatalf("kernel record %v gens %v", tb.dirs, tb.gens)
+	if tb.Dirs[uint32(inbound)].Revision != 1 || tb.Dirs[uint32(inbound)].Mode != enforced || tb.Gens[key] != 3 {
+		t.Fatalf("kernel record %v gens %v", tb.Dirs, tb.Gens)
 	}
-	if got := tb.members(key); !slices.Equal(got, []string{"10.0.0.1", "10.0.0.2"}) {
+	if got := tb.Members(key); !slices.Equal(got, []string{"10.0.0.1", "10.0.0.2"}) {
 		t.Fatalf("kernel members = %v", got)
 	}
 	if !eff.GetInbound().GetActivatedAt().AsTime().Equal(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)) ||
@@ -48,8 +49,8 @@ func TestActivationIsReadBackFromTheKernel(t *testing.T) {
 	if _, err := os.Stat(g.path()); err != nil {
 		t.Fatalf("desired state not persisted: %v", err)
 	}
-	if !strings.Contains(strings.Join(tb.chains[nft.ChainName], "\n"), `"innerwall rule a/tcp mark 1"`) {
-		t.Fatalf("chain = %v", tb.chains[nft.ChainName])
+	if !strings.Contains(strings.Join(tb.Chains[nft.ChainName], "\n"), `"innerwall rule a/tcp mark 1"`) {
+		t.Fatalf("chain = %v", tb.Chains[nft.ChainName])
 	}
 }
 
@@ -61,7 +62,7 @@ func TestActivationIsReadBackFromTheKernel(t *testing.T) {
 func TestMissingSetKeepsPreviousStateEnforcing(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
-	chain := g.k.snapshot().chains[nft.ChainName]
+	chain := g.k.Snapshot().Chains[nft.ChainName]
 
 	g.send(pieceSegment(segment("seg2", tcpRule("a/tcp", 80, "A"), tcpRule("b/tcp", 443, "B"))))
 	eff := g.send(pieceDesired(desired(2, enforced, []string{"seg2"}, map[string]uint64{"A": 3, "B": 5})))
@@ -70,21 +71,21 @@ func TestMissingSetKeepsPreviousStateEnforcing(t *testing.T) {
 		!strings.Contains(in.GetReason(), sid("B")) || len(in.GetSetsBehindFloor()) != 1 || in.GetSetsBehindFloor()[0].GetFloor() != 5 {
 		t.Fatalf("waiting effective = %v", eff)
 	}
-	if got := g.k.snapshot().chains[nft.ChainName]; !slices.Equal(got, chain) {
+	if got := g.k.Snapshot().Chains[nft.ChainName]; !slices.Equal(got, chain) {
 		t.Fatalf("the chain changed while waiting:\n%v", got)
 	}
 
 	// Membership of A moves: installed on its own, the chain untouched.
-	before := len(g.k.applied())
+	before := len(g.k.Applied())
 	eff = g.send(pieceChange("A", 3, 4, []string{"10.0.0.3"}, []string{"10.0.0.1"}))
-	scripts := g.k.applied()
+	scripts := g.k.Applied()
 	if len(scripts) != before+1 || strings.Contains(scripts[len(scripts)-1], "chain") || strings.Contains(scripts[len(scripts)-1], nft.DirectionMap) {
 		t.Fatalf("membership change while waiting was not element updates alone:\n%s", scripts[len(scripts)-1])
 	}
-	tb := g.k.snapshot()
-	if !slices.Equal(tb.members(KernelKey(sid("A"))), []string{"10.0.0.2", "10.0.0.3"}) || tb.gens[KernelKey(sid("A"))] != 4 || installed(eff)[sid("A")] != 4 ||
+	tb := g.k.Snapshot()
+	if !slices.Equal(tb.Members(KernelKey(sid("A"))), []string{"10.0.0.2", "10.0.0.3"}) || tb.Gens[KernelKey(sid("A"))] != 4 || installed(eff)[sid("A")] != 4 ||
 		eff.GetInbound().GetRevision() != 1 || eff.GetInbound().GetActivation() != notActive {
-		t.Fatalf("after the change: members %v, effective %v", tb.members(KernelKey(sid("A"))), eff)
+		t.Fatalf("after the change: members %v, effective %v", tb.Members(KernelKey(sid("A"))), eff)
 	}
 
 	// B arrives below its floor: still waiting. At its floor: activated.
@@ -106,12 +107,12 @@ func TestMissingSetKeepsPreviousStateEnforcing(t *testing.T) {
 func TestSetChangeWithoutBaseIsRefused(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
-	before := len(g.k.applied())
+	before := len(g.k.Applied())
 	eff := g.send(pieceChange("A", 2, 4, []string{"10.0.0.7"}, nil))
 	if rs := eff.GetRefusedSetChanges(); len(rs) != 1 || rs[0].GetSetId() != sid("A") || rs[0].GetHeldGeneration() != 3 || rs[0].GetFromGeneration() != 2 {
 		t.Fatalf("refusals = %v", rs)
 	}
-	if len(g.k.applied()) != before || g.r.Held().Sets[sid("A")].Generation != 3 {
+	if len(g.k.Applied()) != before || g.r.Held().Sets[sid("A")].Generation != 3 {
 		t.Fatal("a refused change was applied")
 	}
 	eff = g.send(pieceChange("Z", 1, 2, []string{"10.0.0.7"}, nil))
@@ -142,7 +143,7 @@ func TestUnknownRequiredFeatureChangesNothing(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
 	file, _ := os.ReadFile(g.path())
-	before := len(g.k.applied())
+	before := len(g.k.Applied())
 	for _, u := range []*innerwallv1.DesiredUpdate{
 		snap(desired(9, simulation, []string{"seg1"}, nil, "known-feature", "warp-drive"), []*innerwallv1.Segment{segment("seg1", tcpRule("a/tcp", 80, "A"))}, addrSet("A", 3)),
 		pieceDesired(desired(9, simulation, []string{"seg1"}, nil, "warp-drive")),
@@ -160,7 +161,7 @@ func TestUnknownRequiredFeatureChangesNothing(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(g.path())
-	if string(after) != string(file) || len(g.k.applied()) != before {
+	if string(after) != string(file) || len(g.k.Applied()) != before {
 		t.Fatal("an incompatible desired state changed the persisted state or the kernel")
 	}
 }
@@ -172,14 +173,14 @@ func TestUnknownRequiredFeatureChangesNothing(t *testing.T) {
 func TestTransientKernelFailureRetriesBoundedly(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
-	g.k.fail(2)
+	g.k.Fail(2)
 	eff := g.send(pieceChange("A", 3, 4, []string{"10.0.0.5"}, nil))
 	if installed(eff)[sid("A")] != 4 {
 		t.Fatalf("two failures were not retried through: %v", eff)
 	}
-	g.k.fail(5)
+	g.k.Fail(5)
 	eff = g.send(pieceDesired(desired(2, simulation, []string{"seg1"}, nil)))
-	if eff.GetInbound().GetActivation() != notActive || eff.GetInbound().GetRevision() != 1 || !strings.Contains(eff.GetInbound().GetReason(), errInjected.Error()) {
+	if eff.GetInbound().GetActivation() != notActive || eff.GetInbound().GetRevision() != 1 || !strings.Contains(eff.GetInbound().GetReason(), nfttest.ErrInjected.Error()) {
 		t.Fatalf("after exhausted retries: %v", eff)
 	}
 	eff, ok := g.r.Observe(context.Background())
@@ -190,7 +191,7 @@ func TestTransientKernelFailureRetriesBoundedly(t *testing.T) {
 		t.Fatal("an unchanged read-back was reported again")
 	}
 	// A table removed behind the agent is a change of the read-back.
-	g.k.drop()
+	g.k.Drop()
 	if eff, ok := g.r.Observe(context.Background()); !ok || eff.GetInbound().GetRevision() != 0 || eff.GetInbound().GetActivation() != notActive {
 		t.Fatalf("after the table was dropped: %v %v", ok, eff)
 	}
@@ -226,12 +227,12 @@ func TestPersistedStateRefusedLoadsNothing(t *testing.T) {
 			if err := os.WriteFile(g.path(), c.data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			before, applies := g.k.snapshot(), len(g.k.applied())
+			before, applies := g.k.Snapshot(), len(g.k.Applied())
 			r := g.reconciler()
 			if err := r.Restore(context.Background()); !errors.Is(err, c.want) {
 				t.Fatalf("restore = %v, want %v", err, c.want)
 			}
-			if len(g.k.applied()) != applies || !tablesEqual(g.k.snapshot(), before) {
+			if len(g.k.Applied()) != applies || !tablesEqual(g.k.Snapshot(), before) {
 				t.Fatal("a refused persisted state touched the kernel")
 			}
 			eff := r.Effective(context.Background())
@@ -249,7 +250,7 @@ func TestPersistedStateRefusedLoadsNothing(t *testing.T) {
 	if err := os.WriteFile(g.path(), good, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g.k.drop()
+	g.k.Drop()
 	r := g.reconciler()
 	if err := r.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -260,28 +261,28 @@ func TestPersistedStateRefusedLoadsNothing(t *testing.T) {
 	}
 }
 
-func tablesEqual(a, b *fkTable) bool {
+func tablesEqual(a, b *nfttest.Table) bool {
 	if (a == nil) != (b == nil) {
 		return false
 	}
 	if a == nil {
 		return true
 	}
-	if a.comment != b.comment || len(a.gens) != len(b.gens) || len(a.chains) != len(b.chains) || len(a.sets) != len(b.sets) || len(a.dirs) != len(b.dirs) {
+	if a.Comment != b.Comment || len(a.Gens) != len(b.Gens) || len(a.Chains) != len(b.Chains) || len(a.Sets) != len(b.Sets) || len(a.Dirs) != len(b.Dirs) {
 		return false
 	}
-	for k, v := range a.gens {
-		if b.gens[k] != v {
+	for k, v := range a.Gens {
+		if b.Gens[k] != v {
 			return false
 		}
 	}
-	for k, v := range a.chains {
-		if !slices.Equal(b.chains[k], v) {
+	for k, v := range a.Chains {
+		if !slices.Equal(b.Chains[k], v) {
 			return false
 		}
 	}
-	for k, v := range a.dirs {
-		if b.dirs[k] != v {
+	for k, v := range a.Dirs {
+		if b.Dirs[k] != v {
 			return false
 		}
 	}
@@ -299,7 +300,7 @@ func TestRestoreFailureWithNoTableReportsAbsent(t *testing.T) {
 	if err := g.r.Restore(context.Background()); !errors.Is(err, ErrNewerFormat) {
 		t.Fatalf("restore = %v", err)
 	}
-	if len(g.k.applied()) != 0 || g.k.snapshot() != nil {
+	if len(g.k.Applied()) != 0 || g.k.Snapshot() != nil {
 		t.Fatal("something was installed in place of the unreadable state")
 	}
 	p := &enforce.Presence{
@@ -321,13 +322,13 @@ func TestRestoreFailureWithNoTableReportsAbsent(t *testing.T) {
 func TestRestartReadsBackWithoutApplying(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
-	applies := len(g.k.applied())
+	applies := len(g.k.Applied())
 	r := g.reconciler()
 	if ok, err := r.Load(); !ok || err != nil {
 		t.Fatalf("load = %v, %v", ok, err)
 	}
 	eff := r.Effective(context.Background())
-	if len(g.k.applied()) != applies || eff.GetInbound().GetActivation() != committed || eff.GetInbound().GetRevision() != 1 ||
+	if len(g.k.Applied()) != applies || eff.GetInbound().GetActivation() != committed || eff.GetInbound().GetRevision() != 1 ||
 		eff.GetInbound().GetMode() != enforced || installed(eff)[sid("A")] != 3 {
 		t.Fatalf("read back after a restart: %v", eff)
 	}
@@ -344,8 +345,8 @@ func TestVisibilityHoldsDesiredStateAndInstallsOnlyObservation(t *testing.T) {
 	g := newRig(t)
 	eff := g.send(snap(desired(1, visibility, []string{"seg1"}, nil),
 		[]*innerwallv1.Segment{segment("seg1", tcpRule("a/tcp", 80, "A"))}, addrSet("A", 1, "10.0.0.1")))
-	tb := g.k.snapshot()
-	if eff.GetInbound().GetActivation() != committed || len(tb.sets) != 0 || len(tb.chains[nft.ObserveChainName]) != 1 || len(tb.chains) != 1 {
+	tb := g.k.Snapshot()
+	if eff.GetInbound().GetActivation() != committed || len(tb.Sets) != 0 || len(tb.Chains[nft.ObserveChainName]) != 1 || len(tb.Chains) != 1 {
 		t.Fatalf("visibility kernel: %+v effective %v", tb, eff)
 	}
 	if g.r.Held().Sets[sid("A")] == nil {
@@ -386,13 +387,13 @@ func TestMalformedPiecesAreRefused(t *testing.T) {
 func TestRestoreOntoMatchingKernelAppliesNothing(t *testing.T) {
 	g := newRig(t)
 	baseline(g)
-	applies := len(g.k.applied())
+	applies := len(g.k.Applied())
 	r := g.reconciler()
 	if err := r.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.k.applied()) != applies {
-		t.Fatalf("a restore onto the same revision applied:\n%s", g.k.applied()[applies:])
+	if len(g.k.Applied()) != applies {
+		t.Fatalf("a restore onto the same revision applied:\n%s", g.k.Applied()[applies:])
 	}
 
 	// The set moves on disk only, as if the agent died before the kernel.
@@ -405,12 +406,12 @@ func TestRestoreOntoMatchingKernelAppliesNothing(t *testing.T) {
 	if err := r.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	scripts := g.k.applied()
+	scripts := g.k.Applied()
 	if len(scripts) != applies+1 || strings.Contains(scripts[applies], "chain") {
 		t.Fatalf("restore with a set ahead of the kernel applied:\n%s", strings.Join(scripts[applies:], "\n---\n"))
 	}
-	tb := g.k.snapshot()
-	if !slices.Equal(tb.members(KernelKey(sid("A"))), []string{"10.0.0.4"}) || tb.gens[KernelKey(sid("A"))] != 4 {
-		t.Fatalf("kernel after restore: %v gens %v", tb.members(KernelKey(sid("A"))), tb.gens)
+	tb := g.k.Snapshot()
+	if !slices.Equal(tb.Members(KernelKey(sid("A"))), []string{"10.0.0.4"}) || tb.Gens[KernelKey(sid("A"))] != 4 {
+		t.Fatalf("kernel after restore: %v gens %v", tb.Members(KernelKey(sid("A"))), tb.Gens)
 	}
 }

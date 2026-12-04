@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
+	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft/nfttest"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
 
@@ -86,13 +87,13 @@ func pieceChange(name string, from, to uint64, added, removed []string) *innerwa
 type rig struct {
 	t   *testing.T
 	dir string
-	k   *fakeKernel
+	k   *nfttest.Kernel
 	r   *Reconciler
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	g := &rig{t: t, dir: t.TempDir(), k: &fakeKernel{}}
+	g := &rig{t: t, dir: t.TempDir(), k: &nfttest.Kernel{}}
 	g.r = g.reconciler()
 	return g
 }
