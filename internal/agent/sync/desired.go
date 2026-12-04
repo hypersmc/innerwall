@@ -7,6 +7,7 @@ import (
 
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
+	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // DesiredPath is the agent's desired-state path (ADR-0024): desired state
@@ -58,12 +59,14 @@ type session struct {
 }
 
 // routePolicy decides a PolicyUpdate's stream, and hands the kernel to the
-// policy path when a snapshot it will apply arrives while the
-// desired-state path holds it: the persisted desired state is removed, so
-// a restart restores the policy path's state, and the policy path reloads
-// what it persisted (the mark allocation the other path may have grown)
-// before it applies. A snapshot naming an unknown required feature is
-// refused by applyUpdate before anything changes, and hands nothing over.
+// policy path when a snapshot it will apply arrives while another path
+// holds it. The policy path reloads what it persisted (the mark
+// allocation the other path may have grown) before it applies. The
+// persisted desired state is removed only once a policy snapshot is
+// installed (afterPolicy), so a crash before that restores the desired
+// state the kernel still holds. A snapshot naming an unknown required
+// feature is refused by applyUpdate before anything changes, and hands
+// nothing over.
 func (d *Daemon) routePolicy(s *session, u *innerwallv1.PolicyUpdate) error {
 	if s.path == pathDesired {
 		return fmt.Errorf("%w: a policy update on a stream that carries desired state", errProtocol)
@@ -77,15 +80,26 @@ func (d *Daemon) routePolicy(s *session, u *innerwallv1.PolicyUpdate) error {
 	}
 	from := d.cfg.Gate.Hand(enforce.WriterPolicy)
 	d.log.Info("a policy snapshot hands the kernel to the per-workload policy path", "from", from)
-	if err := d.cfg.Desired.Release(); err != nil {
-		d.log.Error("removing the persisted desired state failed; a restart may restore it instead of the policy", "error", err)
-	}
+	d.releaseDesired = from == enforce.WriterDesired
 	if d.cfg.TakePolicy != nil {
 		if err := d.cfg.TakePolicy(); err != nil {
 			d.log.Error("reloading the persisted policy state failed", "error", err)
 		}
 	}
 	return nil
+}
+
+// afterPolicy removes the persisted desired state once the policy path,
+// which took the kernel from the desired-state path, has installed a
+// snapshot, so the next start restores the policy.
+func (d *Daemon) afterPolicy(u *innerwallv1.PolicyUpdate) {
+	if !d.releaseDesired || u.GetSnapshot() == nil || !rendered.Equal(d.cfg.Store.Current(), rendered.Canonical(u.GetSnapshot().GetPolicy())) {
+		return
+	}
+	d.releaseDesired = false
+	if err := d.cfg.Desired.Release(); err != nil {
+		d.log.Error("removing the persisted desired state failed; a restart may restore it instead of the policy", "error", err)
+	}
 }
 
 // handleDesired handles one piece of desired state: it decides the
@@ -112,6 +126,7 @@ func (d *Daemon) handleDesired(ctx context.Context, out *sender, s *session, u *
 	}
 	if took && d.cfg.Gate.Holder() != enforce.WriterDesired {
 		from := d.cfg.Gate.Hand(enforce.WriterDesired)
+		d.releaseDesired = false
 		d.log.Info("a desired-state snapshot hands the kernel to the desired-state path", "from", from)
 		if from == enforce.WriterPolicy && d.cfg.ReleasePolicy != nil {
 			if err := d.cfg.ReleasePolicy(); err != nil {

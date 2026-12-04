@@ -126,6 +126,10 @@ type Daemon struct {
 	log     *slog.Logger
 	rng     *rand.Rand
 	started time.Time
+	// releaseDesired says the policy path took the kernel and the
+	// persisted desired state is to be removed once a policy snapshot is
+	// installed (routePolicy).
+	releaseDesired bool
 }
 
 // New builds a daemon.
@@ -432,7 +436,11 @@ func (d *Daemon) handle(ctx context.Context, out *sender, sess *session, msg *in
 		if err := d.routePolicy(sess, m.PolicyUpdate); err != nil {
 			return err
 		}
-		return d.applyUpdate(ctx, out, m.PolicyUpdate)
+		if err := d.applyUpdate(ctx, out, m.PolicyUpdate); err != nil {
+			return err
+		}
+		d.afterPolicy(m.PolicyUpdate)
+		return nil
 	case *innerwallv1.SyncResponse_DesiredUpdate:
 		return d.handleDesired(ctx, out, sess, m.DesiredUpdate)
 	case *innerwallv1.SyncResponse_Directive:
