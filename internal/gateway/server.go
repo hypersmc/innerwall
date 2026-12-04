@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -77,8 +78,12 @@ type Server struct {
 	ingest     *ingest.Service
 	syncConfig *innerwallv1.SyncConfig
 	sessions   *sessions
-	log        *slog.Logger
-	nowFn      func() time.Time
+	// announced counts the announcements this replica's listener has
+	// received, so a stream opening can tell whether one arrived while it
+	// read its snapshot, before it could be reached by one.
+	announced atomic.Uint64
+	log       *slog.Logger
+	nowFn     func() time.Time
 }
 
 // New constructs the service implementation.

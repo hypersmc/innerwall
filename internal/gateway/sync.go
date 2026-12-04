@@ -435,6 +435,11 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 			log.Error("rendering after facts change", "error", err)
 		}
 	}
+	// An announcement this replica receives while the snapshot is read,
+	// before the stream is opened and subscribed to its sets, reaches
+	// nothing: the stream is brought to the persisted state once more
+	// after its snapshot when one arrived meanwhile.
+	announced := s.announced.Load()
 	t, err := s.currentTarget(ctx, log, id)
 	if err != nil {
 		log.Error("loading desired state for snapshot", "error", err)
@@ -445,6 +450,9 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 	sess.opened = true
 	sess.enqueue(snap)
 	sess.mu.Unlock()
+	if s.announced.Load() != announced {
+		go s.syncTarget(sess)
+	}
 	opened := []any{"agent_version", agent.Version, "snapshot_revision", t.Desired.Revision, "segments", len(t.Segments), "sets", len(t.Sets)}
 	if presented != nil {
 		opened = append(opened, "credential_serial", presented.Serial, "credential_expires_at", presented.ExpiresAt)
@@ -893,6 +901,10 @@ func (s *Server) Run(ctx context.Context) error {
 			go s.reconcile(sess)
 		}
 	}, func(a compiler.Announcement) {
+		// Counted before it is dispatched: a stream whose snapshot read
+		// may have missed it sees the count move, and a stream opened
+		// before the count moved is reached by the dispatch (Sync).
+		s.announced.Add(1)
 		switch a.Kind {
 		case compiler.AnnounceSet:
 			go s.pushSet(ctx, a.SetID, a.Generation)
