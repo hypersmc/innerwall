@@ -131,6 +131,9 @@ type Reconciler struct {
 	pass passState
 	wake chan struct{}
 	pool *Pool
+	// restored says Load restored persisted desired state and nothing has
+	// been applied since: the first transaction is a start's.
+	restored bool
 }
 
 // New returns a reconciler holding nothing. Restore loads the persisted
@@ -271,6 +274,7 @@ func (r *Reconciler) Load() (bool, error) {
 		return false, err
 	}
 	r.held = h
+	r.restored = true
 	return true, nil
 }
 
@@ -661,7 +665,10 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	if script != "" {
 		// The pass this change needs is recorded durably before the kernel
 		// sees the change, so a restart in between resumes it.
-		if err := r.recordPass(passNeeded(installedModel, model, inst)); err != nil {
+		r.mu.Lock()
+		restored := r.restored
+		r.mu.Unlock()
+		if err := r.recordPass(passNeeded(installedModel, model, inst, restored)); err != nil {
 			return fmt.Errorf("recording the pending reconciliation pass; nothing was applied: %w", err)
 		}
 	}
@@ -683,6 +690,9 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	}
 	r.installed(model, target.Revision, script != "")
 	r.mu.Lock()
+	if script != "" {
+		r.restored = false
+	}
 	r.prev = model
 	r.kind = kind
 	removeEarlier := activating && r.earlier
@@ -723,19 +733,26 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 }
 
 // passNeeded says what reconciliation pass a transaction installing model
-// needs, from installed, the model this process last installed. At the
-// first transaction of a process what the kernel enforced is not known
-// member for member: a transaction then onto a table of this layout is a
-// change the process found pending (a revision to activate, a set whose
-// generation the kernel does not record), and enforcing its result is
-// followed by a full pass. A table absent or of another layout is a
-// start: after a reboot, or the upgrade's one rebuild, no pass runs
-// (ADR-0024 decisions 11, 17).
-func passNeeded(installed, model *nft.Inbound, inst nft.Installed) passKind {
+// needs, from installed, the model this process last installed. restored
+// says the process restored persisted state at start and has applied
+// nothing since.
+//
+// A start runs no pass for what it restores: a table absent at start was
+// removed by a reboot, and one of another layout is the upgrade's one
+// rebuild (ADR-0024 decisions 11, 17). Any other first transaction of a
+// process changes what the kernel enforced without saying member for
+// member what that was: onto a table of this layout it is a change the
+// process found pending (a revision to activate, a set whose generation
+// the kernel does not record), and onto an absent table with nothing
+// restored it is the first desired state the host enforces. Enforcing
+// either is followed by a full pass.
+func passNeeded(installed, model *nft.Inbound, inst nft.Installed, restored bool) passKind {
 	switch {
 	case installed != nil:
 		return passFor(installed, model)
-	case !inst.Current():
+	case restored && !inst.Current():
+		return passNone
+	case inst.Present && !inst.Current():
 		return passNone
 	default:
 		return passFor(nil, model)

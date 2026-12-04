@@ -276,9 +276,10 @@ func TestPassRevokesRemovedPeer(t *testing.T) {
 			Src: netip.MustParseAddr("10.0.0.1"), Dst: netip.MustParseAddr(local), DstPort: 22},
 	)
 	g.enforce("10.0.0.1", "10.0.0.2")
-	// The first enforcement was a start onto an absent table: no pass.
-	if g.pendingOnDisk() || g.r.RunPending(context.Background()) != nil || g.conns.lists != 0 {
-		t.Fatalf("a pass ran at the first activation: pending %v, lists %d", g.pendingOnDisk(), g.conns.lists)
+	// The host's first enforcement is a move to enforced: a full pass,
+	// which keeps every admitted session.
+	if rc := g.r.RunPending(context.Background()); counts(rc) != [8]uint64{3, 2, 1, 0, 0, 0, 0, 0} || g.pendingOnDisk() {
+		t.Fatalf("the pass after the first enforcement = %v", rc)
 	}
 
 	// The kernel refuses the change once: the work is recorded and the
@@ -345,8 +346,10 @@ func TestPassRevokesRemovedPeer(t *testing.T) {
 func TestPendingPassResumesAfterRestart(t *testing.T) {
 	g := newPassRig(t, tcpIn(1, "10.0.0.1", nft.RuleMark(1)), tcpIn(2, "10.0.0.2", nft.RuleMark(1)))
 	g.enforce("10.0.0.1", "10.0.0.2")
+	g.r.RunPending(context.Background())
+	lists := g.conns.lists
 	g.send(pieceChange("A", 1, 2, nil, []string{"10.0.0.1"}))
-	if !g.pendingOnDisk() || g.conns.lists != 0 {
+	if !g.pendingOnDisk() || g.conns.lists != lists {
 		t.Fatal("the pass was not left pending")
 	}
 
@@ -365,7 +368,7 @@ func TestPendingPassResumesAfterRestart(t *testing.T) {
 		t.Fatal("the pending record outlived the resumed pass")
 	}
 
-	lists := g.conns.lists
+	lists = g.conns.lists
 	g.r = g.reconciler()
 	if err := g.r.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -375,6 +378,20 @@ func TestPendingPassResumesAfterRestart(t *testing.T) {
 	}
 	if eff := g.r.Effective(context.Background()); eff.GetInbound().GetReconciliation() != nil {
 		t.Fatalf("a start with nothing pending reports %v", eff.GetInbound().GetReconciliation())
+	}
+
+	// A start after a reboot rebuilds the table from the persisted state
+	// and runs no pass for it.
+	g.k.Drop()
+	g.r = g.reconciler()
+	if err := g.r.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if g.r.LastApply() != nft.ApplyFull {
+		t.Fatalf("restore after a reboot = %s", g.r.LastApply())
+	}
+	if rc := g.r.RunPending(context.Background()); rc != nil || g.conns.lists != lists || g.pendingOnDisk() {
+		t.Fatalf("a start after a reboot ran a pass: %v", rc)
 	}
 
 	// A record that does not verify resumes a full pass.
@@ -402,6 +419,7 @@ func TestSupersededPassStops(t *testing.T) {
 	g.batch = 1
 	g.r = g.reconciler()
 	g.enforce("10.0.0.1", "10.0.0.2")
+	g.r.RunPending(context.Background())
 	g.send(pieceChange("A", 1, 2, nil, []string{"10.0.0.1"}))
 
 	batches := 0
@@ -434,6 +452,7 @@ func TestSupersededPassStops(t *testing.T) {
 func TestPassReportsFailureAndLimit(t *testing.T) {
 	g := newPassRig(t, tcpIn(1, "10.0.0.3", 0), tcpIn(2, "10.0.0.4", 0), tcpIn(3, "10.0.0.5", 0))
 	g.enforce("10.0.0.1")
+	g.r.RunPending(context.Background())
 	g.send(pieceChange("A", 1, 2, nil, []string{"10.0.0.1"}))
 	g.conns.listErr = errors.New("netlink is unhappy")
 	rc := g.r.RunPending(context.Background())
