@@ -11,6 +11,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/identity"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
+	"github.com/innerwall-dev/innerwall/internal/readmodel"
 	"github.com/innerwall-dev/innerwall/internal/registry"
 )
 
@@ -199,10 +200,13 @@ type renderedRuleDeltaJSON struct {
 	Protocol  string          `json:"protocol"`
 	Ports     []portRangeJSON `json:"ports"`
 	PeerCIDRs []string        `json:"peer_cidrs"`
+	Sets      []ruleSetJSON   `json:"sets"`
 }
 
-func renderedRuleDeltaJSONOf(r *innerwallv1.ResolvedRule) renderedRuleDeltaJSON {
-	out := renderedRuleDeltaJSON{ID: r.GetRuleId(), Protocol: policy.ProtocolName(r.GetProtocol()), Ports: make([]portRangeJSON, 0, len(r.GetPorts())), PeerCIDRs: append([]string{}, r.GetPeerCidrs()...)}
+// renderedRuleDeltaJSONOf is one side of a reported rule; sets names the
+// sets of each rule on that side, by rule id.
+func renderedRuleDeltaJSONOf(r *innerwallv1.ResolvedRule, sets map[string][]readmodel.RuleSet) renderedRuleDeltaJSON {
+	out := renderedRuleDeltaJSON{ID: r.GetRuleId(), Protocol: policy.ProtocolName(r.GetProtocol()), Ports: make([]portRangeJSON, 0, len(r.GetPorts())), PeerCIDRs: append([]string{}, r.GetPeerCidrs()...), Sets: ruleSets(sets[r.GetRuleId()])}
 	for _, p := range r.GetPorts() {
 		out.Ports = append(out.Ports, portRangeJSON{Start: p.GetStart(), End: p.GetEnd()})
 	}
@@ -250,14 +254,15 @@ func dryRunJSON(res *fleet.DryRunResult, workloads []registry.Workload) dryRunRe
 		if d.Mode != nil {
 			wd.Mode = &modeDeltaJSON{From: policy.ModeName(d.Mode.From), To: policy.ModeName(d.Mode.To)}
 		}
+		before, after := readmodel.RuleSets(d.BeforeSets, res.GroupNames), readmodel.RuleSets(d.AfterSets, res.GroupNames)
 		for _, r := range d.Added {
-			wd.Added = append(wd.Added, renderedRuleDeltaJSONOf(r))
+			wd.Added = append(wd.Added, renderedRuleDeltaJSONOf(r, after))
 		}
 		for _, r := range d.Removed {
-			wd.Removed = append(wd.Removed, renderedRuleDeltaJSONOf(r))
+			wd.Removed = append(wd.Removed, renderedRuleDeltaJSONOf(r, before))
 		}
 		for _, c := range d.Changed {
-			wd.Changed = append(wd.Changed, ruleChangeJSON{Before: renderedRuleDeltaJSONOf(c.Before), After: renderedRuleDeltaJSONOf(c.After)})
+			wd.Changed = append(wd.Changed, ruleChangeJSON{Before: renderedRuleDeltaJSONOf(c.Before, before), After: renderedRuleDeltaJSONOf(c.After, after)})
 		}
 		out.Workloads = append(out.Workloads, wd)
 	}

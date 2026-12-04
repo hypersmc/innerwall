@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/innerwall-dev/innerwall/internal/api"
+	"github.com/innerwall-dev/innerwall/internal/compiler"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -52,14 +53,17 @@ func newReadFixture(now time.Time) *readFixture {
 	group := policy.AddressGroup{ID: uuid.New(), Name: "office", CIDRs: []string{"192.0.2.0/24"}}
 	st := &readmodeltest.MemStore{
 		Workloads: []readmodel.WorkloadRecord{
-			{Workload: registry.Workload{ID: web, Hostname: "web-1", Labels: []registry.Label{{Key: "env", Value: "prod"}, {Key: "role", Value: "web"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}, Agent: registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables"}}, EnrolledAt: now.Add(-24 * time.Hour), LastSeenAt: &seen, SyncState: innerwallv1.SyncState_SYNC_STATE_SYNCED, EffectiveRevision: 3, LastAckedAt: &acked, CredentialSerial: "2c", CredentialExpiresAt: now.Add(20 * time.Hour), PresentedCredential: &registry.PresentedCredential{Serial: "1b", ExpiresAt: now.Add(10 * time.Minute)}, LateRenewal: &registry.LateRenewal{RenewedAt: renewedLate, ExpiredAt: renewedLate.Add(-14 * time.Hour)}, OwnedTable: innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT, OwnedTableAbsentSince: &removed, LastFlowReportAt: &reported}, LatestVersion: 3, LatestRenderedAt: &renderedAt},
-			{Workload: registry.Workload{ID: db, Hostname: "db-1", Labels: []registry.Label{{Key: "env", Value: "prod"}, {Key: "role", Value: "db"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, Facts: &innerwallv1.HostFacts{Os: &innerwallv1.OsInfo{Family: "linux", Name: "debian"}}, EnrolledAt: now.Add(-20 * time.Hour), SyncState: innerwallv1.SyncState_SYNC_STATE_DEGRADED, SyncError: "apply refused", LastApplyFailedAt: &failed, CredentialExpiresAt: now.Add(2 * time.Hour), CredentialRenewalError: "authority unreachable", DroppedFlowRecords: 42}, LatestVersion: 5, LatestRenderedAt: &renderedAt, ListeningServices: []registry.ListeningService{{Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Port: 5432, ProcessName: "postgres"}}},
+			{Workload: registry.Workload{ID: web, Hostname: "web-1", Labels: []registry.Label{{Key: "env", Value: "prod"}, {Key: "role", Value: "web"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}, Agent: registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables"}}, EnrolledAt: now.Add(-24 * time.Hour), LastSeenAt: &seen, SyncState: innerwallv1.SyncState_SYNC_STATE_SYNCED, EffectiveRevision: 3, LastAckedAt: &acked, CredentialSerial: "2c", CredentialExpiresAt: now.Add(20 * time.Hour), PresentedCredential: &registry.PresentedCredential{Serial: "1b", ExpiresAt: now.Add(10 * time.Minute)}, LateRenewal: &registry.LateRenewal{RenewedAt: renewedLate, ExpiredAt: renewedLate.Add(-14 * time.Hour)}, OwnedTable: innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT, OwnedTableAbsentSince: &removed, LastFlowReportAt: &reported},
+				Inbound: readmodel.DirectionSync{Desired: &readmodel.DesiredDirection{Revision: 3, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, RenderedAt: renderedAt},
+					Effective: &readmodel.EffectiveDirection{ReportedAt: acked, Revision: 3, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, ActivatedAt: &acked, Activation: readmodel.ActivationCommitted, HeldRevision: 3}}},
+			{Workload: registry.Workload{ID: db, Hostname: "db-1", Labels: []registry.Label{{Key: "env", Value: "prod"}, {Key: "role", Value: "db"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, Facts: &innerwallv1.HostFacts{Os: &innerwallv1.OsInfo{Family: "linux", Name: "debian"}}, EnrolledAt: now.Add(-20 * time.Hour), SyncState: innerwallv1.SyncState_SYNC_STATE_DEGRADED, SyncError: "apply refused", LastApplyFailedAt: &failed, CredentialExpiresAt: now.Add(2 * time.Hour), CredentialRenewalError: "authority unreachable", DroppedFlowRecords: 42},
+				Inbound: readmodel.DirectionSync{Desired: &readmodel.DesiredDirection{Revision: 5, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, RenderedAt: renderedAt},
+					Effective: &readmodel.EffectiveDirection{ReportedAt: failed, Activation: readmodel.ActivationNotActivated, Reason: "apply refused", HeldRevision: 5}},
+				ListeningServices: []registry.ListeningService{{Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Port: 5432, ProcessName: "postgres"}}},
 		},
 		AddressGroups: []policy.AddressGroup{group},
 		Rulesets:      []policy.Ruleset{rs},
-		Policies: map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{
-			db: {Version: 5, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, InboundRules: []*innerwallv1.ResolvedRule{{RuleId: ruleID, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, PeerCidrs: []string{"10.0.0.10/32"}, Ports: []*innerwallv1.PortRange{{Start: 5432, End: 5432}}}}},
-		},
+		Targets:       map[identity.WorkloadID]*compiler.Target{db: readmodeltest.SelectorTarget(5, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, ruleID, 5432, policy.Selector{"role": {"web"}}, []string{"10.0.0.10"}, 7)},
 	}
 	fl := &readmodeltest.MemFlows{
 		Result: &flowstore.GroupResult{
@@ -378,8 +382,19 @@ func TestWorkloadEndpoints(t *testing.T) {
 	if db["id"] != s.fx.db.String() || db["hostname"] != "db-1" || db["mode"] != "simulation" || field(db, "labels.role") != "db" || field(db, "os.family") != "linux" {
 		t.Fatalf("db-1 = %v", db)
 	}
-	if field(db, "sync.state") != "degraded" || field(db, "sync.applied_version") != float64(0) || field(db, "sync.latest_version") != float64(5) || field(db, "sync.latest_rendered_at") != "2026-09-13T11:30:00Z" || field(db, "sync.error") != "apply refused" {
+	if field(db, "sync.state") != "degraded" || field(db, "sync.inbound.desired.revision") != float64(5) || field(db, "sync.inbound.desired.mode") != "simulation" || field(db, "sync.inbound.desired.rendered_at") != "2026-09-13T11:30:00Z" || field(db, "sync.error") != "apply refused" {
 		t.Fatalf("db-1 sync = %v", db["sync"])
+	}
+	// Not activated with its reason, on a kernel that enforces nothing of
+	// this contract yet: revision 0 and no mode.
+	if e := field(db, "sync.inbound.effective").(map[string]any); e["revision"] != float64(0) || !hasNull(e, "mode") || e["activation"] != "not-activated" || e["reason"] != "apply refused" || e["held_revision"] != float64(5) || !hasNull(e, "activated_at") || len(e["sets_behind_floor"].([]any)) != 0 || len(e["missing_segment_ids"].([]any)) != 0 {
+		t.Fatalf("db-1 effective = %v", e)
+	}
+	// The per-workload version is gone from the surface.
+	for _, k := range []string{"applied_version", "latest_version", "latest_rendered_at"} {
+		if _, present := db["sync"].(map[string]any)[k]; present {
+			t.Fatalf("sync still carries %s: %v", k, db["sync"])
+		}
 	}
 	// The ack and failure instants are always present, null when none
 	// has been recorded.
@@ -487,6 +502,12 @@ func TestWorkloadEndpoints(t *testing.T) {
 	if r0["id"] != s.fx.ruleID || r0["verdict"] != "allowed" || r0["protocol"] != "tcp" || field(r0, "ports.0.start") != float64(5432) || field(r0, "peer_cidrs.0") != "10.0.0.10/32" || field(r0, "ruleset.name") != "web-to-db" || field(r0, "ruleset.id") == nil || r0["description"] != "postgres from web" {
 		t.Fatalf("rule 0 = %v", r0)
 	}
+	// Each rule names its sets and their generations; the peers are the
+	// sets' members resolved when read (ADR-0024 decision 16).
+	if len(field(r0, "sets").([]any)) != 1 || field(r0, "sets.0.id") != webSetID() || field(r0, "sets.0.generation") != float64(7) ||
+		field(r0, "sets.0.peers.kind") != "selector" || field(r0, "sets.0.peers.selector.role.0") != "web" || field(r0, "sets.0.peers.address_group") != nil {
+		t.Fatalf("rule 0 sets = %v", r0["sets"])
+	}
 	for k := range r0 {
 		if strings.Contains(k, "count") {
 			t.Fatalf("rendered policy carries a count: %s", k)
@@ -551,5 +572,84 @@ func TestFlowGapsEndpoint(t *testing.T) {
 	g1 := field(body, "gaps.1").(map[string]any)
 	if g1["kind"] != "source_overrun" || g1["source"] != "nflog" || g1["count"] != nil {
 		t.Fatalf("gap 1 = %v", g1)
+	}
+}
+
+// webSetID is the id of the set the workloads labelled role=web are held
+// in.
+func webSetID() string {
+	set := compiler.SelectorSet(policy.Selector{"role": {"web"}})
+	return set.ID()
+}
+
+// TestWorkloadSyncStates checks the workload read's sync object in every
+// state the surface distinguishes, list and detail alike: the state and
+// activation words are the read model's names (the command line prints
+// the same, TestWorkloadStatusSpeaksTheReadModelsWords), the desired
+// revision stands beside the effective one, a waiting direction names its
+// sets with what they hold, and the per-workload version is gone.
+func TestWorkloadSyncStates(t *testing.T) {
+	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
+	st, cases := readmodeltest.SyncCaseStore(now)
+	reader := &readmodel.Reader{Store: st, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
+	s := newSurface(t, api.Deps{Reads: reader})
+	s.setPassword(t, "Ada")
+	token, _, err := s.operators.MintToken(context.Background(), "reads", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := &readSurface{surface: s, bearer: map[string]string{"Authorization": "Bearer " + token}}
+	_, list := rs.get(t, "/api/v1/workloads")
+	listed := map[string]map[string]any{}
+	for _, w := range field(list, "workloads").([]any) {
+		wm := w.(map[string]any)
+		listed[wm["id"].(string)] = wm
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			resp, body := rs.get(t, "/api/v1/workloads/"+c.Record.ID.String())
+			if resp.status != http.StatusOK {
+				t.Fatalf("detail: %d %v", resp.status, body)
+			}
+			for _, w := range []map[string]any{body, listed[c.Record.ID.String()]} {
+				sync := w["sync"].(map[string]any)
+				if sync["state"] != c.State || sync["state"] != readmodel.SyncStateName(c.Record.SyncState) {
+					t.Fatalf("state = %v, want %s", sync["state"], c.State)
+				}
+				for _, k := range []string{"applied_version", "latest_version", "latest_rendered_at"} {
+					if _, present := sync[k]; present {
+						t.Fatalf("sync carries %s", k)
+					}
+				}
+				if field(w, "sync.inbound.desired.revision") != float64(c.Record.Inbound.Desired.Revision) || field(w, "sync.inbound.desired.mode") != "enforced" {
+					t.Fatalf("desired = %v", field(w, "sync.inbound.desired"))
+				}
+				if c.Activation == "" {
+					if !hasNull(field(w, "sync.inbound").(map[string]any), "effective") {
+						t.Fatalf("effective = %v, want null", field(w, "sync.inbound.effective"))
+					}
+				} else if field(w, "sync.inbound.effective.activation") != c.Activation || field(w, "sync.inbound.effective.activation") != string(c.Record.Inbound.Effective.Activation) ||
+					field(w, "sync.inbound.effective.revision") != float64(c.Record.Inbound.Effective.Revision) || field(w, "sync.inbound.effective.reason") != c.Record.Inbound.Effective.Reason {
+					t.Fatalf("effective = %v", field(w, "sync.inbound.effective"))
+				}
+				if len(c.WaitsFor) > 0 {
+					behind := field(w, "sync.inbound.effective.sets_behind_floor").([]any)
+					if len(behind) != 2 || field(behind[0], "set_id") != c.WaitsFor[0] || field(behind[0], "floor") != float64(7) || field(behind[0], "held_generation") != float64(6) ||
+						field(behind[0], "peers.kind") != "selector" || field(behind[0], "peers.selector.role.0") != "db" || field(behind[0], "peers.address_group") != nil {
+						t.Fatalf("selector set = %v", behind)
+					}
+					if field(behind[1], "set_id") != c.WaitsFor[1] || field(behind[1], "held_generation") != float64(0) || field(behind[1], "peers.kind") != "address-group" ||
+						field(behind[1], "peers.address_group.name") != "office" || field(behind[1], "peers.address_group.id") != readmodeltest.SyncCaseGroup.ID.String() || field(behind[1], "peers.selector") != nil {
+						t.Fatalf("address group set = %v", behind[1])
+					}
+				}
+				if c.Name == "contract version refused" && (field(w, "sync.refusal.kind") != readmodel.RefusalContractVersion || field(w, "sync.refusal.agent_contract_version") != float64(0) || field(w, "sync.refusal.control_plane_contract_version") != float64(1)) {
+					t.Fatalf("refusal = %v", field(w, "sync.refusal"))
+				}
+				if c.Name == "offline" && field(w, "sync.inbound.effective.reported_at") != "2026-09-13T11:59:30Z" {
+					t.Fatalf("offline effective = %v", field(w, "sync.inbound.effective"))
+				}
+			}
+		})
 	}
 }

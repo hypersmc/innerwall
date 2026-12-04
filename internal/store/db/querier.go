@@ -118,7 +118,8 @@ type Querier interface {
 	GetWorkloadModes(ctx context.Context, workloadIds []uuid.UUID) ([]GetWorkloadModesRow, error)
 	// Why a conditioned write found no row: absent, or retired since when.
 	GetWorkloadRetiredAt(ctx context.Context, id uuid.UUID) (*time.Time, error)
-	// One workload with its inbound desired revision, for the detail read.
+	// One workload with its inbound desired state's revision, mode and render
+	// instant, for the detail read.
 	GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetWorkloadWithPolicyRow, error)
 	// --- evidence gaps -------------------------------------------------------------
 	//
@@ -180,6 +181,9 @@ type Querier interface {
 	ListServiceEntries(ctx context.Context, serviceID uuid.UUID) ([]ServiceEntry, error)
 	ListServices(ctx context.Context) ([]Service, error)
 	ListTargetDesiredStates(ctx context.Context) ([]ListTargetDesiredStatesRow, error)
+	// The effective state each workload on one page last reported for one
+	// target (ADR-0024 decision 16), fetched once per page.
+	ListTargetEffectiveStatesFor(ctx context.Context, arg ListTargetEffectiveStatesForParams) ([]TargetEffectiveState, error)
 	ListWorkloadAddresses(ctx context.Context, workloadID uuid.UUID) ([]string, error)
 	ListWorkloadAddressesFor(ctx context.Context, workloadIds []uuid.UUID) ([]WorkloadAddress, error)
 	ListWorkloadLabels(ctx context.Context, workloadID uuid.UUID) ([]WorkloadLabel, error)
@@ -196,8 +200,10 @@ type Querier interface {
 	// stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 	// first page passes a rank below every row. A workload never seen sorts
 	// as if seen at the epoch. An empty id array means every workload; a zero
-	// mode or sync state means any. The inbound desired revision rides along
-	// from target_desired_states so sync drift is one read.
+	// mode or sync state means any. The inbound desired state's revision,
+	// mode and render instant ride along from target_desired_states; the
+	// effective state the agent reported is read for the page apart
+	// (ListTargetEffectiveStatesFor).
 	//
 	// A retired workload is outside the attention ordering (ADR-0023): the
 	// lifecycle argument selects active workloads (1) or retired ones (2),

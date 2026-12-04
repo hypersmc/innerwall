@@ -275,19 +275,21 @@ func (q *Queries) GetWorkloadRetiredAt(ctx context.Context, id uuid.UUID) (*time
 }
 
 const getWorkloadWithPolicy = `-- name: GetWorkloadWithPolicy :one
-SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at, w.credential_serial, w.credential_expires_at, w.last_renewed_at, w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at, w.sync_state, w.effective_revision, w.sync_error, w.dropped_flow_records, w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at, w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current, w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at, w.late_renewal_at, w.late_renewal_expired_at, w.last_heartbeat_at, w.agent_started_at, w.retired_at, w.presented_credential_serial, w.presented_credential_expires_at, w.sync_stream_id, w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract, w.sync_refused_control_plane_contract, w.sync_refused_features, d.revision AS latest_version, d.rendered_at AS latest_rendered_at
+SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at, w.credential_serial, w.credential_expires_at, w.last_renewed_at, w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at, w.sync_state, w.effective_revision, w.sync_error, w.dropped_flow_records, w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at, w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current, w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at, w.late_renewal_at, w.late_renewal_expired_at, w.last_heartbeat_at, w.agent_started_at, w.retired_at, w.presented_credential_serial, w.presented_credential_expires_at, w.sync_stream_id, w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract, w.sync_refused_control_plane_contract, w.sync_refused_features, d.revision AS desired_revision, d.mode AS desired_mode, d.rendered_at AS desired_rendered_at
 FROM workloads w
 LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE w.id = $1
 `
 
 type GetWorkloadWithPolicyRow struct {
-	Workload         Workload
-	LatestVersion    pgtype.Int8
-	LatestRenderedAt *time.Time
+	Workload          Workload
+	DesiredRevision   pgtype.Int8
+	DesiredMode       *int32
+	DesiredRenderedAt *time.Time
 }
 
-// One workload with its inbound desired revision, for the detail read.
+// One workload with its inbound desired state's revision, mode and render
+// instant, for the detail read.
 func (q *Queries) GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetWorkloadWithPolicyRow, error) {
 	row := q.db.QueryRow(ctx, getWorkloadWithPolicy, id)
 	var i GetWorkloadWithPolicyRow
@@ -333,8 +335,9 @@ func (q *Queries) GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetW
 		&i.Workload.SyncRefusedAgentContract,
 		&i.Workload.SyncRefusedControlPlaneContract,
 		&i.Workload.SyncRefusedFeatures,
-		&i.LatestVersion,
-		&i.LatestRenderedAt,
+		&i.DesiredRevision,
+		&i.DesiredMode,
+		&i.DesiredRenderedAt,
 	)
 	return i, err
 }
@@ -379,6 +382,56 @@ func (q *Queries) ListAllWorkloadLabels(ctx context.Context) ([]WorkloadLabel, e
 	for rows.Next() {
 		var i WorkloadLabel
 		if err := rows.Scan(&i.WorkloadID, &i.Key, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTargetEffectiveStatesFor = `-- name: ListTargetEffectiveStatesFor :many
+SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused FROM target_effective_states
+WHERE workload_id = ANY($1::uuid[]) AND target = $2::text
+ORDER BY workload_id
+`
+
+type ListTargetEffectiveStatesForParams struct {
+	WorkloadIds []uuid.UUID
+	Target      string
+}
+
+// The effective state each workload on one page last reported for one
+// target (ADR-0024 decision 16), fetched once per page.
+func (q *Queries) ListTargetEffectiveStatesFor(ctx context.Context, arg ListTargetEffectiveStatesForParams) ([]TargetEffectiveState, error) {
+	rows, err := q.db.Query(ctx, listTargetEffectiveStatesFor, arg.WorkloadIds, arg.Target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TargetEffectiveState{}
+	for rows.Next() {
+		var i TargetEffectiveState
+		if err := rows.Scan(
+			&i.WorkloadID,
+			&i.Target,
+			&i.RegionID,
+			&i.StreamID,
+			&i.ReportedAt,
+			&i.InboundRevision,
+			&i.InboundMode,
+			&i.InboundActivation,
+			&i.InboundReason,
+			&i.InboundActivatedAt,
+			&i.InboundDesiredRevision,
+			&i.InboundSetsBehindFloor,
+			&i.InboundMissingSegmentIds,
+			&i.InstalledSets,
+			&i.RefusedSetChanges,
+			&i.Refused,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -572,7 +625,7 @@ SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract,
        w.sync_refused_control_plane_contract, w.sync_refused_features,
        w.sync_rank::integer AS sync_rank, w.seen_key::timestamptz AS seen_key,
-       d.revision AS latest_version, d.rendered_at AS latest_rendered_at
+       d.revision AS desired_revision, d.mode AS desired_mode, d.rendered_at AS desired_rendered_at
 FROM (
     SELECT workloads.id, workloads.region_id, workloads.provisioning_token_id, workloads.hostname, workloads.enrolled_at, workloads.credential_serial, workloads.credential_expires_at, workloads.last_renewed_at, workloads.mode, workloads.facts, workloads.agent_version, workloads.agent_capabilities, workloads.last_seen_at, workloads.sync_state, workloads.effective_revision, workloads.sync_error, workloads.dropped_flow_records, workloads.credential_renewal_error, workloads.last_snapshot_sent_at, workloads.last_acked_at, workloads.last_apply_failed_at, workloads.source_overruns, workloads.clock_skew_offset_ms, workloads.clock_skew_observed_at, workloads.clock_skew_current, workloads.owned_table_state, workloads.owned_table_absent_since, workloads.last_flow_report_at, workloads.late_renewal_at, workloads.late_renewal_expired_at, workloads.last_heartbeat_at, workloads.agent_started_at, workloads.retired_at, workloads.presented_credential_serial, workloads.presented_credential_expires_at, workloads.sync_stream_id, workloads.sync_refusal, workloads.sync_refused_at, workloads.sync_refused_agent_contract, workloads.sync_refused_control_plane_contract, workloads.sync_refused_features,
            CASE WHEN workloads.retired_at IS NOT NULL THEN 5
@@ -647,8 +700,9 @@ type ListWorkloadPageRow struct {
 	SyncRefusedFeatures             []string
 	SyncRank                        int32
 	SeenKey                         time.Time
-	LatestVersion                   pgtype.Int8
-	LatestRenderedAt                *time.Time
+	DesiredRevision                 pgtype.Int8
+	DesiredMode                     *int32
+	DesiredRenderedAt               *time.Time
 }
 
 // --- operator read model (ADR-0007 as amended) -------------------------------
@@ -660,8 +714,10 @@ type ListWorkloadPageRow struct {
 // stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 // first page passes a rank below every row. A workload never seen sorts
 // as if seen at the epoch. An empty id array means every workload; a zero
-// mode or sync state means any. The inbound desired revision rides along
-// from target_desired_states so sync drift is one read.
+// mode or sync state means any. The inbound desired state's revision,
+// mode and render instant ride along from target_desired_states; the
+// effective state the agent reported is read for the page apart
+// (ListTargetEffectiveStatesFor).
 //
 // A retired workload is outside the attention ordering (ADR-0023): the
 // lifecycle argument selects active workloads (1) or retired ones (2),
@@ -727,8 +783,9 @@ func (q *Queries) ListWorkloadPage(ctx context.Context, arg ListWorkloadPagePara
 			&i.SyncRefusedFeatures,
 			&i.SyncRank,
 			&i.SeenKey,
-			&i.LatestVersion,
-			&i.LatestRenderedAt,
+			&i.DesiredRevision,
+			&i.DesiredMode,
+			&i.DesiredRenderedAt,
 		); err != nil {
 			return nil, err
 		}

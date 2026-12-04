@@ -38,11 +38,19 @@ func TestWorkloadPage(t *testing.T) {
 	if page[0].SyncRank != 0 || page[1].SyncRank != 1 || page[2].SyncRank != 3 {
 		t.Fatalf("ranks = %d %d %d", page[0].SyncRank, page[1].SyncRank, page[2].SyncRank)
 	}
-	if page[2].LatestVersion == 0 || page[2].LatestRenderedAt == nil || page[2].EffectiveRevision != page[2].LatestVersion {
-		t.Fatalf("web-1 versions = applied %d latest %d rendered %v", page[2].EffectiveRevision, page[2].LatestVersion, page[2].LatestRenderedAt)
+	web := page[2].Inbound
+	if web.Desired == nil || web.Desired.Revision == 0 || web.Desired.RenderedAt.IsZero() || web.Desired.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED ||
+		web.Effective == nil || web.Effective.Revision != web.Desired.Revision || web.Effective.Activation != readmodel.ActivationCommitted || web.Effective.HeldRevision != web.Desired.Revision {
+		t.Fatalf("web-1 inbound = desired %+v effective %+v", web.Desired, web.Effective)
 	}
-	if page[0].LatestVersion != f.DBVersion || page[0].EffectiveRevision != 0 || len(page[0].ListeningServices) != 1 || page[0].ListeningServices[0].Port != 5432 {
-		t.Fatalf("db-1 record = %+v", page[0])
+	db := page[0].Inbound
+	if db.Desired == nil || db.Desired.Revision != f.DBVersion || db.Effective == nil || db.Effective.Revision != 0 || db.Effective.Activation != readmodel.ActivationNotActivated ||
+		db.Effective.Reason == "" || db.Effective.HeldRevision != f.DBVersion || len(page[0].ListeningServices) != 1 || page[0].ListeningServices[0].Port != 5432 {
+		t.Fatalf("db-1 record = %+v, inbound desired %+v effective %+v", page[0], db.Desired, db.Effective)
+	}
+	// cache-1 never reported effective state.
+	if page[1].Inbound.Effective != nil {
+		t.Fatalf("cache-1 effective = %+v", page[1].Inbound.Effective)
 	}
 	if len(page[0].Labels) != 2 || len(page[0].Addresses) != 1 || page[0].Addresses[0] != f.DBAddr {
 		t.Fatalf("db-1 children = labels %v addresses %v", page[0].Labels, page[0].Addresses)
@@ -128,7 +136,7 @@ func TestWorkloadPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Hostname != "db-1" || rec.LatestVersion != f.DBVersion || rec.LatestRenderedAt == nil || rec.CredentialRenewalError == "" || rec.DroppedFlowRecords != 42 || rec.LastRenewedAt != nil {
+	if rec.Hostname != "db-1" || rec.Inbound.Desired == nil || rec.Inbound.Desired.Revision != f.DBVersion || rec.CredentialRenewalError == "" || rec.DroppedFlowRecords != 42 || rec.LastRenewedAt != nil {
 		t.Fatalf("db-1 detail = %+v", rec)
 	}
 	if rec.SyncState != innerwallv1.SyncState_SYNC_STATE_DEGRADED || rec.SyncError == "" || rec.LastApplyFailedAt == nil {
@@ -144,8 +152,8 @@ func TestWorkloadPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if none.LatestVersion != 0 || none.LatestRenderedAt != nil {
-		t.Fatalf("unrendered workload = version %d rendered %v", none.LatestVersion, none.LatestRenderedAt)
+	if none.Inbound.Desired != nil || none.Inbound.Effective != nil {
+		t.Fatalf("unrendered workload = %+v", none.Inbound)
 	}
 
 	index, err := s.ListWorkloadLabelIndex(ctx)
@@ -423,5 +431,64 @@ func TestLabelScopedRollup(t *testing.T) {
 	}
 	if _, err := reads.Rollup(ctx, readmodel.RollupRequest{GroupBy: flowstore.GroupBySrcDst, Endpoint: "src"}); !errors.Is(err, flowstore.ErrUnknownEndpoint) {
 		t.Fatalf("endpoint src: err = %v", err)
+	}
+}
+
+// TestWorkloadRecordNamesTheSetsBehindTheFloor checks the inbound
+// effective state the read carries for a direction waiting for sets: each
+// set named with its floor and the generation held, and with what it
+// stands for while it is persisted; a set no longer persisted is named
+// without.
+func TestWorkloadRecordNamesTheSetsBehindTheFloor(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.Open(t)
+	f := storetest.SeedFleet(t, s)
+	target, err := s.GetTarget(ctx, f.DB)
+	if err != nil || target == nil || len(target.Sets) != 1 {
+		t.Fatalf("db-1 target = %+v %v", target, err)
+	}
+	var setID string
+	for id := range target.Sets {
+		setID = id
+	}
+	gone := "f00d0000f00d0000f00d0000f00d0000f00d0000f00d0000f00d0000f00d0000"
+	r := registry.EffectiveReport{
+		State: innerwallv1.SyncState_SYNC_STATE_PENDING, Detail: "waiting for 2 sets",
+		Effective: &innerwallv1.EffectiveState{Target: "host", Inbound: &innerwallv1.DirectionEffective{
+			Direction: innerwallv1.Direction_DIRECTION_INBOUND, Revision: 1, DesiredRevision: f.DBVersion,
+			Mode:       innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION,
+			Activation: innerwallv1.ActivationState_ACTIVATION_STATE_NOT_ACTIVATED, Reason: "waiting for 2 sets",
+			ActivatedAt:     timestamppb.New(f.Now.Add(-time.Hour)),
+			SetsBehindFloor: []*innerwallv1.SetBehindFloor{{SetId: setID, Floor: 9, HeldGeneration: 8}, {SetId: gone, Floor: 3}},
+		}},
+	}
+	if _, err := storetest.Report(ctx, s, f.DB, r, f.Now); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []func() (*readmodel.WorkloadRecord, error){
+		func() (*readmodel.WorkloadRecord, error) { return s.GetWorkloadRecord(ctx, f.DB) },
+		func() (*readmodel.WorkloadRecord, error) {
+			page, err := s.ListWorkloadPage(ctx, readmodel.WorkloadPageQuery{IDs: []identity.WorkloadID{f.DB}, Limit: 10})
+			if err != nil || len(page) != 1 {
+				return nil, fmt.Errorf("page = %d records, %v", len(page), err)
+			}
+			return &page[0], nil
+		},
+	} {
+		rec, err := read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := rec.Inbound.Effective
+		if rec.SyncState != innerwallv1.SyncState_SYNC_STATE_PENDING || e == nil || e.Activation != readmodel.ActivationNotActivated || e.Revision != 1 || e.HeldRevision != f.DBVersion || e.ActivatedAt == nil || len(e.SetsBehindFloor) != 2 {
+			t.Fatalf("db-1 = %v %+v", rec.SyncState, e)
+		}
+		b0, b1 := e.SetsBehindFloor[0], e.SetsBehindFloor[1]
+		if b0.SetID != setID || b0.Floor != 9 || b0.HeldGeneration != 8 || b0.Peers == nil || b0.Peers.Kind != readmodel.SetPeersSelector || b0.Peers.Selector["role"][0] != "web" {
+			t.Fatalf("persisted set = %+v peers %+v", b0, b0.Peers)
+		}
+		if b1.SetID != gone || b1.Floor != 3 || b1.HeldGeneration != 0 || b1.Peers != nil {
+			t.Fatalf("set no longer persisted = %+v", b1)
+		}
 	}
 }

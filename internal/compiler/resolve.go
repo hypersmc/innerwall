@@ -388,3 +388,41 @@ func JoinAll(e *Effective) map[identity.WorkloadID]*innerwallv1.WorkloadPolicy {
 	}
 	return out
 }
+
+// SetRef is one set a resolved rule references: its id, its identity
+// (what its peers are), and its generation. Generation is 0 for a set the
+// structure does not hold, which only a dry run reports: a set that the
+// hypothetical rules would create. Persisted generations start at 1.
+type SetRef struct {
+	ID         string
+	Identity   SetIdentity
+	Generation uint64
+}
+
+// RuleSets maps each resolved rule id of one desired state to the sets
+// the rule references, in the order its segment names them, each at its
+// generation in e. A rule that references no set maps to an empty list.
+// The rendered-policy read and the dry run name each rule's sets with it
+// (ADR-0024 decision 16).
+func RuleSets(e *Effective, d *Desired) map[string][]SetRef {
+	out := map[string][]SetRef{}
+	if d == nil {
+		return out
+	}
+	for _, sid := range d.Segments {
+		seg := e.Segments[sid]
+		if seg == nil {
+			continue
+		}
+		for _, rule := range seg.Rules {
+			refs := make([]SetRef, 0, len(rule.Sets))
+			for _, set := range rule.Sets {
+				if s, ok := e.Sets[set]; ok {
+					refs = append(refs, SetRef{ID: set, Identity: s.Identity, Generation: s.Generation})
+				}
+			}
+			out[rule.ID] = refs
+		}
+	}
+	return out
+}
