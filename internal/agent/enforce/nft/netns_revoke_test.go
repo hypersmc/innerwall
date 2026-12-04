@@ -44,6 +44,9 @@ const (
 
 	ruleEchoTCP = "0191e5c0-0000-7000-8000-0000000000e1/tcp"
 	ruleEchoUDP = "0191e5c0-0000-7000-8000-0000000000e1/udp"
+	// ruleNeighbors admits ICMPv6 from the link, as an enforced IPv6 host
+	// needs for neighbor discovery, which the kernel never tracks.
+	ruleNeighbors = "0191e5c0-0000-7000-8000-0000000000e2/icmp"
 
 	// How long a reply may take before the session counts as cut.
 	cutAfter = 1500 * time.Millisecond
@@ -434,12 +437,18 @@ func reportWorkloadFirst(t *testing.T, e *echoServers, list []string) {
 	}
 }
 
-// echoRules are the two rules admitting peers to the echo servers.
+// echoRules are the two rules admitting peers to the echo servers, and,
+// where the kernel has IPv6, the rule admitting neighbor discovery from
+// the link, which no session is tracked under.
 func echoRules(peers ...string) []wantRule {
-	return []wantRule{
+	rules := []wantRule{
 		{id: ruleEchoTCP, proto: innerwallv1.Protocol_PROTOCOL_TCP, ports: []uint32{portEchoTCP}, peers: peers},
 		{id: ruleEchoUDP, proto: innerwallv1.Protocol_PROTOCOL_UDP, ports: []uint32{portEchoUDP}, peers: peers},
 	}
+	if ipv6Available() {
+		rules = append(rules, wantRule{id: ruleNeighbors, proto: innerwallv1.Protocol_PROTOCOL_ICMP, peers: []string{"fe80::/10", "fd99::/64"}})
+	}
+	return rules
 }
 
 // runRevoke is the target of the revocation suite.
@@ -535,8 +544,13 @@ func runRevoke(t *testing.T) {
 	// retirement makes in every peer set that held the workload.
 	must(d.apply(ctx, enforcedMode, echoRules(keptOnly...)...))
 	rc := pass()
-	// Per family the removed peer holds two sessions of each protocol.
-	if rc.GetRevoked() != uint64(4*len(fams)) || rc.GetSkippedSystem() != uint64(len(fams)) || rc.GetRetained() != uint64(4*len(fams)) {
+	// Per family the removed peer holds two sessions of each protocol, and
+	// so does the kept one.
+	var perFamily uint64
+	for range fams {
+		perFamily++
+	}
+	if rc.GetRevoked() != 4*perFamily || rc.GetSkippedSystem() != perFamily || rc.GetRetained() != 4*perFamily {
 		t.Fatalf("pass counts = %v", rc)
 	}
 	listing, err := (nft.ExecRunner{}).List(ctx, tableName)
