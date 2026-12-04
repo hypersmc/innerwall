@@ -396,7 +396,7 @@ func (c *convergence) edit() string {
 }
 
 // enroll enrolls a host of role and starts its daemon.
-func (c *convergence) enroll(role string) *e2eAgent {
+func (c *convergence) enroll(role string) {
 	c.t.Helper()
 	c.enrolled++
 	a := &e2eAgent{name: fmt.Sprintf("%s-%d", role, c.enrolled), labels: []registry.Label{{Key: "role", Value: role}}, k: &nfttest.Kernel{}}
@@ -455,7 +455,6 @@ func (c *convergence) enroll(role string) *e2eAgent {
 	a.cancel, a.done = cancel, make(chan error, 1)
 	go func() { a.done <- daemon.Run(dctx) }()
 	c.agents = append(c.agents, a)
-	return a
 }
 
 func (c *convergence) labels() string {

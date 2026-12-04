@@ -119,11 +119,10 @@ func startServer(t *testing.T) (*fakeServer, agentsync.Dialer) {
 }
 
 // startDaemon runs a daemon over a fresh agent's desired-state path.
-func startDaemon(t *testing.T, cfg agentsync.Config) (*agent, <-chan error) {
+func startDaemon(t *testing.T, cfg agentsync.Config) <-chan error {
 	t.Helper()
-	a := newAgent(t)
-	cfg.Desired = a.host
-	return a, runDaemon(t, cfg)
+	cfg.Desired = newAgent(t).host
+	return runDaemon(t, cfg)
 }
 
 // runDaemon runs a daemon over the desired-state path cfg names.
@@ -155,7 +154,7 @@ func TestReconnectIsFreshHelloWithBackoff(t *testing.T) {
 		}
 		return realDial(ctx, server, h)
 	}
-	_, _ = startDaemon(t, agentsync.Config{Dial: dial, Facts: func() *innerwallv1.HostFacts { return &innerwallv1.HostFacts{Hostname: "h"} }})
+	_ = startDaemon(t, agentsync.Config{Dial: dial, Facts: func() *innerwallv1.HostFacts { return &innerwallv1.HostFacts{Hostname: "h"} }})
 	c := <-srv.conns
 	if got := attempts.Load(); got != failures+1 {
 		t.Fatalf("dial attempts = %d, want %d", got, failures+1)
@@ -294,7 +293,7 @@ func TestRenewalCheckedWhenConnected(t *testing.T) {
 
 func TestReenrollDirectiveStopsTheDaemon(t *testing.T) {
 	srv, dial := startServer(t)
-	_, done := startDaemon(t, agentsync.Config{Dial: dial})
+	done := startDaemon(t, agentsync.Config{Dial: dial})
 	c := <-srv.conns
 	c.expect(t)
 	c.send(t, helloAck(0, 0))
@@ -324,7 +323,7 @@ func TestDirectedReconnectRedialsImmediatelyWithoutBackoff(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	c1 := <-srv.conns
 	c1.expect(t)
@@ -389,7 +388,7 @@ func TestStreamEstablishmentResetsReconnectAttemptCounter(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	// Consume the 3 initial failure backoff events.
 	for i := 1; i <= 3; i++ {
@@ -444,7 +443,7 @@ func TestAuthenticConnectionDropUsesBackoffWithJitter(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	c1 := <-srv.conns
 	c1.expect(t)

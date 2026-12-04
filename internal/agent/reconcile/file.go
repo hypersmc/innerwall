@@ -17,7 +17,7 @@ import (
 // FormatVersion is the format of the persisted desired state this agent
 // writes and reads. Format 1 is the per-workload policy file of the
 // earlier release (magic `innerwall-policy-v1`, EarlierPolicyFileName),
-// which this agent recognises and never reads; desired state per target is
+// which this agent recognizes and never reads; desired state per target is
 // format 2.
 const FormatVersion = 2
 

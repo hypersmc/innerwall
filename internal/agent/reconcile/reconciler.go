@@ -26,7 +26,7 @@ type Config struct {
 	// File is where the target's desired state persists.
 	File File
 	// Earlier is the policy file an agent of the earlier release persisted
-	// for the target, recognised and never read (ADR-0024 decision 17):
+	// for the target, recognized and never read (ADR-0024 decision 17):
 	// while it is on disk and no desired state is, the target loads
 	// nothing, leaves the kernel as it is, so the earlier table keeps
 	// enforcing, and reports why; it is removed once a desired state has
@@ -175,7 +175,7 @@ func (r *Reconciler) Restore(ctx context.Context) error {
 // feature this agent does not know (ADR-0024 decisions 8, 14): the error
 // is returned, and effective state says UNKNOWN with the reason until a
 // snapshot arrives. With no desired state on disk, the earlier release's
-// policy file is recognised and loads nothing the same way: the table the
+// policy file is recognized and loads nothing the same way: the table the
 // earlier agent installed keeps enforcing until the first snapshot
 // rebuilds it (ADR-0024 decision 17).
 func (r *Reconciler) Load() (bool, error) {
