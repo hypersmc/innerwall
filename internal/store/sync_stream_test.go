@@ -22,7 +22,9 @@ const syncStreamMigration = 19
 // and an ending stream's mark is written exactly as before. A stream
 // open records PENDING and names the stream; once a newer stream has
 // opened, the older stream's mark writes nothing and reports so, and the
-// newer stream's state stands; the newer stream's own mark is written.
+// newer stream's state stands; the newer stream's own mark is written
+// and releases the record, so nothing that stream wrote late lands after
+// it.
 // An unknown workload is refused by both.
 func TestOfflineMarkNamesItsStream(t *testing.T) {
 	s := storetest.Open(t)
@@ -93,6 +95,21 @@ func TestOfflineMarkNamesItsStream(t *testing.T) {
 		t.Fatal("the mark of the stream the record names was not written")
 	}
 	want("after the current mark", innerwallv1.SyncState_SYNC_STATE_OFFLINE, at.Add(6*time.Second))
+
+	// The mark released the record: what the ended stream wrote late, an
+	// effective state or a pending mark still in flight when it ended, is
+	// not written, and the workload stays offline.
+	if written, err := s.RecordEffective(ctx, id, b, storetest.Committed(1), at.Add(7*time.Second)); err != nil || written {
+		t.Fatalf("an ended stream's late report: written %v, %v; want not written", written, err)
+	}
+	if written, err := s.MarkStreamPending(ctx, id, b, at.Add(7*time.Second)); err != nil || written {
+		t.Fatalf("an ended stream's late pending mark: written %v, %v; want not written", written, err)
+	}
+	want("after the ended stream's late writes", innerwallv1.SyncState_SYNC_STATE_OFFLINE, at.Add(6*time.Second))
+	// An older stream ending later still finds no newer stream named.
+	if !mark(a, at.Add(8*time.Second)) {
+		t.Fatal("the mark against a record an ended stream released was not written")
+	}
 
 	// An unknown workload is refused, never reported as a stale mark.
 	unknown, err := identity.NewWorkloadID()

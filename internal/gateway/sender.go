@@ -478,7 +478,11 @@ func (s *Server) markPending(log *slog.Logger, sess *session) {
 			log.Error("recording sync state", "error", err)
 		}
 	case !written:
-		log.Info("pending mark not written: a newer sync stream of the workload holds the record; ending this one")
+		// A stream that has ended released the record with its own
+		// offline mark; only a live one was superseded.
+		if sess.ctx.Err() == nil {
+			log.Info("pending mark not written: a newer sync stream of the workload holds the record; ending this one")
+		}
 		sess.cancel(errSuperseded)
 	}
 }

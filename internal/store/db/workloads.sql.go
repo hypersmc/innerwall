@@ -843,7 +843,8 @@ func (q *Queries) LockWorkload(ctx context.Context, id uuid.UUID) (LockWorkloadR
 
 const markWorkloadStreamOffline = `-- name: MarkWorkloadStreamOffline :execrows
 UPDATE workloads
-SET sync_state = $1, sync_error = '', last_seen_at = $2
+SET sync_state = $1, sync_error = '', last_seen_at = $2,
+    sync_stream_id = NULL
 WHERE id = $3
   AND (sync_stream_id IS NULL OR sync_stream_id = $4::uuid)
 `
@@ -860,6 +861,11 @@ type MarkWorkloadStreamOfflineParams struct {
 // a newer stream has registered since, on this replica or another, and
 // the mark would describe a stream the record no longer does. A NULL id
 // names no stream, so nothing newer is known and the mark is written.
+// The mark releases the id in the same statement: the stream has ended,
+// and a write of its own still in flight when it ended (an effective
+// state, a pending mark), conditioned on the record naming it, finds the
+// record naming no stream and is not written, so it never lands on top
+// of the mark and leaves the workload reading connected with no stream.
 // No row means the mark was not written: the workload is unknown, or a
 // newer stream holds the record.
 func (q *Queries) MarkWorkloadStreamOffline(ctx context.Context, arg MarkWorkloadStreamOfflineParams) (int64, error) {
@@ -1341,7 +1347,8 @@ type RecordWorkloadStreamOpenParams struct {
 // The open of a sync stream, once the serving replica has registered it:
 // the stream's state and the random id the replica gave it (migration
 // 00019), in one statement, so a stream registering replaces the id
-// atomically. Nothing else writes sync_stream_id. A stream opens only at a
+// atomically. Only this and the offline mark, which releases the id,
+// write sync_stream_id. A stream opens only at a
 // matching contract version, so it resolves a contract version refusal
 // (migration 00021); an incompatible policy stands until an APPLIED
 // acknowledgement.

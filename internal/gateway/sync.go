@@ -733,6 +733,11 @@ func (s *Server) handleEffective(ctx context.Context, log *slog.Logger, sess *se
 		return s.writeFailed(log, err, "recording effective state")
 	}
 	if !written {
+		// A stream that has ended released the record with its own
+		// offline mark; only a live one was superseded.
+		if ctx.Err() != nil {
+			return status.Error(codes.Canceled, "sync stream ended")
+		}
 		log.Info("effective state not recorded: a newer sync stream of the workload holds the record; ending this one")
 		return status.Error(codes.Aborted, errSuperseded.Error())
 	}

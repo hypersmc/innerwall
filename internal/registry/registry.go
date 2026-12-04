@@ -344,19 +344,24 @@ type Store interface {
 	// false, with no error, when the record names another: a newer stream
 	// has registered since, on this replica or another, and the mark,
 	// which would describe a stream the record no longer does, is not
-	// written. The name says which stream registered last, never whether
-	// one is alive (ADR-0018 as amended).
+	// written. A mark that is written releases the name in the same
+	// write, so a write of the ended stream still in flight (an effective
+	// state, a pending mark) is not written after it. The name says which
+	// stream registered last and has not ended, never whether one is
+	// alive (ADR-0018 as amended).
 	MarkStreamOffline(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, now time.Time) (marked bool, err error)
 	// MarkStreamPending records the workload PENDING after something was
 	// sent on stream, only while the record names stream. It reports
-	// false, with no error, when the record names another stream; a
+	// false, with no error, when the record names another stream or,
+	// stream having ended, none; a
 	// retired workload returns a *RetiredError (ADR-0024 decision 7,
 	// issue #263).
 	MarkStreamPending(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, now time.Time) (written bool, err error)
 	// RecordEffective stores an effective state the agent reported on
 	// stream, with the sync state derived from it, only while the record
 	// names stream. It reports false, with no error, when the record names
-	// another stream, which is told apart from a retired workload's
+	// another stream or, stream having ended, none, which is told apart
+	// from a retired workload's
 	// *RetiredError (ADR-0024 decision 7, issue #263).
 	RecordEffective(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, report EffectiveReport, now time.Time) (written bool, err error)
 	// RecordContractRefused records a sync stream refused for its
