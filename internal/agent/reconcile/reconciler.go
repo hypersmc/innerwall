@@ -578,6 +578,17 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	if err != nil {
 		return errPermanent{err}
 	}
+	if prev == nil && !foreign && hasRec && rec.Revision == target.Revision && rec.Mode == target.Mode {
+		// A start, or a takeover, onto a kernel whose direction map records
+		// this very revision: the chain the kernel holds is this revision's,
+		// read back from the kernel, so it is not refilled. Sets are still
+		// compared by the generation the kernel records, and a set whose
+		// generation differs is refilled whole, never diffed from memory.
+		prev = model.Clone()
+		for i := range prev.Sets {
+			prev.Sets[i].Generation = 0
+		}
+	}
 	stamp := DirectionStamp(target, r.cfg.Now())
 	kind, script, err := nft.PlanActivation(model, innerwallv1.Direction_DIRECTION_INBOUND, stamp, inst, prev, r.opts)
 	if err != nil {

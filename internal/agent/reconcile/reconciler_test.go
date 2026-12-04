@@ -377,3 +377,40 @@ func TestMalformedPiecesAreRefused(t *testing.T) {
 		t.Fatal("a malformed piece changed the persisted state")
 	}
 }
+
+// TestRestoreOntoMatchingKernelAppliesNothing is a start onto a kernel
+// whose direction map records the persisted desired revision: the restore
+// reads it back and applies nothing. A set persisted ahead of the kernel
+// (a crash between the durable write and the transaction) is refilled on
+// its own, the chain untouched.
+func TestRestoreOntoMatchingKernelAppliesNothing(t *testing.T) {
+	g := newRig(t)
+	baseline(g)
+	applies := len(g.k.applied())
+	r := g.reconciler()
+	if err := r.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.k.applied()) != applies {
+		t.Fatalf("a restore onto the same revision applied:\n%s", g.k.applied()[applies:])
+	}
+
+	// The set moves on disk only, as if the agent died before the kernel.
+	h := r.Held().clone()
+	h.Sets[sid("A")] = &Set{ID: sid("A"), Element: innerwallv1.SetElementType_SET_ELEMENT_TYPE_ADDRESS, Reach: innerwallv1.Reach_REACH_EXACT, Generation: 4, Members: []string{"10.0.0.4"}}
+	if err := (File{Path: g.path()}).Save(h); err != nil {
+		t.Fatal(err)
+	}
+	r = g.reconciler()
+	if err := r.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	scripts := g.k.applied()
+	if len(scripts) != applies+1 || strings.Contains(scripts[applies], "chain") {
+		t.Fatalf("restore with a set ahead of the kernel applied:\n%s", strings.Join(scripts[applies:], "\n---\n"))
+	}
+	tb := g.k.snapshot()
+	if !slices.Equal(tb.members(KernelKey(sid("A"))), []string{"10.0.0.4"}) || tb.gens[KernelKey(sid("A"))] != 4 {
+		t.Fatalf("kernel after restore: %v gens %v", tb.members(KernelKey(sid("A"))), tb.gens)
+	}
+}
