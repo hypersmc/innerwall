@@ -5,7 +5,7 @@ The agent binary, `innerwall-agent`, runs on each Linux workload: it enrolls, ho
 ## Conventions
 
 - **Root.** The agent runs as root: it programs nftables and subscribes to the kernel's connection-tracking events.
-- **The state directory** holds the agent's key (`workload.key`), credential (`workload.crt`), the trust bundle (`ca-bundle.crt`), and the last applied policy (`policy.bin`, with its rule marks in `marks.bin`). `--state-dir` names it; without the flag, `INNERWALL_AGENT_STATE_DIR` does; otherwise it is `/var/lib/innerwall-agent`.
+- **The state directory** holds the agent's key (`workload.key`), credential (`workload.crt`), the trust bundle (`ca-bundle.crt`), and the persisted desired state (`desired-host.bin`, with the rule marks in `marks.bin`). An agent upgraded from the earlier release also finds that release's `policy.bin` there: it loads nothing from it, and removes it once its first desired state is installed ([upgrading](../guides/upgrading.md#upgrading-onto-the-earlier-policy-file)). `--state-dir` names it; without the flag, `INNERWALL_AGENT_STATE_DIR` does; otherwise it is `/var/lib/innerwall-agent`.
 - **Flags** take one dash or two; no command takes a positional argument. `innerwall-agent <command> -h` prints a command's flags.
 
 | Environment variable | Read by | Stands for |
@@ -37,13 +37,13 @@ Enrollment refuses a state directory that already holds a valid credential, and 
 innerwall-agent daemon --server HOST:PORT [flags]
 ```
 
-Runs the agent. On start it re-applies the last acknowledged policy from the state directory before it dials anything, then holds the sync stream (policy as a snapshot, then deltas), applies each policy to the owned table (persisted durably first, acknowledged as applied only when both succeeded), observes inbound connections, ships aggregated flow windows on their own calls, reports inventory and heartbeats, and renews its credential. It leaves the kernel rules in place when it exits. An expired credential never stops it ([credential lifecycle](../guides/credential-lifecycle.md)).
+Runs the agent. On start it restores the persisted desired state from the state directory before it dials anything, then holds the sync stream (desired state as a snapshot, then changes of sets and of desired state), persists each piece durably and converges the owned table to it, answering with the effective state read back from the kernel, observes inbound connections, ships aggregated flow windows on their own calls, reports inventory and heartbeats, and renews its credential. It leaves the kernel rules in place when it exits. An expired credential never stops it ([credential lifecycle](../guides/credential-lifecycle.md)).
 
 <!-- properties -->
 | Name | Default | Description |
 |---|---|---|
 | `--server` | | control-plane address, host:port (required) |
-| `--state-dir` | `/var/lib/innerwall-agent` | directory holding the key, credential, bundle, and last applied policy |
+| `--state-dir` | `/var/lib/innerwall-agent` | directory holding the key, credential, bundle, mark allocation, and persisted desired state |
 | `--nft-table` | `innerwall` | name of the owned nftables table |
 | `--nflog-group` | `200` | netlink log group the terminal rule logs to |
 | `--flow-window-keys` | `50000` | distinct flow keys one open aggregation window holds; observations for new keys past it are dropped until the window closes, and the loss is recorded as an evidence gap |
@@ -76,12 +76,12 @@ Renews the credential in the state directory once, by hand. The daemon renews by
 innerwall-agent down [--state-dir DIR] [--nft-table NAME]
 ```
 
-The local kill switch: deletes the owned nftables table and nothing else, without the control plane, and prints what it did and what happens next. The persisted policy stays on disk: a running daemon reinstalls the table on its next policy update or new stream, and a restarted one on start, so keeping enforcement off means stopping the daemon too ([the kill switch](../guides/promotion-and-enforcement.md#the-kill-switch)).
+The local kill switch: deletes the owned nftables table and nothing else, without the control plane, and prints what it did and what happens next. The persisted desired state stays on disk: a running daemon reinstalls the table at its next convergence, on the next piece of desired state or new stream, and a restarted one on start, so keeping enforcement off means stopping the daemon too ([the kill switch](../guides/promotion-and-enforcement.md#the-kill-switch)).
 
 <!-- properties -->
 | Name | Default | Description |
 |---|---|---|
-| `--state-dir` | `/var/lib/innerwall-agent` | directory holding the last applied policy |
+| `--state-dir` | `/var/lib/innerwall-agent` | directory holding the persisted desired state |
 | `--nft-table` | `innerwall` | name of the owned nftables table |
 
 ## version
