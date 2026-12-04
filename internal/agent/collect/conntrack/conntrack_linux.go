@@ -482,4 +482,3 @@ func (s *Source) refreshLocal() {
 	s.local = local
 	s.mu.Unlock()
 }
-

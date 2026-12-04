@@ -164,7 +164,9 @@ func TestClassify(t *testing.T) {
 		},
 	}
 	j := newJudge(in)
-	isLocal := func(a netip.Addr) bool { return a == netip.MustParseAddr(local) || a == netip.MustParseAddr("fd00::10") }
+	isLocal := func(a netip.Addr) bool {
+		return a == netip.MustParseAddr(local) || a == netip.MustParseAddr("fd00::10")
+	}
 	conn := func(proto uint8, src, dst string, port uint16, mark uint32) conntrack.Conn {
 		c := conntrack.Conn{Proto: proto, Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(dst), DstPort: port, Mark: mark}
 		switch proto {

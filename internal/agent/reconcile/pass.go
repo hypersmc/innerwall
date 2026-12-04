@@ -268,15 +268,15 @@ func restrictive(old, next *nft.Inbound) bool {
 			if !slices.Contains(n.Sets, sid) {
 				return true
 			}
-			os, ns := old.Set(sid), next.Set(sid)
-			if os == nil || ns == nil {
+			was, now := old.Set(sid), next.Set(sid)
+			if was == nil || now == nil {
 				return true
 			}
 			have := map[string]bool{}
-			for _, m := range ns.Members {
+			for _, m := range now.Members {
 				have[m] = true
 			}
-			for _, m := range os.Members {
+			for _, m := range was.Members {
 				if !have[m] {
 					return true
 				}
