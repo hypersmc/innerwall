@@ -30,7 +30,7 @@ const DirectionMap = "directions"
 // generation map uses for the same reason.
 const directionMapType = "mark : mark . mark . mark . mark . mark"
 
-// ApplyRecord: only the direction map changed (a new revision whose chain
+// ApplyRecord is an apply in which only the direction map changed (a new revision whose chain
 // and sets the kernel already holds, such as a raised barrier); no set and
 // no chain was touched.
 const ApplyRecord ApplyKind = "record"

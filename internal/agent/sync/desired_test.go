@@ -29,27 +29,32 @@ import (
 
 var quietLog = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-func setID(name string) string {
-	sum := sha256.Sum256([]byte("set " + name))
+// setA is the id of the one set these tests use, 64 hexadecimal
+// characters as the control plane's ids are.
+var setA = func() string {
+	sum := sha256.Sum256([]byte("set A"))
 	return hex.EncodeToString(sum[:])
-}
+}()
 
-func desiredSnapshot(rev uint64, gen uint64, features ...string) *innerwallv1.SyncResponse {
+// desiredSnapshot is a snapshot of revision rev: rule a/tcp admits set A,
+// at generation 3, to port 22.
+func desiredSnapshot(rev uint64, features ...string) *innerwallv1.SyncResponse {
+	const gen = 3
 	return desiredMsg(&innerwallv1.DesiredUpdate{Target: reconcile.HostTarget, Piece: &innerwallv1.DesiredUpdate_Snapshot{Snapshot: &innerwallv1.DesiredSnapshot{
 		Desired: &innerwallv1.TargetDesiredState{Target: reconcile.HostTarget, RequiredFeatures: features, Inbound: &innerwallv1.DirectionDesired{
 			Direction: innerwallv1.Direction_DIRECTION_INBOUND, Revision: rev, SegmentIds: []string{"seg"},
-			Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Barrier: map[string]uint64{setID("A"): gen},
+			Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Barrier: map[string]uint64{setA: gen},
 		}},
 		Segments: []*innerwallv1.Segment{{Id: "seg", Rules: []*innerwallv1.SegmentRule{{
-			RuleId: "a/tcp", Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Ports: []*innerwallv1.PortRange{{Start: 22, End: 22}}, SetIds: []string{setID("A")},
+			RuleId: "a/tcp", Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Ports: []*innerwallv1.PortRange{{Start: 22, End: 22}}, SetIds: []string{setA},
 		}}}},
-		Sets: []*innerwallv1.PeerSet{{SetId: setID("A"), ElementType: innerwallv1.SetElementType_SET_ELEMENT_TYPE_ADDRESS, Reach: innerwallv1.Reach_REACH_EXACT, Generation: gen, Members: []string{"10.0.0.1"}}},
+		Sets: []*innerwallv1.PeerSet{{SetId: setA, ElementType: innerwallv1.SetElementType_SET_ELEMENT_TYPE_ADDRESS, Reach: innerwallv1.Reach_REACH_EXACT, Generation: gen, Members: []string{"10.0.0.1"}}},
 	}}})
 }
 
 func desiredChange(from, to uint64, added ...string) *innerwallv1.SyncResponse {
 	return desiredMsg(&innerwallv1.DesiredUpdate{Target: reconcile.HostTarget, Piece: &innerwallv1.DesiredUpdate_SetChange{SetChange: &innerwallv1.PeerSetChange{
-		SetId: setID("A"), FromGeneration: from, ToGeneration: to, Added: added,
+		SetId: setA, FromGeneration: from, ToGeneration: to, Added: added,
 	}}})
 }
 
@@ -148,7 +153,7 @@ func TestDesiredStreamIsAnsweredWithEffectiveState(t *testing.T) {
 	runDaemon(t, b.config(dial))
 	c := connect(t, srv)
 
-	c.send(t, desiredSnapshot(1, 3))
+	c.send(t, desiredSnapshot(1))
 	e := c.expectEffective(t)
 	if e.GetTarget() != reconcile.HostTarget || e.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED ||
 		e.GetInbound().GetRevision() != 1 || len(e.GetInstalledSets()) != 1 || e.GetInstalledSets()[0].GetGeneration() != 3 {
@@ -184,7 +189,7 @@ func TestStreamPathIsDecidedByWhatComesFirst(t *testing.T) {
 	runDaemon(t, b.config(dial))
 
 	c := connect(t, srv)
-	c.send(t, desiredSnapshot(1, 3))
+	c.send(t, desiredSnapshot(1))
 	c.expectEffective(t)
 	applies := len(b.k.Applied())
 	c.send(t, snapshot(policy(5, rule("x/tcp", "10.0.0.9/32"))))
@@ -204,7 +209,7 @@ func TestStreamPathIsDecidedByWhatComesFirst(t *testing.T) {
 	c.send(t, snapshot(policy(5, rule("x/tcp", "10.0.0.9/32"))))
 	c.expectAck(t, 5, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
 	applies = len(b.k.Applied())
-	c.send(t, desiredSnapshot(2, 3))
+	c.send(t, desiredSnapshot(2))
 	c.expectEnded(t)
 	if len(b.k.Applied()) != applies || b.gate.Holder() != enforce.WriterPolicy {
 		t.Fatal("desired state on a policy stream changed something")
@@ -242,7 +247,7 @@ func TestKernelWriterChangesHandsOnlyAtAFullSnapshot(t *testing.T) {
 	c.close()
 	c = connect(t, srv)
 	applies := len(b.k.Applied())
-	c.send(t, desiredSnapshot(1, 3, "future"))
+	c.send(t, desiredSnapshot(1, "future"))
 	e := c.expectEffective(t)
 	if !slices.Equal(e.GetRefused().GetUnknownFeatures(), []string{"future"}) || b.gate.Holder() != enforce.WriterPolicy ||
 		len(b.k.Applied()) != applies || exists(desiredFile) || !exists(policyFile) {
@@ -251,7 +256,7 @@ func TestKernelWriterChangesHandsOnlyAtAFullSnapshot(t *testing.T) {
 
 	// Its next snapshot is accepted: the desired-state path takes the
 	// kernel and the persisted policy is removed.
-	c.send(t, desiredSnapshot(1, 3))
+	c.send(t, desiredSnapshot(1))
 	if e = c.expectEffective(t); e.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
 		t.Fatalf("effective state = %v", e)
 	}

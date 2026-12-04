@@ -272,6 +272,8 @@ func canonicalMember(t innerwallv1.SetElementType, m string) (string, error) {
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		return p.Masked().String(), nil
+	case innerwallv1.SetElementType_SET_ELEMENT_TYPE_UNSPECIFIED:
+		return "", errors.New("no element type")
 	default:
 		return "", fmt.Errorf("element type %d", t)
 	}

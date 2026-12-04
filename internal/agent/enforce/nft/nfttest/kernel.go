@@ -358,7 +358,7 @@ func addElements(t *Table, name, braced string) error {
 	for _, e := range entries(braced) {
 		switch name {
 		case nft.GenerationMap, nft.DirectionMap:
-			if !(name == nft.GenerationMap && t.HasGens || name == nft.DirectionMap && t.HasDirs) {
+			if (name != nft.GenerationMap || !t.HasGens) && (name != nft.DirectionMap || !t.HasDirs) {
 				return fmt.Errorf("element in missing map %s", name)
 			}
 			k, v, ok := strings.Cut(e, " : ")
@@ -381,8 +381,8 @@ func addElements(t *Table, name, braced string) error {
 			}
 			if _, held := t.Dirs[kw[0]]; !held {
 				t.Dirs[kw[0]] = nft.DirectionRecord{
-					Revision: uint64(vw[0])<<32 | uint64(vw[1]), Mode: innerwallv1.EnforcementMode(vw[2]),
-					ActivatedAt: time.Unix(0, int64(uint64(vw[3])<<32|uint64(vw[4]))).UTC(),
+					Revision: uint64(vw[0])<<32 | uint64(vw[1]), Mode: innerwallv1.EnforcementMode(vw[2]), //nolint:gosec // an enum number, as the applier writes it
+					ActivatedAt: time.Unix(0, int64(uint64(vw[3])<<32|uint64(vw[4]))).UTC(), //nolint:gosec // the bits the applier wrote
 				}
 			}
 		default:

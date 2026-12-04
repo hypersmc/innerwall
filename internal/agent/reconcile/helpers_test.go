@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
-	"sort"
 	"testing"
 	"time"
 
@@ -126,10 +125,4 @@ func installed(e *innerwallv1.EffectiveState) map[string]uint64 {
 		out[s.GetSetId()] = s.GetGeneration()
 	}
 	return out
-}
-
-func sortedCopy(s []string) []string {
-	c := append([]string(nil), s...)
-	sort.Strings(c)
-	return c
 }

@@ -460,10 +460,9 @@ func (r *Reconciler) Converge(ctx context.Context) *innerwallv1.EffectiveState {
 		r.log.Warn("convergence failed; retrying", "attempt", i+1, "error", err)
 	}
 	r.mu.Lock()
-	switch {
-	case err == nil:
+	if err == nil {
 		r.failure, r.transient = "", false
-	default:
+	} else {
 		r.failure, r.transient = err.Error(), !permanent(err)
 		r.log.Error("convergence failed; the installed state keeps enforcing", "error", err, "retried_later", r.transient)
 	}
