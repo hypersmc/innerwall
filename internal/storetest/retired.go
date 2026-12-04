@@ -61,10 +61,10 @@ func SeedRetired(ctx context.Context, s *store.Store, f *Fleet) (identity.Worklo
 		return id, err
 	}
 	seen := f.Now.Add(-30 * time.Hour)
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables", "conntrack"}}, p.GetVersion(), nil, seen); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables", "conntrack"}}, nil, seen); err != nil {
 		return id, err
 	}
-	if err := s.RecordApplied(ctx, id, p.GetVersion(), innerwallv1.SyncState_SYNC_STATE_SYNCED, seen); err != nil {
+	if err := reportCommitted(ctx, s, id, p.GetVersion(), seen); err != nil {
 		return id, err
 	}
 	if err := s.RecordHeartbeat(ctx, id, registry.Heartbeat{OwnedTable: innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT}, seen); err != nil {

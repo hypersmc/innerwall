@@ -99,15 +99,29 @@ INSERT INTO render_counters (region_id, set_generation)
 VALUES ('default', $1)
 ON CONFLICT (region_id) DO UPDATE SET set_generation = EXCLUDED.set_generation;
 
--- The adapter's reads of the per-workload rendered policy: the version of
--- every persisted policy, and the policies of the workloads a render can
--- have changed.
+-- What a sync stream sends, read by the replica serving it: one
+-- target's desired state, and the segments and sets it names, each read
+-- by id. The desired state is read before the sets, so every set read
+-- after it is at or above the floor its barrier names (generations only
+-- advance).
 
--- name: ListWorkloadPolicyVersions :many
-SELECT workload_id, version FROM workload_policies
-ORDER BY workload_id;
+-- name: GetTargetDesiredState :one
+SELECT workload_id, direction, revision, segment_ids, mode, barrier, rendered_at
+FROM target_desired_states
+WHERE workload_id = $1 AND direction = $2;
 
--- name: ListWorkloadPoliciesOf :many
-SELECT * FROM workload_policies
-WHERE workload_id = ANY(sqlc.arg(ids)::uuid[])
-ORDER BY workload_id;
+-- name: ListSegmentsByID :many
+SELECT id, content FROM segments
+WHERE id = ANY(sqlc.arg(ids)::text[])
+ORDER BY id;
+
+-- name: ListPeerSetsByID :many
+SELECT id, kind, selector, address_group_id, prefixes, observer_domain, element_type, reach, generation
+FROM peer_sets
+WHERE id = ANY(sqlc.arg(ids)::text[])
+ORDER BY id;
+
+-- name: ListPeerSetMembersByID :many
+SELECT set_id, element FROM peer_set_members
+WHERE set_id = ANY(sqlc.arg(ids)::text[])
+ORDER BY set_id, element;

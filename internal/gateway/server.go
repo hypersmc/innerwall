@@ -21,11 +21,15 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/registry"
 )
 
-// PolicyStore reads persisted rendered policy.
-type PolicyStore interface {
-	// GetWorkloadPolicy returns the current rendered policy of a workload
-	// with its version, or nil when none has been rendered.
-	GetWorkloadPolicy(ctx context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error)
+// DesiredStore reads persisted desired state (ADR-0024 decision 7).
+type DesiredStore interface {
+	// GetTarget returns a workload's desired state with every segment it
+	// names and every set those segments reference, read from one
+	// snapshot; nil when none is persisted.
+	GetTarget(ctx context.Context, id identity.WorkloadID) (*compiler.Target, error)
+	// GetPeerSets returns the persisted sets of ids, each with its
+	// members and generation.
+	GetPeerSets(ctx context.Context, ids []string) (map[string]*compiler.PeerSet, error)
 }
 
 // PolicyEvents delivers render announcements and the directives addressed
@@ -45,7 +49,7 @@ type PolicyEvents interface {
 type Deps struct {
 	Enroll   *enroll.Service
 	Registry registry.Store
-	Policies PolicyStore
+	Policies DesiredStore
 	Engine   *compiler.Engine
 	Events   PolicyEvents
 	// Ingest receives reported flow windows; ReportFlows refuses with
@@ -66,7 +70,8 @@ type Server struct {
 
 	enroll     *enroll.Service
 	registry   registry.Store
-	policies   PolicyStore
+	policies   DesiredStore
+	sets       *setIndex
 	engine     *compiler.Engine
 	events     PolicyEvents
 	ingest     *ingest.Service
@@ -96,6 +101,7 @@ func New(d Deps) *Server {
 		ingest:     d.Ingest,
 		syncConfig: d.SyncConfig,
 		sessions:   newSessions(),
+		sets:       newSetIndex(),
 		log:        d.Log,
 		nowFn:      d.Now,
 	}

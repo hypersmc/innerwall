@@ -24,7 +24,6 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
 	"github.com/innerwall-dev/innerwall/internal/readmodel/readmodeltest"
 	"github.com/innerwall-dev/innerwall/internal/registry"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // MemStore is the double. Exported fields are fixtures a test sets and
@@ -35,7 +34,6 @@ type MemStore struct {
 	Services      []policy.Service
 	AddressGroups []policy.AddressGroup
 	Rulesets      []policy.Ruleset
-	Policies      map[identity.WorkloadID]*innerwallv1.WorkloadPolicy
 	ModeChanges   []*fleet.ModeChangeRecord
 	// Gaps are the gaps retirements wrote, by workload, and Ended the
 	// workloads whose stream a retirement directed ended, in order.
@@ -72,7 +70,6 @@ var (
 // New returns an empty store.
 func New() *MemStore {
 	return &MemStore{
-		Policies:         map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{},
 		Gaps:             map[identity.WorkloadID][]flowstore.Gap{},
 		LastFlowReportAt: map[identity.WorkloadID]time.Time{},
 		Processes:        map[identity.WorkloadID]registry.AgentProcess{},
@@ -153,7 +150,6 @@ type snapshot struct {
 	services  []policy.Service
 	groups    []policy.AddressGroup
 	rulesets  []policy.Ruleset
-	policies  map[identity.WorkloadID]*innerwallv1.WorkloadPolicy
 	changes   []*fleet.ModeChangeRecord
 	gaps      map[identity.WorkloadID][]flowstore.Gap
 	ended     []identity.WorkloadID
@@ -162,7 +158,7 @@ type snapshot struct {
 }
 
 func (m *MemStore) snapshot() snapshot {
-	s := snapshot{policies: map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{}, writes: m.Writes, changes: slices.Clone(m.ModeChanges), ended: slices.Clone(m.Ended), gaps: map[identity.WorkloadID][]flowstore.Gap{}}
+	s := snapshot{writes: m.Writes, changes: slices.Clone(m.ModeChanges), ended: slices.Clone(m.Ended), gaps: map[identity.WorkloadID][]flowstore.Gap{}}
 	for id, g := range m.Gaps {
 		s.gaps[id] = slices.Clone(g)
 	}
@@ -178,9 +174,6 @@ func (m *MemStore) snapshot() snapshot {
 	for _, rs := range m.Rulesets {
 		s.rulesets = append(s.rulesets, cloneRuleset(rs))
 	}
-	for id, p := range m.Policies {
-		s.policies[id] = rendered.Canonical(p)
-	}
 	if m.effective != nil {
 		s.effective = m.effective.Clone()
 	}
@@ -188,7 +181,7 @@ func (m *MemStore) snapshot() snapshot {
 }
 
 func (m *MemStore) restore(s snapshot) {
-	m.Workloads, m.Services, m.AddressGroups, m.Rulesets, m.Policies, m.ModeChanges, m.Writes = s.workloads, s.services, s.groups, s.rulesets, s.policies, s.changes, s.writes
+	m.Workloads, m.Services, m.AddressGroups, m.Rulesets, m.ModeChanges, m.Writes = s.workloads, s.services, s.groups, s.rulesets, s.changes, s.writes
 	m.Gaps, m.Ended, m.effective = s.gaps, s.ended, s.effective
 }
 
@@ -554,7 +547,7 @@ func (m *MemStore) ReplaceWorkloadLabels(_ context.Context, id identity.Workload
 // LoadRenderState implements fleet.Store.
 func (m *MemStore) LoadRenderState(context.Context) (*compiler.Inputs, map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
 	m.mu.Lock()
-	in, policies := m.inputs(), m.policies()
+	in, policies := m.inputs(), m.joined()
 	hook := m.takeAfterRulesetsRead()
 	m.mu.Unlock()
 	if hook != nil {
@@ -567,12 +560,13 @@ func (m *MemStore) inputs() *compiler.Inputs {
 	return &compiler.Inputs{Workloads: m.listWorkloads(), Rulesets: m.listRulesets(), Services: m.listServices(), AddressGroups: m.listGroups()}
 }
 
-func (m *MemStore) policies() map[identity.WorkloadID]*innerwallv1.WorkloadPolicy {
-	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(m.Policies))
-	for id, p := range m.Policies {
-		out[id] = rendered.Canonical(p)
+// joined is every target's desired state joined with its sets, at a
+// version equal to its desired revision.
+func (m *MemStore) joined() map[identity.WorkloadID]*innerwallv1.WorkloadPolicy {
+	if m.effective == nil {
+		return map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{}
 	}
-	return out
+	return compiler.JoinAll(m.effective)
 }
 
 // memTx is one transaction: the store itself, with a snapshot restored
@@ -595,13 +589,6 @@ func (t *memTx) LoadInputs(context.Context) (*compiler.Inputs, error) {
 	return in, nil
 }
 
-// LoadPolicies implements compiler.Tx.
-func (t *memTx) LoadPolicies(context.Context) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
-	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
-	return t.m.policies(), nil
-}
-
 // LoadEffective implements compiler.Tx.
 func (t *memTx) LoadEffective(context.Context) (*compiler.Effective, error) {
 	t.m.mu.Lock()
@@ -617,39 +604,7 @@ func (t *memTx) SaveEffective(_ context.Context, ch *compiler.EffectiveChange, _
 	t.m.mu.Lock()
 	defer t.m.mu.Unlock()
 	t.m.effective = ch.Next.Clone()
-	return nil
-}
-
-// LoadPoliciesOf implements compiler.Tx.
-func (t *memTx) LoadPoliciesOf(_ context.Context, ids []identity.WorkloadID) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
-	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
-	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(ids))
-	for _, id := range ids {
-		if p, ok := t.m.Policies[id]; ok {
-			out[id] = rendered.Canonical(p)
-		}
-	}
-	return out, nil
-}
-
-// PolicyVersions implements compiler.Tx.
-func (t *memTx) PolicyVersions(context.Context) (map[identity.WorkloadID]uint64, error) {
-	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
-	out := make(map[identity.WorkloadID]uint64, len(t.m.Policies))
-	for id, p := range t.m.Policies {
-		out[id] = p.GetVersion()
-	}
-	return out, nil
-}
-
-// SavePolicy implements compiler.Tx.
-func (t *memTx) SavePolicy(_ context.Context, id identity.WorkloadID, p *innerwallv1.WorkloadPolicy, _ time.Time) error {
-	t.m.mu.Lock()
-	defer t.m.mu.Unlock()
-	t.m.Writes++
-	t.m.Policies[id] = rendered.Canonical(p)
+	t.m.Writes += len(ch.TargetsUpserted)
 	return nil
 }
 
@@ -760,11 +715,11 @@ func (t *memTx) DirectEnd(_ context.Context, id identity.WorkloadID) error {
 func (m *MemStore) GetWorkloadPolicy(_ context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p, ok := m.Policies[id]
+	p, ok := m.joined()[id]
 	if !ok {
 		return nil, nil
 	}
-	return rendered.Canonical(p), nil
+	return p, nil
 }
 
 // Workload returns a copy of one workload, or nil.
@@ -806,8 +761,10 @@ func (m *MemStore) record(w *registry.Workload) readmodel.WorkloadRecord {
 	if w.Retired() {
 		rec.SyncRank, rec.SeenKey = readmodel.RetiredRank, w.RetiredAt.UTC()
 	}
-	if p, ok := m.Policies[w.ID]; ok {
-		rec.LatestVersion = p.GetVersion()
+	if m.effective != nil {
+		if d, ok := m.effective.Targets[w.ID]; ok {
+			rec.LatestVersion = d.Revision
+		}
 	}
 	return rec
 }

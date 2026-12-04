@@ -173,8 +173,42 @@ func (q *Queries) DeleteWorkloadListeningServices(ctx context.Context, workloadI
 	return err
 }
 
+const getTargetEffectiveState = `-- name: GetTargetEffectiveState :one
+SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused FROM target_effective_states
+WHERE workload_id = $1 AND target = $2
+`
+
+type GetTargetEffectiveStateParams struct {
+	WorkloadID uuid.UUID
+	Target     string
+}
+
+func (q *Queries) GetTargetEffectiveState(ctx context.Context, arg GetTargetEffectiveStateParams) (TargetEffectiveState, error) {
+	row := q.db.QueryRow(ctx, getTargetEffectiveState, arg.WorkloadID, arg.Target)
+	var i TargetEffectiveState
+	err := row.Scan(
+		&i.WorkloadID,
+		&i.Target,
+		&i.RegionID,
+		&i.StreamID,
+		&i.ReportedAt,
+		&i.InboundRevision,
+		&i.InboundMode,
+		&i.InboundActivation,
+		&i.InboundReason,
+		&i.InboundActivatedAt,
+		&i.InboundDesiredRevision,
+		&i.InboundSetsBehindFloor,
+		&i.InboundMissingSegmentIds,
+		&i.InstalledSets,
+		&i.RefusedSetChanges,
+		&i.Refused,
+	)
+	return i, err
+}
+
 const getWorkload = `-- name: GetWorkload :one
-SELECT id, region_id, provisioning_token_id, hostname, enrolled_at, credential_serial, credential_expires_at, last_renewed_at, mode, facts, agent_version, agent_capabilities, last_seen_at, sync_state, applied_policy_version, sync_error, dropped_flow_records, credential_renewal_error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at, source_overruns, clock_skew_offset_ms, clock_skew_observed_at, clock_skew_current, owned_table_state, owned_table_absent_since, last_flow_report_at, late_renewal_at, late_renewal_expired_at, last_heartbeat_at, agent_started_at, retired_at, presented_credential_serial, presented_credential_expires_at, sync_stream_id, sync_refusal, sync_refused_at, sync_refused_agent_contract, sync_refused_control_plane_contract, sync_refused_features FROM workloads
+SELECT id, region_id, provisioning_token_id, hostname, enrolled_at, credential_serial, credential_expires_at, last_renewed_at, mode, facts, agent_version, agent_capabilities, last_seen_at, sync_state, effective_revision, sync_error, dropped_flow_records, credential_renewal_error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at, source_overruns, clock_skew_offset_ms, clock_skew_observed_at, clock_skew_current, owned_table_state, owned_table_absent_since, last_flow_report_at, late_renewal_at, late_renewal_expired_at, last_heartbeat_at, agent_started_at, retired_at, presented_credential_serial, presented_credential_expires_at, sync_stream_id, sync_refusal, sync_refused_at, sync_refused_agent_contract, sync_refused_control_plane_contract, sync_refused_features FROM workloads
 WHERE id = $1
 `
 
@@ -196,7 +230,7 @@ func (q *Queries) GetWorkload(ctx context.Context, id uuid.UUID) (Workload, erro
 		&i.AgentCapabilities,
 		&i.LastSeenAt,
 		&i.SyncState,
-		&i.AppliedPolicyVersion,
+		&i.EffectiveRevision,
 		&i.SyncError,
 		&i.DroppedFlowRecords,
 		&i.CredentialRenewalError,
@@ -241,9 +275,9 @@ func (q *Queries) GetWorkloadRetiredAt(ctx context.Context, id uuid.UUID) (*time
 }
 
 const getWorkloadWithPolicy = `-- name: GetWorkloadWithPolicy :one
-SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at, w.credential_serial, w.credential_expires_at, w.last_renewed_at, w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at, w.sync_state, w.applied_policy_version, w.sync_error, w.dropped_flow_records, w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at, w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current, w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at, w.late_renewal_at, w.late_renewal_expired_at, w.last_heartbeat_at, w.agent_started_at, w.retired_at, w.presented_credential_serial, w.presented_credential_expires_at, w.sync_stream_id, w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract, w.sync_refused_control_plane_contract, w.sync_refused_features, p.version AS latest_version, p.rendered_at AS latest_rendered_at
+SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at, w.credential_serial, w.credential_expires_at, w.last_renewed_at, w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at, w.sync_state, w.effective_revision, w.sync_error, w.dropped_flow_records, w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at, w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current, w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at, w.late_renewal_at, w.late_renewal_expired_at, w.last_heartbeat_at, w.agent_started_at, w.retired_at, w.presented_credential_serial, w.presented_credential_expires_at, w.sync_stream_id, w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract, w.sync_refused_control_plane_contract, w.sync_refused_features, d.revision AS latest_version, d.rendered_at AS latest_rendered_at
 FROM workloads w
-LEFT JOIN workload_policies p ON p.workload_id = w.id
+LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE w.id = $1
 `
 
@@ -253,7 +287,7 @@ type GetWorkloadWithPolicyRow struct {
 	LatestRenderedAt *time.Time
 }
 
-// One workload with its latest rendered version, for the detail read.
+// One workload with its inbound desired revision, for the detail read.
 func (q *Queries) GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetWorkloadWithPolicyRow, error) {
 	row := q.db.QueryRow(ctx, getWorkloadWithPolicy, id)
 	var i GetWorkloadWithPolicyRow
@@ -272,7 +306,7 @@ func (q *Queries) GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetW
 		&i.Workload.AgentCapabilities,
 		&i.Workload.LastSeenAt,
 		&i.Workload.SyncState,
-		&i.Workload.AppliedPolicyVersion,
+		&i.Workload.EffectiveRevision,
 		&i.Workload.SyncError,
 		&i.Workload.DroppedFlowRecords,
 		&i.Workload.CredentialRenewalError,
@@ -529,7 +563,7 @@ const listWorkloadPage = `-- name: ListWorkloadPage :many
 SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.credential_serial, w.credential_expires_at, w.last_renewed_at,
        w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at,
-       w.sync_state, w.applied_policy_version, w.sync_error, w.dropped_flow_records,
+       w.sync_state, w.effective_revision, w.sync_error, w.dropped_flow_records,
        w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at,
        w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current,
        w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at,
@@ -538,9 +572,9 @@ SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract,
        w.sync_refused_control_plane_contract, w.sync_refused_features,
        w.sync_rank::integer AS sync_rank, w.seen_key::timestamptz AS seen_key,
-       p.version AS latest_version, p.rendered_at AS latest_rendered_at
+       d.revision AS latest_version, d.rendered_at AS latest_rendered_at
 FROM (
-    SELECT workloads.id, workloads.region_id, workloads.provisioning_token_id, workloads.hostname, workloads.enrolled_at, workloads.credential_serial, workloads.credential_expires_at, workloads.last_renewed_at, workloads.mode, workloads.facts, workloads.agent_version, workloads.agent_capabilities, workloads.last_seen_at, workloads.sync_state, workloads.applied_policy_version, workloads.sync_error, workloads.dropped_flow_records, workloads.credential_renewal_error, workloads.last_snapshot_sent_at, workloads.last_acked_at, workloads.last_apply_failed_at, workloads.source_overruns, workloads.clock_skew_offset_ms, workloads.clock_skew_observed_at, workloads.clock_skew_current, workloads.owned_table_state, workloads.owned_table_absent_since, workloads.last_flow_report_at, workloads.late_renewal_at, workloads.late_renewal_expired_at, workloads.last_heartbeat_at, workloads.agent_started_at, workloads.retired_at, workloads.presented_credential_serial, workloads.presented_credential_expires_at, workloads.sync_stream_id, workloads.sync_refusal, workloads.sync_refused_at, workloads.sync_refused_agent_contract, workloads.sync_refused_control_plane_contract, workloads.sync_refused_features,
+    SELECT workloads.id, workloads.region_id, workloads.provisioning_token_id, workloads.hostname, workloads.enrolled_at, workloads.credential_serial, workloads.credential_expires_at, workloads.last_renewed_at, workloads.mode, workloads.facts, workloads.agent_version, workloads.agent_capabilities, workloads.last_seen_at, workloads.sync_state, workloads.effective_revision, workloads.sync_error, workloads.dropped_flow_records, workloads.credential_renewal_error, workloads.last_snapshot_sent_at, workloads.last_acked_at, workloads.last_apply_failed_at, workloads.source_overruns, workloads.clock_skew_offset_ms, workloads.clock_skew_observed_at, workloads.clock_skew_current, workloads.owned_table_state, workloads.owned_table_absent_since, workloads.last_flow_report_at, workloads.late_renewal_at, workloads.late_renewal_expired_at, workloads.last_heartbeat_at, workloads.agent_started_at, workloads.retired_at, workloads.presented_credential_serial, workloads.presented_credential_expires_at, workloads.sync_stream_id, workloads.sync_refusal, workloads.sync_refused_at, workloads.sync_refused_agent_contract, workloads.sync_refused_control_plane_contract, workloads.sync_refused_features,
            CASE WHEN workloads.retired_at IS NOT NULL THEN 5
                 WHEN workloads.owned_table_state = 2 THEN 0
                 WHEN workloads.sync_state = 3 THEN 0 WHEN workloads.sync_state = 4 THEN 1
@@ -548,7 +582,7 @@ FROM (
            coalesce(workloads.retired_at, workloads.last_seen_at, '1970-01-01 00:00:00+00'::timestamptz) AS seen_key
     FROM workloads
 ) AS w
-LEFT JOIN workload_policies p ON p.workload_id = w.id
+LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE (cardinality($1::uuid[]) = 0 OR w.id = ANY($1::uuid[]))
   AND ($2::integer = 0 OR w.mode = $2::integer)
   AND ($3::integer = 0 OR w.sync_state = $3::integer)
@@ -587,7 +621,7 @@ type ListWorkloadPageRow struct {
 	AgentCapabilities               []string
 	LastSeenAt                      *time.Time
 	SyncState                       int32
-	AppliedPolicyVersion            int64
+	EffectiveRevision               int64
 	SyncError                       string
 	DroppedFlowRecords              int64
 	CredentialRenewalError          string
@@ -626,8 +660,8 @@ type ListWorkloadPageRow struct {
 // stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 // first page passes a rank below every row. A workload never seen sorts
 // as if seen at the epoch. An empty id array means every workload; a zero
-// mode or sync state means any. The latest rendered version rides along
-// from workload_policies so sync drift is one read.
+// mode or sync state means any. The inbound desired revision rides along
+// from target_desired_states so sync drift is one read.
 //
 // A retired workload is outside the attention ordering (ADR-0023): the
 // lifecycle argument selects active workloads (1) or retired ones (2),
@@ -667,7 +701,7 @@ func (q *Queries) ListWorkloadPage(ctx context.Context, arg ListWorkloadPagePara
 			&i.AgentCapabilities,
 			&i.LastSeenAt,
 			&i.SyncState,
-			&i.AppliedPolicyVersion,
+			&i.EffectiveRevision,
 			&i.SyncError,
 			&i.DroppedFlowRecords,
 			&i.CredentialRenewalError,
@@ -708,7 +742,7 @@ func (q *Queries) ListWorkloadPage(ctx context.Context, arg ListWorkloadPagePara
 
 const listWorkloads = `-- name: ListWorkloads :many
 
-SELECT id, region_id, provisioning_token_id, hostname, enrolled_at, credential_serial, credential_expires_at, last_renewed_at, mode, facts, agent_version, agent_capabilities, last_seen_at, sync_state, applied_policy_version, sync_error, dropped_flow_records, credential_renewal_error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at, source_overruns, clock_skew_offset_ms, clock_skew_observed_at, clock_skew_current, owned_table_state, owned_table_absent_since, last_flow_report_at, late_renewal_at, late_renewal_expired_at, last_heartbeat_at, agent_started_at, retired_at, presented_credential_serial, presented_credential_expires_at, sync_stream_id, sync_refusal, sync_refused_at, sync_refused_agent_contract, sync_refused_control_plane_contract, sync_refused_features FROM workloads
+SELECT id, region_id, provisioning_token_id, hostname, enrolled_at, credential_serial, credential_expires_at, last_renewed_at, mode, facts, agent_version, agent_capabilities, last_seen_at, sync_state, effective_revision, sync_error, dropped_flow_records, credential_renewal_error, last_snapshot_sent_at, last_acked_at, last_apply_failed_at, source_overruns, clock_skew_offset_ms, clock_skew_observed_at, clock_skew_current, owned_table_state, owned_table_absent_since, last_flow_report_at, late_renewal_at, late_renewal_expired_at, last_heartbeat_at, agent_started_at, retired_at, presented_credential_serial, presented_credential_expires_at, sync_stream_id, sync_refusal, sync_refused_at, sync_refused_agent_contract, sync_refused_control_plane_contract, sync_refused_features FROM workloads
 ORDER BY enrolled_at, id
 `
 
@@ -737,7 +771,7 @@ func (q *Queries) ListWorkloads(ctx context.Context) ([]Workload, error) {
 			&i.AgentCapabilities,
 			&i.LastSeenAt,
 			&i.SyncState,
-			&i.AppliedPolicyVersion,
+			&i.EffectiveRevision,
 			&i.SyncError,
 			&i.DroppedFlowRecords,
 			&i.CredentialRenewalError,
@@ -841,23 +875,152 @@ func (q *Queries) MarkWorkloadStreamOffline(ctx context.Context, arg MarkWorkloa
 	return result.RowsAffected(), nil
 }
 
+const markWorkloadStreamPending = `-- name: MarkWorkloadStreamPending :execrows
+UPDATE workloads
+SET sync_state = $1, sync_error = ''
+WHERE id = $2 AND retired_at IS NULL
+  AND sync_stream_id = $3::uuid
+`
+
+type MarkWorkloadStreamPendingParams struct {
+	SyncState    int32
+	ID           uuid.UUID
+	SyncStreamID uuid.UUID
+}
+
+// The pending mark after something is sent on a stream (ADR-0024
+// decision 16): written only while the record names that stream, so a
+// push on an older stream never moves a newer stream's state (issue
+// #263), and only while the workload is active. No row means it was not
+// written: the workload is unknown, retired, or a newer stream holds the
+// record.
+func (q *Queries) MarkWorkloadStreamPending(ctx context.Context, arg MarkWorkloadStreamPendingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markWorkloadStreamPending, arg.SyncState, arg.ID, arg.SyncStreamID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordTargetEffectiveState = `-- name: RecordTargetEffectiveState :execrows
+WITH w AS (
+    UPDATE workloads
+    SET sync_state = $15, sync_error = $16,
+        last_seen_at = $3, last_acked_at = $3,
+        last_apply_failed_at = CASE WHEN $17::boolean THEN $3 ELSE last_apply_failed_at END,
+        effective_revision = $4,
+        owned_table_state = CASE WHEN $18::boolean AND owned_table_state = 2 THEN 1 ELSE owned_table_state END,
+        owned_table_absent_since = CASE WHEN $18::boolean THEN NULL ELSE owned_table_absent_since END,
+        sync_refusal = CASE WHEN $19::boolean THEN 2 WHEN sync_refusal = 2 THEN 0 ELSE sync_refusal END,
+        sync_refused_at = CASE WHEN $19::boolean THEN coalesce(CASE WHEN sync_refusal = 2 THEN sync_refused_at END, $3)
+                               WHEN sync_refusal = 2 THEN NULL ELSE sync_refused_at END,
+        sync_refused_features = CASE WHEN $19::boolean THEN $20::text[]
+                                     WHEN sync_refusal = 2 THEN '{}' ELSE sync_refused_features END
+    WHERE id = $21 AND retired_at IS NULL
+      AND sync_stream_id = $2::uuid
+    RETURNING id
+)
+INSERT INTO target_effective_states (
+    workload_id, target, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation,
+    inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor,
+    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused)
+SELECT w.id, $1::text, $2::uuid, $3, $4,
+       $5, $6, $7::text,
+       $8::timestamptz, $9::bigint,
+       $10::jsonb, $11::text[],
+       $12::jsonb, $13::jsonb, $14::jsonb
+FROM w
+ON CONFLICT (workload_id, target) DO UPDATE
+SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
+    inbound_revision = EXCLUDED.inbound_revision, inbound_mode = EXCLUDED.inbound_mode,
+    inbound_activation = EXCLUDED.inbound_activation, inbound_reason = EXCLUDED.inbound_reason,
+    inbound_activated_at = EXCLUDED.inbound_activated_at, inbound_desired_revision = EXCLUDED.inbound_desired_revision,
+    inbound_sets_behind_floor = EXCLUDED.inbound_sets_behind_floor,
+    inbound_missing_segment_ids = EXCLUDED.inbound_missing_segment_ids,
+    installed_sets = EXCLUDED.installed_sets, refused_set_changes = EXCLUDED.refused_set_changes,
+    refused = EXCLUDED.refused
+`
+
+type RecordTargetEffectiveStateParams struct {
+	Target                   string
+	StreamID                 uuid.UUID
+	ReportedAt               time.Time
+	InboundRevision          int64
+	InboundMode              int32
+	InboundActivation        int32
+	InboundReason            string
+	InboundActivatedAt       *time.Time
+	InboundDesiredRevision   int64
+	InboundSetsBehindFloor   []byte
+	InboundMissingSegmentIds []string
+	InstalledSets            []byte
+	RefusedSetChanges        []byte
+	Refused                  []byte
+	SyncState                int32
+	SyncError                string
+	ApplyFailed              bool
+	Committed                bool
+	Incompatible             bool
+	RefusedFeatures          []string
+	ID                       uuid.UUID
+}
+
+// An effective state the agent reported on a stream (ADR-0024 decisions
+// 6, 7, 16), with the sync state derived from it, in one statement: both
+// are written only while the record names the stream that reported it
+// and the workload is active, so an older stream's report never lands on
+// a newer stream's (issue #263). Nothing else writes last_acked_at
+// (migration 00007); a failed kernel apply stamps last_apply_failed_at.
+// A committed activation installed the owned table, so a table recorded
+// absent is present again (migration 00012). A report with no refusal
+// resolves the incompatible refusal; one naming unknown features records
+// it (migration 00021). No row means nothing was written.
+func (q *Queries) RecordTargetEffectiveState(ctx context.Context, arg RecordTargetEffectiveStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordTargetEffectiveState,
+		arg.Target,
+		arg.StreamID,
+		arg.ReportedAt,
+		arg.InboundRevision,
+		arg.InboundMode,
+		arg.InboundActivation,
+		arg.InboundReason,
+		arg.InboundActivatedAt,
+		arg.InboundDesiredRevision,
+		arg.InboundSetsBehindFloor,
+		arg.InboundMissingSegmentIds,
+		arg.InstalledSets,
+		arg.RefusedSetChanges,
+		arg.Refused,
+		arg.SyncState,
+		arg.SyncError,
+		arg.ApplyFailed,
+		arg.Committed,
+		arg.Incompatible,
+		arg.RefusedFeatures,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordWorkloadAgent = `-- name: RecordWorkloadAgent :execrows
 UPDATE workloads
 SET agent_version = $1, agent_capabilities = $2,
-    applied_policy_version = $3, last_seen_at = $4,
-    presented_credential_serial = coalesce($5::text, presented_credential_serial),
-    presented_credential_expires_at = coalesce($6::timestamptz, presented_credential_expires_at)
-WHERE id = $7 AND retired_at IS NULL
+    last_seen_at = $3,
+    presented_credential_serial = coalesce($4::text, presented_credential_serial),
+    presented_credential_expires_at = coalesce($5::timestamptz, presented_credential_expires_at)
+WHERE id = $6 AND retired_at IS NULL
 `
 
 type RecordWorkloadAgentParams struct {
-	AgentVersion         string
-	AgentCapabilities    []string
-	AppliedPolicyVersion int64
-	LastSeenAt           *time.Time
-	PresentedSerial      *string
-	PresentedExpiresAt   *time.Time
-	ID                   uuid.UUID
+	AgentVersion       string
+	AgentCapabilities  []string
+	LastSeenAt         *time.Time
+	PresentedSerial    *string
+	PresentedExpiresAt *time.Time
+	ID                 uuid.UUID
 }
 
 // The Hello also stamps the credential the stream opened on (migration
@@ -867,75 +1030,10 @@ func (q *Queries) RecordWorkloadAgent(ctx context.Context, arg RecordWorkloadAge
 	result, err := q.db.Exec(ctx, recordWorkloadAgent,
 		arg.AgentVersion,
 		arg.AgentCapabilities,
-		arg.AppliedPolicyVersion,
 		arg.LastSeenAt,
 		arg.PresentedSerial,
 		arg.PresentedExpiresAt,
 		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const recordWorkloadApplied = `-- name: RecordWorkloadApplied :execrows
-UPDATE workloads
-SET applied_policy_version = $2, sync_state = $3, sync_error = '', last_seen_at = $4, last_acked_at = $4,
-    owned_table_state = CASE WHEN owned_table_state = 2 THEN 1 ELSE owned_table_state END,
-    owned_table_absent_since = NULL,
-    sync_refusal = 0, sync_refused_at = NULL, sync_refused_agent_contract = NULL,
-    sync_refused_control_plane_contract = NULL, sync_refused_features = '{}'
-WHERE id = $1 AND retired_at IS NULL
-`
-
-type RecordWorkloadAppliedParams struct {
-	ID                   uuid.UUID
-	AppliedPolicyVersion int64
-	SyncState            int32
-	LastSeenAt           *time.Time
-}
-
-// An APPLIED acknowledgement: the version, the resulting state, and the
-// instant. Nothing else writes last_acked_at (migration 00007). An apply
-// that succeeded installed the owned table, so a table recorded absent is
-// present again (migration 00012), and the agent took a policy, so no
-// refusal stands (migration 00021).
-func (q *Queries) RecordWorkloadApplied(ctx context.Context, arg RecordWorkloadAppliedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordWorkloadApplied,
-		arg.ID,
-		arg.AppliedPolicyVersion,
-		arg.SyncState,
-		arg.LastSeenAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const recordWorkloadApplyFailed = `-- name: RecordWorkloadApplyFailed :execrows
-UPDATE workloads
-SET sync_state = $2, sync_error = $3, last_seen_at = $4, last_apply_failed_at = $4
-WHERE id = $1 AND retired_at IS NULL
-`
-
-type RecordWorkloadApplyFailedParams struct {
-	ID         uuid.UUID
-	SyncState  int32
-	SyncError  string
-	LastSeenAt *time.Time
-}
-
-// A FAILED acknowledgement: the degraded state, the agent's detail, and the
-// instant. The applied version is untouched; the agent is still on it.
-// Nothing else writes last_apply_failed_at (migration 00007).
-func (q *Queries) RecordWorkloadApplyFailed(ctx context.Context, arg RecordWorkloadApplyFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordWorkloadApplyFailed,
-		arg.ID,
-		arg.SyncState,
-		arg.SyncError,
-		arg.LastSeenAt,
 	)
 	if err != nil {
 		return 0, err
@@ -1160,40 +1258,6 @@ func (q *Queries) RecordWorkloadInventory(ctx context.Context, arg RecordWorkloa
 	return result.RowsAffected(), nil
 }
 
-const recordWorkloadPolicyIncompatible = `-- name: RecordWorkloadPolicyIncompatible :execrows
-UPDATE workloads
-SET sync_state = $1, sync_error = $2, last_seen_at = $3,
-    sync_refusal = 2, sync_refused_at = $3,
-    sync_refused_agent_contract = NULL, sync_refused_control_plane_contract = NULL,
-    sync_refused_features = $4::text[]
-WHERE id = $5 AND retired_at IS NULL
-`
-
-type RecordWorkloadPolicyIncompatibleParams struct {
-	SyncState int32
-	SyncError string
-	RefusedAt *time.Time
-	Features  []string
-	ID        uuid.UUID
-}
-
-// An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
-// the detail, the feature names the agent does not know, and the instant.
-// It is not a failed apply and leaves last_apply_failed_at as it was.
-func (q *Queries) RecordWorkloadPolicyIncompatible(ctx context.Context, arg RecordWorkloadPolicyIncompatibleParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordWorkloadPolicyIncompatible,
-		arg.SyncState,
-		arg.SyncError,
-		arg.RefusedAt,
-		arg.Features,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const recordWorkloadRenewal = `-- name: RecordWorkloadRenewal :execrows
 UPDATE workloads
 SET credential_serial = $1,
@@ -1235,7 +1299,7 @@ func (q *Queries) RecordWorkloadRenewal(ctx context.Context, arg RecordWorkloadR
 
 const recordWorkloadSnapshotSent = `-- name: RecordWorkloadSnapshotSent :execrows
 UPDATE workloads
-SET last_snapshot_sent_at = $2
+SET last_snapshot_sent_at = GREATEST(last_snapshot_sent_at, $2)
 WHERE id = $1
 `
 
@@ -1245,7 +1309,10 @@ type RecordWorkloadSnapshotSentParams struct {
 }
 
 // Stamped by the sync path whenever it sends the workload a snapshot,
-// whatever caused it; nothing else writes it (ADR-0018 as amended).
+// whatever caused it; nothing else writes it (ADR-0018 as amended). The
+// instant is the one the snapshot went onto the stream, and the stamp
+// only moves forward, so a late write from a stream that has ended never
+// moves it behind a newer stream's own (issue #263).
 func (q *Queries) RecordWorkloadSnapshotSent(ctx context.Context, arg RecordWorkloadSnapshotSentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordWorkloadSnapshotSent, arg.ID, arg.LastSnapshotSentAt)
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
 	"github.com/innerwall-dev/innerwall/internal/registry"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // DefaultSyncConfig is what the control plane hands every agent unless the
@@ -91,23 +89,19 @@ type session struct {
 	send   chan *innerwallv1.SyncResponse
 
 	mu sync.Mutex
-	// lastSent is the tip of what has been sent on this stream: the
-	// snapshot at open, then every delta's target. The next delta is
-	// computed from it, so pushes coalesce for free when the stream lags.
-	lastSent *innerwallv1.WorkloadPolicy
-	// recovery is the version of the last recovery snapshot sent after a
-	// FAILED ack. Failed acks for versions at or below it are stale
-	// deltas that were already in flight and need no second snapshot.
-	recovery uint64
-	// incompatible is set once the agent refuses an update on this
-	// stream as incompatible, naming the version it refused. Sending
-	// again would be refused again (ADR-0024 decision 14), so nothing
-	// more is pushed on this stream: no recovery snapshot, no delta. The
-	// stream's next open sends the workload's snapshot once, as every
-	// open does. An APPLIED ack for a later version, from a snapshot
-	// already in flight, says the agent holds policy it took, and clears it.
-	incompatible        bool
-	incompatibleVersion uint64
+	// opened is set once the snapshot is queued; nothing else is sent
+	// before it.
+	opened bool
+	// sent is what has been sent on this stream (sender.go).
+	sent sentState
+	// incompatible is set once the agent refuses desired state on this
+	// stream as incompatible, naming the revision it refused. Sending
+	// again would be refused again (ADR-0024 decisions 8, 14), so nothing
+	// more is sent on this stream; its next open sends the snapshot once,
+	// as every open does. A report that carries no refusal says the agent
+	// holds desired state it took, and clears it.
+	incompatible         bool
+	incompatibleRevision uint64
 }
 
 // enqueue queues one message for the writer, preserving order under the
@@ -297,10 +291,11 @@ func (r *sessions) all() []*session {
 	return out
 }
 
-// Sync implements the desired-state stream (ADR-0002, ADR-0015): Hello,
-// then HelloAck, then an unconditional snapshot, then deltas pushed as
-// renders announce them, with acknowledgements, inventory, and heartbeats
-// flowing up on the same stream.
+// Sync implements the desired-state stream (ADR-0002, ADR-0015, ADR-0024):
+// Hello, then HelloAck, then an unconditional snapshot of the target's
+// desired state, segments and sets, then changes pushed as renders
+// announce them, with effective state, inventory, and heartbeats flowing
+// up on the same stream.
 func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 	ctx := stream.Context()
 	id, ok := IdentityFromContext(ctx)
@@ -326,7 +321,7 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 	// renewal replaces the issued credential while this stream keeps the
 	// one it opened with, and the record says which is in use.
 	presented := presentedCredential(ctx)
-	if err := s.registry.RecordAgent(ctx, id, agent, hello.GetAppliedPolicyVersion(), presented, now); err != nil {
+	if err := s.registry.RecordAgent(ctx, id, agent, presented, now); err != nil {
 		if isRetired(err) {
 			return refuseRetired(log, err, "sync stream open")
 		}
@@ -358,7 +353,7 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 	}
 
 	sctx, cancel := context.WithCancelCause(ctx)
-	sess := &session{id: id, stream: uuid.New(), ctx: sctx, cancel: cancel, send: make(chan *innerwallv1.SyncResponse, sendQueueDepth)}
+	sess := &session{id: id, stream: uuid.New(), ctx: sctx, cancel: cancel, send: make(chan *innerwallv1.SyncResponse, sendQueueDepth), sent: newSentState()}
 	log = log.With("stream_id", sess.stream)
 	recorded, err := s.sessions.add(sess)
 	if err != nil {
@@ -376,24 +371,27 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 
 	// Writer: the only goroutine that calls Send, and so the one place
 	// that knows a snapshot is on the stream. It touches no store: each
-	// snapshot it sends is reported on sent, and the handler stamps its
-	// instant, whatever caused it (ADR-0018 as amended), so every write
-	// the stream makes is the handler's own and returns before it does
-	// (#260). Reports coalesce: one pending report is stamped after every
-	// snapshot it stands for.
+	// snapshot it sends is reported on sent with the instant it went out,
+	// and the handler stamps that instant (ADR-0018 as amended), so every
+	// write the stream makes is the handler's own and returns before it
+	// does (#260). Reports coalesce: the pending report carries the
+	// latest instant, and the stamp only moves forward (#263).
 	writeErr := make(chan error, 1)
-	sent := make(chan struct{}, 1)
+	sent := make(chan time.Time, 1)
 	written := make(chan struct{})
 	defer func() {
 		cancel(nil)
 		s.awaitWriter(log, written)
+		sess.mu.Lock()
+		s.sets.dropSession(sess)
+		sess.mu.Unlock()
 		wctx, wcancel := context.WithTimeout(context.Background(), offlineWriteTimeout)
 		defer wcancel()
 		// A snapshot sent before the stream ended is stamped before the
 		// stream's end is recorded, never after it.
 		select {
-		case <-sent:
-			s.recordSnapshotSent(wctx, log, id)
+		case at := <-sent:
+			s.recordSnapshotSent(wctx, log, id, at)
 		default:
 		}
 		if marked, ok := s.sessions.remove(sess); ok {
@@ -420,11 +418,8 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 					writeErr <- err
 					return
 				}
-				if msg.GetPolicyUpdate().GetSnapshot() != nil {
-					select {
-					case sent <- struct{}{}:
-					default:
-					}
+				if msg.GetDesiredUpdate().GetSnapshot() != nil {
+					report(sent, s.now())
 				}
 			}
 		}
@@ -433,23 +428,24 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 	sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{Config: s.syncConfig, ContractVersion: contract.Version}}})
 
 	// Facts that changed the workload's addresses are a render trigger:
-	// its peers' policies resolve to those addresses. Rendering before the
-	// snapshot means the snapshot already reflects them.
+	// the sets it belongs to resolve to those addresses. Rendering before
+	// the snapshot means the snapshot already reflects them.
 	if factsChanged {
 		if _, err := s.engine.Render(ctx); err != nil {
 			log.Error("rendering after facts change", "error", err)
 		}
 	}
-	policy, err := s.currentPolicy(ctx, id)
+	t, err := s.currentTarget(ctx, log, id)
 	if err != nil {
-		log.Error("loading policy for snapshot", "error", err)
-		return status.Error(codes.Internal, "loading policy")
+		log.Error("loading desired state for snapshot", "error", err)
+		return status.Error(codes.Internal, "loading desired state")
 	}
 	sess.mu.Lock()
-	sess.lastSent = policy
+	snap := s.snapshot(sess, t)
+	sess.opened = true
+	sess.enqueue(snap)
 	sess.mu.Unlock()
-	sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_PolicyUpdate{PolicyUpdate: &innerwallv1.PolicyUpdate{Update: &innerwallv1.PolicyUpdate_Snapshot{Snapshot: &innerwallv1.PolicySnapshot{Policy: policy}}}}})
-	opened := []any{"agent_version", agent.Version, "claimed_version", hello.GetAppliedPolicyVersion(), "snapshot_version", policy.GetVersion()}
+	opened := []any{"agent_version", agent.Version, "snapshot_revision", t.Desired.Revision, "segments", len(t.Segments), "sets", len(t.Sets)}
 	if presented != nil {
 		opened = append(opened, "credential_serial", presented.Serial, "credential_expires_at", presented.ExpiresAt)
 	}
@@ -476,11 +472,11 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 
 	for {
 		select {
-		case <-sent:
+		case at := <-sent:
 			// The snapshot is on the stream, so its instant is written
 			// even if the stream ends meanwhile.
 			wctx, wcancel := context.WithTimeout(context.WithoutCancel(sctx), offlineWriteTimeout)
-			s.recordSnapshotSent(wctx, log, id)
+			s.recordSnapshotSent(wctx, log, id, at)
 			wcancel()
 		case err := <-recvErr:
 			if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
@@ -521,7 +517,7 @@ func (s *Server) Sync(stream innerwallv1.AgentService_SyncServer) error {
 // to one release, follows from it.
 func contractRefusal(announced uint32) string {
 	return fmt.Sprintf("contract version mismatch: the agent speaks contract version %d and the control plane speaks contract version %d; "+
-		"they synchronize only at the same version, so upgrade both to one release; the agent keeps enforcing the policy it holds", announced, contract.Version)
+		"they synchronize only at the same version, so upgrade both to one release; the agent keeps enforcing the state it holds", announced, contract.Version)
 }
 
 // refuseContract ends a stream whose Hello announced another contract
@@ -638,8 +634,8 @@ func (s *Server) writeFailed(log *slog.Logger, err error, what string) error {
 func (s *Server) handleMessage(ctx context.Context, log *slog.Logger, sess *session, msg *innerwallv1.SyncRequest) error {
 	now := s.now()
 	switch m := msg.GetMsg().(type) {
-	case *innerwallv1.SyncRequest_PolicyAck:
-		return s.handleAck(ctx, log, sess, m.PolicyAck, now)
+	case *innerwallv1.SyncRequest_EffectiveState:
+		return s.handleEffective(ctx, log, sess, m.EffectiveState, now)
 	case *innerwallv1.SyncRequest_Inventory:
 		changed, err := s.registry.RecordFacts(ctx, sess.id, m.Inventory.GetFacts(), now)
 		if err != nil {
@@ -689,148 +685,115 @@ func heartbeatUptime(seconds uint64) time.Duration {
 	return time.Duration(min(seconds, most)) * time.Second //nolint:gosec // bounded above
 }
 
-// handleAck records an acknowledgement and its instant. APPLIED moves the
-// workload to SYNCED when it names the tip of what was sent and PENDING
-// while more is in flight. FAILED records DEGRADED with the agent's
-// detail and answers with a fresh snapshot of the current version, never
-// a retried delta (ADR-0015). INCOMPATIBLE records the refusal with the
-// feature names, distinct from a failed apply, and answers with nothing:
-// the stream is sent nothing more (ADR-0024 decision 14).
-func (s *Server) handleAck(ctx context.Context, log *slog.Logger, sess *session, ack *innerwallv1.PolicyAck, now time.Time) error {
-	switch ack.GetStatus() {
-	case innerwallv1.AckStatus_ACK_STATUS_APPLIED:
-		sess.mu.Lock()
-		tip := sess.lastSent.GetVersion()
-		if sess.incompatible && ack.GetVersion() > sess.incompatibleVersion {
-			sess.incompatible = false
-		}
-		sess.mu.Unlock()
-		state := innerwallv1.SyncState_SYNC_STATE_PENDING
-		if ack.GetVersion() >= tip {
-			state = innerwallv1.SyncState_SYNC_STATE_SYNCED
-		}
-		if err := s.registry.RecordApplied(ctx, sess.id, ack.GetVersion(), state, now); err != nil {
-			return s.writeFailed(log, err, "recording applied version")
-		}
-		log.Info("policy applied", "version", ack.GetVersion(), "state", state)
+// handleEffective records an effective state the agent reported, with the
+// sync state derived from it, only while the workload's record names this
+// stream (ADR-0024 decisions 7, 16; issue #263). A report written nowhere
+// because the record names a newer stream ends this stream as superseded;
+// a retired workload's ends it with the opaque refusal (ADR-0023). A
+// refusal for unknown features withholds everything more on this stream
+// and is never answered with a snapshot (decisions 8, 14); a refused set
+// change is answered with the set whole, once.
+func (s *Server) handleEffective(ctx context.Context, log *slog.Logger, sess *session, es *innerwallv1.EffectiveState, now time.Time) error {
+	if es.GetTarget() != hostTarget {
+		log.Warn("effective state for a target this control plane does not send; ignoring", "target", es.GetTarget(), "reason", es.GetRefused().GetReason())
 		return nil
-	case innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE:
-		features := splitFeatures(ack.GetErrorDetail())
-		log.Error("policy refused by agent as incompatible: it names required features the agent does not know; sending nothing more on this stream",
-			"version", ack.GetVersion(), "unknown_features", features)
-		sess.mu.Lock()
-		sess.incompatible, sess.incompatibleVersion = true, ack.GetVersion()
-		sess.mu.Unlock()
-		if err := s.registry.RecordPolicyIncompatible(ctx, sess.id, features, incompatibleDetail(ack.GetVersion(), features), now); err != nil {
-			return s.writeFailed(log, err, "recording incompatible policy")
-		}
-		return nil
-	case innerwallv1.AckStatus_ACK_STATUS_FAILED:
-		sess.mu.Lock()
-		refused := sess.incompatible
-		sess.mu.Unlock()
-		if refused {
-			// A delta pipelined behind the refused update: the agent kept
-			// its previous version, so it holds no base for it. The
-			// failure is the refusal's consequence, which stands recorded,
-			// and a recovery snapshot would be refused in turn.
-			log.Info("failed ack after an incompatible refusal on this stream; not recording or resending", "version", ack.GetVersion(), "detail", ack.GetErrorDetail())
-			return nil
-		}
-		log.Error("policy apply failed on agent", "version", ack.GetVersion(), "detail", ack.GetErrorDetail())
-		if err := s.registry.RecordApplyFailed(ctx, sess.id, ack.GetErrorDetail(), now); err != nil {
-			return s.writeFailed(log, err, "recording failed apply")
-		}
-		sess.mu.Lock()
-		stale := ack.GetVersion() <= sess.recovery
-		sess.mu.Unlock()
-		if stale {
-			// A delta that was already in flight when the recovery
-			// snapshot went out, or the recovery snapshot itself. Sending
-			// the same snapshot again would loop; the next render sends
-			// a new one.
-			log.Info("failed ack predates the last recovery snapshot; not resending", "version", ack.GetVersion())
-			return nil
-		}
-		return s.sendRecoverySnapshot(ctx, log, sess)
-	case innerwallv1.AckStatus_ACK_STATUS_UNSPECIFIED:
-		return status.Error(codes.InvalidArgument, "ack status must be APPLIED, FAILED or INCOMPATIBLE")
-	default:
-		return status.Error(codes.InvalidArgument, "unknown ack status")
 	}
-}
-
-// splitFeatures reads the feature names an INCOMPATIBLE ack carries in its
-// detail, comma-separated, skipping empty names.
-func splitFeatures(detail string) []string {
-	features := []string{}
-	for _, f := range strings.Split(detail, ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			features = append(features, f)
-		}
-	}
-	return features
-}
-
-// incompatibleDetail is the sync detail recorded for an update the agent
-// refused as incompatible.
-func incompatibleDetail(version uint64, features []string) string {
-	return fmt.Sprintf("policy version %d refused by the agent as incompatible: it requires features the agent does not know (%s); "+
-		"the agent keeps enforcing the policy it holds, and nothing more is sent until its stream reopens", version, strings.Join(features, ", "))
-}
-
-// sendRecoverySnapshot answers a failed apply with the current persisted
-// policy as a snapshot, resetting the stream's tip to it.
-func (s *Server) sendRecoverySnapshot(ctx context.Context, log *slog.Logger, sess *session) error {
-	policy, err := s.currentPolicy(ctx, sess.id)
-	if err != nil {
-		return status.Error(codes.Internal, "loading policy")
-	}
+	refused := es.GetRefused()
+	resume := false
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	sess.lastSent = policy
-	sess.recovery = policy.GetVersion()
-	sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_PolicyUpdate{PolicyUpdate: &innerwallv1.PolicyUpdate{Update: &innerwallv1.PolicyUpdate_Snapshot{Snapshot: &innerwallv1.PolicySnapshot{Policy: policy}}}}})
-	log.Info("recovery snapshot sent", "version", policy.GetVersion())
+	switch {
+	case len(refused.GetUnknownFeatures()) > 0:
+		if !sess.incompatible {
+			log.Error("desired state refused by agent as incompatible: it names required features the agent does not know; sending nothing more on this stream",
+				"revision", refused.GetRevision(), "unknown_features", refused.GetUnknownFeatures())
+		}
+		sess.incompatible, sess.incompatibleRevision = true, refused.GetRevision()
+	case refused == nil && sess.incompatible:
+		sess.incompatible, resume = false, true
+	}
+	state, detail, applyFailed, committed := deriveSync(sess, es)
+	sess.mu.Unlock()
+	if refused != nil && len(refused.GetUnknownFeatures()) == 0 {
+		log.Error("desired state refused by agent", "revision", refused.GetRevision(), "reason", refused.GetReason())
+	}
+	report := registry.EffectiveReport{State: state, Detail: detail, ApplyFailed: applyFailed, Committed: committed, Effective: es}
+	if len(refused.GetUnknownFeatures()) > 0 {
+		report.IncompatibleFeatures = refused.GetUnknownFeatures()
+	}
+	written, err := s.registry.RecordEffective(ctx, sess.id, sess.stream, report, now)
+	if err != nil {
+		return s.writeFailed(log, err, "recording effective state")
+	}
+	if !written {
+		log.Info("effective state not recorded: a newer sync stream of the workload holds the record; ending this one")
+		return status.Error(codes.Aborted, errSuperseded.Error())
+	}
+	in := es.GetInbound()
+	log.Info("effective state reported", "revision", in.GetRevision(), "desired_revision", in.GetDesiredRevision(),
+		"activation", in.GetActivation(), "reason", in.GetReason(), "installed_sets", len(es.GetInstalledSets()), "state", state)
+	for _, rc := range es.GetRefusedSetChanges() {
+		go s.answerRefusedChange(log, sess, rc)
+	}
+	if resume {
+		go s.syncTarget(sess)
+	}
 	return nil
 }
 
-// currentPolicy returns the persisted policy of id. Connecting is not a
-// render trigger (ADR-0018): every workload is rendered at enrollment and
-// the control plane renders once at startup. The one exception is repair:
-// a workload with no persisted policy at all, which only a render that
-// failed at enrollment leaves behind, is rendered here once rather than
-// refused until an operator intervenes.
-func (s *Server) currentPolicy(ctx context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
-	p, err := s.policies.GetWorkloadPolicy(ctx, id)
+// currentTarget returns the persisted desired state of id with its
+// segments and sets. Connecting is not a render trigger (ADR-0018): every
+// workload is rendered at enrollment and the control plane renders once
+// at startup. The one exception is repair: a workload with no persisted
+// desired state at all, which only a render that failed at enrollment
+// leaves behind, is rendered here once rather than refused until an
+// operator intervenes.
+func (s *Server) currentTarget(ctx context.Context, log *slog.Logger, id identity.WorkloadID) (*compiler.Target, error) {
+	t, err := s.policies.GetTarget(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if p != nil {
-		return p, nil
+	if t != nil {
+		return t, nil
 	}
-	s.log.Warn("workload has no persisted policy; rendering once to repair", "workload_id", id)
+	log.Warn("workload has no persisted desired state; rendering once to repair")
 	if _, err := s.engine.Render(ctx); err != nil {
 		return nil, err
 	}
-	p, err = s.policies.GetWorkloadPolicy(ctx, id)
+	t, err = s.policies.GetTarget(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil {
-		return nil, fmt.Errorf("gateway: no policy for %s after rendering", id)
+	if t == nil {
+		return nil, fmt.Errorf("gateway: no desired state for %s after rendering", id)
 	}
-	return p, nil
+	return t, nil
 }
 
-// recordSnapshotSent stamps the instant a snapshot went onto the stream of
-// id, within ctx, which the caller bounds and does not end with the
+// report offers at on ch, a channel of one, replacing an instant not yet
+// taken: the pending report always carries the latest. Only the writer
+// sends on ch.
+func report(ch chan time.Time, at time.Time) {
+	for {
+		select {
+		case ch <- at:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+		default:
+		}
+	}
+}
+
+// recordSnapshotSent stamps at, the instant a snapshot went onto the
+// stream of id, within ctx, which the caller bounds and does not end with the
 // stream: the snapshot is sent by the time this runs, so the record is
 // written even when the stream ends meanwhile. Only the stream's handler
 // calls it. A failure to write it is logged and costs only the record,
 // never the stream.
-func (s *Server) recordSnapshotSent(ctx context.Context, log *slog.Logger, id identity.WorkloadID) {
-	if err := s.registry.RecordSnapshotSent(ctx, id, s.now()); err != nil {
+func (s *Server) recordSnapshotSent(ctx context.Context, log *slog.Logger, id identity.WorkloadID, at time.Time) {
+	if err := s.registry.RecordSnapshotSent(ctx, id, at); err != nil {
 		log.Error("recording snapshot sent", "error", err)
 	}
 }
@@ -910,53 +873,16 @@ func (s *Server) sendReconnect(sess *session) {
 	s.log.Info("reconnect directed", "workload_id", sess.id)
 }
 
-// pushLatest sends the persisted policy to sess as a delta from the tip of
-// what the stream has already received, if it is newer. Runs whenever a
-// render announces the workload changed and whenever the announcement
-// channel (re)connects, so a lost announcement costs at most one
-// reconciliation.
-func (s *Server) pushLatest(sess *session) {
-	log := s.log.With("workload_id", sess.id)
-	policy, err := s.policies.GetWorkloadPolicy(sess.ctx, sess.id)
-	if err != nil {
-		if sess.ctx.Err() == nil {
-			log.Error("loading policy for push", "error", err)
-		}
-		return
-	}
-	if policy == nil {
-		return
-	}
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	if sess.incompatible {
-		// The agent refused this stream's policy; the next stream gets the
-		// snapshot.
-		log.Info("policy push withheld: the agent refused an update on this stream as incompatible", "refused_version", sess.incompatibleVersion, "latest_version", policy.GetVersion())
-		return
-	}
-	if sess.lastSent == nil || policy.GetVersion() <= sess.lastSent.GetVersion() {
-		return
-	}
-	delta := rendered.Delta(sess.lastSent, policy)
-	sess.lastSent = policy
-	if !sess.enqueue(&innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_PolicyUpdate{PolicyUpdate: &innerwallv1.PolicyUpdate{Update: &innerwallv1.PolicyUpdate_Delta{Delta: delta}}}}) {
-		return
-	}
-	if err := s.registry.SetSyncState(sess.ctx, sess.id, innerwallv1.SyncState_SYNC_STATE_PENDING, "", s.now()); err != nil && sess.ctx.Err() == nil {
-		log.Error("recording sync state", "error", err)
-	}
-	log.Info("policy delta pushed", "from_version", delta.GetFromVersion(), "to_version", delta.GetToVersion(), "changes", len(delta.GetChanges()))
-}
-
-// Run listens for render announcements and directives and routes each to
-// the stream of the workload it names, until ctx ends. It must run for
-// pushes and directives to happen; without it, agents receive policy only
-// at connect. Whenever the listener (re)connects, every live stream is
-// reconciled against persisted state, its workload's retirement included.
-// A reconnect directive naming a workload whose stream this replica does
-// not hold is dropped here, with a warning naming the workload: another
-// replica holds it, or none does, and no replica can tell which.
+// Run listens for render announcements and directives until ctx ends. It
+// must run for pushes and directives to happen; without it, agents
+// receive desired state only at connect. An announced set is sent to
+// those of this replica's streams that reference it, and an announced
+// target to its stream here, if any (ADR-0024 decision 7). Whenever the
+// listener (re)connects, every live stream is reconciled against
+// persisted state, its workload's retirement included. A reconnect
+// directive naming a workload whose stream this replica does not hold is
+// dropped here, with a warning naming the workload: another replica holds
+// it, or none does, and no replica can tell which.
 func (s *Server) Run(ctx context.Context) error {
 	if s.events == nil {
 		<-ctx.Done()
@@ -966,9 +892,14 @@ func (s *Server) Run(ctx context.Context) error {
 		for _, sess := range s.sessions.all() {
 			go s.reconcile(sess)
 		}
-	}, func(c compiler.Announcement) {
-		if sess := s.sessions.get(c.ID); sess != nil {
-			go s.pushLatest(sess)
+	}, func(a compiler.Announcement) {
+		switch a.Kind {
+		case compiler.AnnounceSet:
+			go s.pushSet(ctx, a.SetID, a.Generation)
+		case compiler.AnnounceTarget:
+			if sess := s.sessions.get(a.ID); sess != nil {
+				go s.syncTarget(sess)
+			}
 		}
 	}, s.direct)
 }

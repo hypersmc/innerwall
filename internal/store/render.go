@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -10,23 +9,61 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/innerwall-dev/innerwall/internal/compiler"
-	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 	"github.com/innerwall-dev/innerwall/internal/store/db"
 )
 
 var _ compiler.Store = (*Store)(nil)
 
-// PolicyChannel is the notification channel a render announces changed
-// workload policies on. The payload is "<workload-id> <version>". A
-// directive for one workload's stream rides the same channel as
-// "<workload-id> <directive>" (ADR-0018 as amended); a listener that does
-// not know a payload's form skips it.
+// PolicyChannel is the notification channel a render announces changes
+// on. A set whose generation advanced is "set <set-id> <generation>", and
+// a target whose desired revision advanced is "target <workload-id>
+// <revision>" (ADR-0024 decision 7). A directive for one workload's
+// stream rides the same channel as "<workload-id> <directive>" (ADR-0018
+// as amended); a listener that does not know a payload's form skips it.
 const PolicyChannel = "innerwall_policy"
+
+// The first words of the announcement forms.
+const (
+	setWord    = "set"
+	targetWord = "target"
+)
+
+func setAnnouncement(id string, generation uint64) string {
+	return setWord + " " + id + " " + strconv.FormatUint(generation, 10)
+}
+
+func targetAnnouncement(id identity.WorkloadID, revision uint64) string {
+	return targetWord + " " + id.String() + " " + strconv.FormatUint(revision, 10)
+}
+
+// parseAnnouncement reads an announcement payload, reporting false for a
+// payload of another form.
+func parseAnnouncement(payload string) (compiler.Announcement, bool) {
+	parts := strings.Split(payload, " ")
+	if len(parts) != 3 {
+		return compiler.Announcement{}, false
+	}
+	n, err := strconv.ParseUint(parts[2], 10, 64)
+	if err != nil {
+		return compiler.Announcement{}, false
+	}
+	switch parts[0] {
+	case setWord:
+		if parts[1] == "" {
+			return compiler.Announcement{}, false
+		}
+		return compiler.Announcement{Kind: compiler.AnnounceSet, SetID: parts[1], Generation: n}, true
+	case targetWord:
+		id, err := identity.ParseWorkloadID(parts[1])
+		if err != nil {
+			return compiler.Announcement{}, false
+		}
+		return compiler.Announcement{Kind: compiler.AnnounceTarget, ID: id, Revision: n}, true
+	}
+	return compiler.Announcement{}, false
+}
 
 // The payload words of the directives: reconnect asks the replica holding
 // a workload's stream to send it a Reconnect directive, and end asks it to
@@ -74,57 +111,6 @@ func (t *renderTx) LoadInputs(ctx context.Context) (*compiler.Inputs, error) {
 		return nil, err
 	}
 	return &compiler.Inputs{Workloads: workloads, Rulesets: rulesets, Services: services, AddressGroups: groups}, nil
-}
-
-// LoadPolicies implements compiler.Tx.
-func (t *renderTx) LoadPolicies(ctx context.Context) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
-	rows, err := t.q.ListWorkloadPolicies(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("store: listing policies: %w", err)
-	}
-	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(rows))
-	for _, r := range rows {
-		p, err := rendered.Unmarshal(r.Policy)
-		if err != nil {
-			return nil, fmt.Errorf("store: policy of %s: %w", r.WorkloadID, err)
-		}
-		p.Version = uint64(r.Version) //nolint:gosec // versions are non-negative
-		out[identity.FromUUID(r.WorkloadID)] = p
-	}
-	return out, nil
-}
-
-// SavePolicy implements compiler.Tx.
-func (t *renderTx) SavePolicy(ctx context.Context, id identity.WorkloadID, policy *innerwallv1.WorkloadPolicy, now time.Time) error {
-	b, err := rendered.Marshal(policy)
-	if err != nil {
-		return err
-	}
-	if err := t.q.UpsertWorkloadPolicy(ctx, db.UpsertWorkloadPolicyParams{WorkloadID: id.UUID(), Version: int64(policy.GetVersion()), Policy: b, RenderedAt: now}); err != nil { //nolint:gosec // versions are small
-		return fmt.Errorf("store: saving policy: %w", err)
-	}
-	if err := t.q.NotifyPolicyChanged(ctx, db.NotifyPolicyChangedParams{Channel: PolicyChannel, Payload: id.String() + " " + strconv.FormatUint(policy.GetVersion(), 10)}); err != nil {
-		return fmt.Errorf("store: announcing policy: %w", err)
-	}
-	return nil
-}
-
-// GetWorkloadPolicy returns the persisted policy of one workload with its
-// version, or nil when none has been rendered yet.
-func (s *Store) GetWorkloadPolicy(ctx context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
-	row, err := s.q.GetWorkloadPolicy(ctx, id.UUID())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: looking up policy: %w", err)
-	}
-	p, err := rendered.Unmarshal(row.Policy)
-	if err != nil {
-		return nil, err
-	}
-	p.Version = uint64(row.Version) //nolint:gosec // versions are non-negative
-	return p, nil
 }
 
 // DirectReconnect asks the replica holding the stream of id, if any
@@ -210,7 +196,11 @@ func (s *Store) listenOnce(ctx context.Context, onReady func(), fn func(compiler
 		if err != nil {
 			return fmt.Errorf("store: waiting for notification: %w", err)
 		}
-		idText, verText, ok := strings.Cut(n.Payload, " ")
+		if a, ok := parseAnnouncement(n.Payload); ok {
+			fn(a)
+			continue
+		}
+		idText, word, ok := strings.Cut(n.Payload, " ")
 		if !ok {
 			continue
 		}
@@ -218,7 +208,7 @@ func (s *Store) listenOnce(ctx context.Context, onReady func(), fn func(compiler
 		if err != nil {
 			continue
 		}
-		switch verText {
+		switch word {
 		case reconnectDirective:
 			if directed != nil {
 				directed(compiler.Directive{ID: id, Kind: compiler.DirectiveReconnect})
@@ -230,11 +220,6 @@ func (s *Store) listenOnce(ctx context.Context, onReady func(), fn func(compiler
 			}
 			continue
 		}
-		ver, err := strconv.ParseUint(verText, 10, 64)
-		if err != nil {
-			continue
-		}
-		fn(compiler.Announcement{ID: id, Version: ver})
 	}
 }
 

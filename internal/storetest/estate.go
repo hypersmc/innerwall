@@ -280,17 +280,14 @@ func SeedEstate(ctx context.Context, s *store.Store, f *Fleet, extra int) error 
 			}
 			v := p.GetVersion()
 			seen := f.Now.Add(-20 * time.Second)
-			if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables", "conntrack"}}, v, nil, seen); err != nil {
+			if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0", Capabilities: []string{"nftables", "conntrack"}}, nil, seen); err != nil {
 				return err
 			}
 			if id == degraded && v > 1 {
-				if err := s.RecordApplied(ctx, id, v-1, innerwallv1.SyncState_SYNC_STATE_SYNCED, seen.Add(-4*time.Minute)); err != nil {
+				if err := reportApplyFailed(ctx, s, id, v-1, v, "apply refused: set element exceeds the table's size", seen); err != nil {
 					return err
 				}
-				if err := s.RecordApplyFailed(ctx, id, "apply refused: set element exceeds the table's size", seen); err != nil {
-					return err
-				}
-			} else if err := s.RecordApplied(ctx, id, v, innerwallv1.SyncState_SYNC_STATE_SYNCED, seen); err != nil {
+			} else if err := reportCommitted(ctx, s, id, v, seen); err != nil {
 				return err
 			}
 			var dropped uint64

@@ -696,9 +696,9 @@ func runPolicyRender(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("rendered %d workloads; %d changed\n", rep.Workloads, len(rep.Changed))
+	fmt.Printf("rendered %d workloads; %d changed; %d sets changed\n", rep.Workloads, len(rep.Changed), len(rep.SetsChanged))
 	for _, c := range rep.Changed {
-		fmt.Printf("  %s -> version %d (%d changes)\n", c.ID, c.Version, c.Changes)
+		fmt.Printf("  %s -> desired revision %d\n", c.ID, c.Revision)
 	}
 	return nil
 }

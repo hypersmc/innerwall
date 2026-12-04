@@ -22,7 +22,7 @@ const (
 )
 
 // WorkloadRecord is a workload as the store returns it for the read
-// model: the registry's record, the latest rendered version and when it
+// model: the registry's record, the inbound desired revision and when it
 // was rendered (zero and nil when none has been rendered), the listening
 // services the agent reported, and the position keys the fleet order
 // sorts by.
@@ -141,10 +141,11 @@ type CredentialStatus struct {
 	LastPresented *registry.PresentedCredential
 }
 
-// SyncStatus is a workload's convergence with its rendered policy: the
-// state the stream reports, the version the agent acknowledged against
-// the latest rendered one, when that latest render happened, and when the
-// sync path last sent the workload a snapshot.
+// SyncStatus is a workload's convergence with its desired state: the
+// state derived from what its agent reports, the inbound revision its
+// kernel enforces (AppliedVersion) against the inbound desired revision
+// (LatestVersion), when that desired state was rendered, and when the
+// sync path last sent the workload a snapshot (ADR-0024 decision 16).
 type SyncStatus struct {
 	State            innerwallv1.SyncState
 	AppliedVersion   uint64
@@ -415,7 +416,7 @@ func (s *Reader) workload(rec *WorkloadRecord, now time.Time) Workload {
 	w := Workload{
 		ID: rec.ID, Hostname: rec.Hostname, Labels: rec.Labels, Mode: rec.Mode, EnrolledAt: rec.EnrolledAt,
 		Addresses: rec.Addresses, Facts: rec.Facts, Agent: rec.Agent, ListeningServices: rec.ListeningServices,
-		Sync: SyncStatus{State: rec.SyncState, AppliedVersion: rec.AppliedVersion, LatestVersion: rec.LatestVersion, LatestRenderedAt: rec.LatestRenderedAt, Error: rec.SyncError, LastSnapshotSentAt: rec.LastSnapshotSentAt,
+		Sync: SyncStatus{State: rec.SyncState, AppliedVersion: rec.EffectiveRevision, LatestVersion: rec.LatestVersion, LatestRenderedAt: rec.LatestRenderedAt, Error: rec.SyncError, LastSnapshotSentAt: rec.LastSnapshotSentAt,
 			LastAckedAt: rec.LastAckedAt, LastApplyFailedAt: rec.LastApplyFailedAt, Refusal: rec.Refusal},
 		Health: Health{
 			LastSeenAt:            rec.LastSeenAt,

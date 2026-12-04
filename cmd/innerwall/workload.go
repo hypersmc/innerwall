@@ -78,7 +78,7 @@ func runWorkloadList(ctx context.Context, args []string) error {
 	}
 	now := time.Now()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tHOSTNAME\tLABELS\tMODE\tSYNC\tAPPLIED/LATEST\tLAST SEEN")
+	_, _ = fmt.Fprintln(w, "ID\tHOSTNAME\tLABELS\tMODE\tSYNC\tEFFECTIVE/DESIRED\tLAST SEEN")
 	for i := range workloads {
 		wl := &workloads[i]
 		latest := "-"
@@ -91,11 +91,11 @@ func runWorkloadList(ctx context.Context, args []string) error {
 			// stored one is only the last the stream recorded (ADR-0023).
 			sync = "RETIRED " + wl.RetiredAt.UTC().Format(time.RFC3339)
 		} else if wl.OwnedTable == innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT {
-			// The version stands acknowledged; the table it was installed
+			// The revision stands reported; the table it was installed
 			// in is gone (issue #64).
 			sync += ", ENFORCEMENT REMOVED"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d/%s\t%s\n", wl.ID, wl.Hostname, labelString(wl.Labels), policy.ModeName(wl.Mode), sync, wl.AppliedVersion, latest, ago(wl.LastSeenAt, now))
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d/%s\t%s\n", wl.ID, wl.Hostname, labelString(wl.Labels), policy.ModeName(wl.Mode), sync, wl.EffectiveRevision, latest, ago(wl.LastSeenAt, now))
 	}
 	return w.Flush()
 }
@@ -190,8 +190,8 @@ func runWorkloadStatus(ctx context.Context, args []string) error {
 	if wl.SyncError != "" {
 		fmt.Printf("sync error      %s\n", wl.SyncError)
 	}
-	fmt.Printf("applied version %d\n", wl.AppliedVersion)
-	fmt.Printf("latest version  %d\n", latest)
+	fmt.Printf("effective revision %d\n", wl.EffectiveRevision)
+	fmt.Printf("desired revision   %d\n", latest)
 	fmt.Printf("last seen       %s (control channel)\n", ago(wl.LastSeenAt, now))
 	fmt.Printf("last flow report %s\n", ago(wl.LastFlowReportAt, now))
 	fmt.Printf("last snapshot   %s\n", ago(wl.LastSnapshotSentAt, now))
@@ -368,7 +368,7 @@ func runWorkloadRetire(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("workload %s retired at %s; %d workloads' policy versions advanced\n", id, res.RetiredAt.UTC().Format(time.RFC3339), len(res.Rendered.Changed))
+	fmt.Printf("workload %s retired at %s; %d workloads' desired revisions advanced\n", id, res.RetiredAt.UTC().Format(time.RFC3339), len(res.Rendered.Changed))
 	if g := res.Closed; g != nil {
 		fmt.Printf("its agent's silence since %s is stored as an evidence gap\n", g.From.UTC().Format(time.RFC3339))
 	}

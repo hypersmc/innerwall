@@ -70,7 +70,9 @@ type Workload struct {
 	EnrolledAt         time.Time
 	LastSeenAt         *time.Time
 	SyncState          innerwallv1.SyncState
-	AppliedVersion     uint64
+	// EffectiveRevision is the inbound revision the agent last reported
+	// its kernel enforcing (ADR-0024 decision 6), zero before any report.
+	EffectiveRevision  uint64
 	SyncError          string
 	DroppedFlowRecords uint64
 	// SourceOverruns is the kernel-side overruns of the agent's flow
@@ -149,7 +151,8 @@ const (
 // SyncRefusal is a refusal that is permanent until something changes on
 // one end, so the control plane never answers it by sending again
 // (ADR-0024 decision 14). A stream that opens resolves a contract version
-// refusal; an APPLIED acknowledgement resolves either.
+// refusal; an effective state reported without a refusal resolves an
+// incompatible one.
 type SyncRefusal struct {
 	Kind RefusalKind
 	At   time.Time
@@ -275,12 +278,33 @@ func (w *Workload) LabelMap() map[string]string {
 	return m
 }
 
+// EffectiveReport is one effective state an agent reported for a target,
+// with the sync state the control plane derives from it (ADR-0024
+// decision 16).
+type EffectiveReport struct {
+	// State and Detail are the derived sync state and its detail: the
+	// reason a direction is not activated, or a refusal's.
+	State  innerwallv1.SyncState
+	Detail string
+	// ApplyFailed says the report records a failed kernel apply.
+	ApplyFailed bool
+	// Committed says the inbound direction is activated: the owned table
+	// is installed.
+	Committed bool
+	// IncompatibleFeatures are the required features a refused desired
+	// state named that the agent does not know; nil when no such refusal
+	// stands.
+	IncompatibleFeatures []string
+	// Effective is the report itself, stored as the agent sent it.
+	Effective *innerwallv1.EffectiveState
+}
+
 // Store is the persistence the registry needs, implemented with
 // hand-written SQL in internal/store (ADR-0006). Methods that take an id
 // return ErrWorkloadUnknown when it is not registered. The writes a live
 // sync stream makes from what its agent sends (RecordAgent, RecordFacts,
-// RecordListeningServices, RecordHeartbeat, RecordApplied, and
-// RecordApplyFailed) are conditioned on the workload not being retired and
+// RecordListeningServices, RecordHeartbeat, RecordEffective, and
+// MarkStreamPending) are conditioned on the workload not being retired and
 // return a *RetiredError for one that is, so a stream of a retired
 // workload ends at its next such write whatever else reached it
 // (ADR-0023).
@@ -300,10 +324,10 @@ type Store interface {
 	RecordFacts(ctx context.Context, id identity.WorkloadID, facts *innerwallv1.HostFacts, now time.Time) (addressesChanged bool, err error)
 	// RecordListeningServices replaces the workload's listening services.
 	RecordListeningServices(ctx context.Context, id identity.WorkloadID, services []ListeningService, now time.Time) error
-	// RecordAgent stores what a Hello said: agent info and the version the
-	// agent claims to have applied; and the credential the stream opened
-	// on, which a nil presented leaves as it was.
-	RecordAgent(ctx context.Context, id identity.WorkloadID, agent AgentInfo, appliedVersion uint64, presented *PresentedCredential, now time.Time) error
+	// RecordAgent stores what a Hello said: agent info; and the
+	// credential the stream opened on, which a nil presented leaves as it
+	// was.
+	RecordAgent(ctx context.Context, id identity.WorkloadID, agent AgentInfo, presented *PresentedCredential, now time.Time) error
 	// RecordHeartbeat refreshes last-seen and what the heartbeat carries:
 	// the loss counters, the renewal status, the owned table's state, and
 	// the agent process it came from.
@@ -323,24 +347,25 @@ type Store interface {
 	// written. The name says which stream registered last, never whether
 	// one is alive (ADR-0018 as amended).
 	MarkStreamOffline(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, now time.Time) (marked bool, err error)
-	// RecordApplied stores an acknowledged version and the resulting
-	// state, and stamps now as the last acknowledgement.
-	RecordApplied(ctx context.Context, id identity.WorkloadID, version uint64, state innerwallv1.SyncState, now time.Time) error
-	// RecordApplyFailed stores a failed apply: the degraded state and the
-	// agent's detail, and stamps now as the last apply failure. The
-	// applied version is untouched.
-	RecordApplyFailed(ctx context.Context, id identity.WorkloadID, detail string, now time.Time) error
+	// MarkStreamPending records the workload PENDING after something was
+	// sent on stream, only while the record names stream. It reports
+	// false, with no error, when the record names another stream; a
+	// retired workload returns a *RetiredError (ADR-0024 decision 7,
+	// issue #263).
+	MarkStreamPending(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, now time.Time) (written bool, err error)
+	// RecordEffective stores an effective state the agent reported on
+	// stream, with the sync state derived from it, only while the record
+	// names stream. It reports false, with no error, when the record names
+	// another stream, which is told apart from a retired workload's
+	// *RetiredError (ADR-0024 decision 7, issue #263).
+	RecordEffective(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, report EffectiveReport, now time.Time) (written bool, err error)
 	// RecordContractRefused records a sync stream refused for its
 	// contract version: the degraded state, detail, both versions, and
 	// now as the refusal's instant.
 	RecordContractRefused(ctx context.Context, id identity.WorkloadID, agentContract, controlPlaneContract uint32, detail string, now time.Time) error
-	// RecordPolicyIncompatible records an update the agent refused as
-	// incompatible: the degraded state, detail, the unknown feature names,
-	// and now as the refusal's instant. It is not a failed apply and
-	// leaves the last apply failure as it was.
-	RecordPolicyIncompatible(ctx context.Context, id identity.WorkloadID, features []string, detail string, now time.Time) error
 	// RecordSnapshotSent stamps the instant the sync path sent the
-	// workload a snapshot. The sync path is its only caller.
+	// workload a snapshot. The sync path is its only caller. The stamp
+	// only moves forward.
 	RecordSnapshotSent(ctx context.Context, id identity.WorkloadID, at time.Time) error
 }
 

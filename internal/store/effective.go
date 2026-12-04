@@ -7,13 +7,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/innerwall-dev/innerwall/internal/compiler"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
 	"github.com/innerwall-dev/innerwall/internal/policy"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 	"github.com/innerwall-dev/innerwall/internal/store/db"
 )
 
@@ -222,6 +219,25 @@ func (t *renderTx) SaveEffective(ctx context.Context, ch *compiler.EffectiveChan
 			return fmt.Errorf("store: saving render counters: %w", err)
 		}
 	}
+	// Announced in the transaction, so a listener hears of each change
+	// only once it has committed: the sets first, then the targets.
+	for _, id := range ch.SetsUpserted {
+		if err := t.announce(ctx, setAnnouncement(id, next.Sets[id].Generation)); err != nil {
+			return err
+		}
+	}
+	for _, id := range ch.TargetsUpserted {
+		if err := t.announce(ctx, targetAnnouncement(id, next.Targets[id].Revision)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *renderTx) announce(ctx context.Context, payload string) error {
+	if err := t.q.NotifyPolicyChanged(ctx, db.NotifyPolicyChangedParams{Channel: PolicyChannel, Payload: payload}); err != nil {
+		return fmt.Errorf("store: announcing change: %w", err)
+	}
 	return nil
 }
 
@@ -259,41 +275,6 @@ func (t *renderTx) saveSet(ctx context.Context, s *compiler.PeerSet) error {
 		}
 	}
 	return nil
-}
-
-// LoadPoliciesOf implements compiler.Tx.
-func (t *renderTx) LoadPoliciesOf(ctx context.Context, ids []identity.WorkloadID) (map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
-	us := make([]uuid.UUID, 0, len(ids))
-	for _, id := range ids {
-		us = append(us, id.UUID())
-	}
-	rows, err := t.q.ListWorkloadPoliciesOf(ctx, us)
-	if err != nil {
-		return nil, fmt.Errorf("store: listing policies: %w", err)
-	}
-	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(rows))
-	for _, r := range rows {
-		p, err := rendered.Unmarshal(r.Policy)
-		if err != nil {
-			return nil, fmt.Errorf("store: policy of %s: %w", r.WorkloadID, err)
-		}
-		p.Version = uint64(r.Version) //nolint:gosec // versions are non-negative
-		out[identity.FromUUID(r.WorkloadID)] = p
-	}
-	return out, nil
-}
-
-// PolicyVersions implements compiler.Tx.
-func (t *renderTx) PolicyVersions(ctx context.Context) (map[identity.WorkloadID]uint64, error) {
-	rows, err := t.q.ListWorkloadPolicyVersions(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("store: listing policy versions: %w", err)
-	}
-	out := make(map[identity.WorkloadID]uint64, len(rows))
-	for _, r := range rows {
-		out[identity.FromUUID(r.WorkloadID)] = uint64(r.Version) //nolint:gosec // versions are non-negative
-	}
-	return out, nil
 }
 
 func decodeSelector(b []byte) (policy.Selector, error) {

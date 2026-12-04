@@ -302,6 +302,17 @@ func (s *Store) tx(ctx context.Context, fn func(q *db.Queries) error) error {
 	return nil
 }
 
+// readTx runs fn in one read-only transaction that sees one snapshot of
+// the database throughout, so reads that must agree with each other do.
+func (s *Store) readTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("store: beginning transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	return fn(s.q.WithTx(tx))
+}
+
 // migrationsFS exposes the embedded migration files at their root so goose
 // sees NNNNN_name.sql directly.
 func migrationsFS() fs.FS {
