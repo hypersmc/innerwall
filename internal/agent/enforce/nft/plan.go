@@ -43,6 +43,13 @@ type Installed struct {
 	HasGenerations bool
 	// Generations maps each set id the map records to its generation.
 	Generations map[string]uint64
+	// HasDirections reports whether the table holds DirectionMap, which
+	// only the desired-state path writes.
+	HasDirections bool
+	// Directions maps each direction the map records (by its
+	// innerwallv1.Direction number) to the revision, mode and instant of
+	// its activation.
+	Directions map[uint32]DirectionRecord
 }
 
 // Current reports whether the installed table is of this package's layout

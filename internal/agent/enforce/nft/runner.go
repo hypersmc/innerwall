@@ -16,7 +16,9 @@ import (
 // names of the inet tables the kernel holds, which is how the agent tells
 // whether its own is still there. Inspect reads back what the kernel
 // holds of the owned table: whether it exists, its layout marker, its
-// chains and the generation of every set its generation map records. None
+// chains, the generation of every set its generation map records, and the
+// revision, mode and activation instant of every direction its direction
+// map records. None
 // of the reads changes anything, and none reads another table's content.
 type Runner interface {
 	Apply(ctx context.Context, script string) error
@@ -77,7 +79,8 @@ func (r ExecRunner) Tables(ctx context.Context) ([]string, error) {
 }
 
 // Inspect implements Runner. It reads the inet tables, then the owned
-// table's chains, then its generation map, each with `nft -j`, whose
+// table's chains, then its generation map and its direction map, each
+// with `nft -j`, whose
 // output is the stable form to parse. A table that is absent reads as
 // absent; one without the map reads as having none, which is also what a
 // table deleted between the reads looks like, and either way the next
@@ -107,6 +110,17 @@ func (r ExecRunner) Inspect(ctx context.Context, table string) (Installed, error
 	}
 	inst.HasGenerations = true
 	if inst.Generations, err = parseGenerationsJSON(out); err != nil {
+		return Installed{}, err
+	}
+	out, err = r.json(ctx, "list", "map", "inet", table, DirectionMap)
+	if errors.Is(err, errNoSuchObject) {
+		return inst, nil
+	}
+	if err != nil {
+		return Installed{}, err
+	}
+	inst.HasDirections = true
+	if inst.Directions, err = parseDirectionsJSON(out); err != nil {
 		return Installed{}, err
 	}
 	return inst, nil
