@@ -9,4 +9,10 @@
 // ADR-0024). MemoryStore is the in-memory implementation the sync loop's
 // tests run against. The local kill switch drops the owned table without
 // control-plane involvement (ADR-0011).
+//
+// The agent has a second path into the same table, the desired-state path
+// of agent/reconcile (ADR-0024). Gate decides which of the two writes the
+// kernel: exactly one holds it, and it changes hands only at a start, to
+// the path whose state is persisted, and when a full snapshot of the
+// other path is accepted.
 package enforce

@@ -4,8 +4,10 @@
 //
 // The applier works on its own model of that state (Inbound): rules that
 // reference sets by id, and sets that carry their members and a
-// generation. The Adapter produces the model from the rendered policy the
-// wire carries today; nothing else here knows the wire's shape.
+// generation. The Adapter produces the model from the per-workload
+// rendered policy; the desired-state path (agent/reconcile) builds it
+// straight from segments and sets. Nothing else here knows the wire's
+// shape.
 //
 // The table holds a layout marker in its comment, a generation map, the
 // sets, and one base chain on the input hook. Each model set is one kernel
@@ -42,6 +44,13 @@
 // layout marker (the first apply after an upgrade from the earlier
 // layout). A transaction the kernel refuses leaves the ruleset exactly as
 // it was.
+//
+// The desired-state path also records, in a second map, DirectionMap,
+// each direction's activated revision, mode and activation instant,
+// written by PlanActivation in the activation's own transaction and read
+// back by Inspect, so effective state is read from the kernel. A
+// GatedRunner lets one of the agent's two paths write the kernel at a
+// time (enforce.Gate).
 //
 // Visibility mode installs no sets and no verdict: beside the layout
 // marker and an empty generation map, the table holds one base chain on
