@@ -803,6 +803,18 @@ func (r *Reconciler) Held() *Held {
 	return r.held
 }
 
+// Mark returns the connection-mark value, in place, that the allocation
+// gives ruleID, for diagnostics and tests.
+func (r *Reconciler) Mark(ruleID string) (uint32, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	index, ok := r.alloc.Mark(ruleID)
+	if !ok {
+		return 0, false
+	}
+	return nft.RuleMark(index), true
+}
+
 // LastApply reports how the last successful convergence reached the
 // kernel; ApplyNone before one.
 func (r *Reconciler) LastApply() nft.ApplyKind {
