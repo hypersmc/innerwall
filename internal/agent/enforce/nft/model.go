@@ -182,7 +182,7 @@ func (in *Inbound) Validate() error {
 			return fmt.Errorf("%w: rule %s appears twice", ErrInvalidModel, r.ID)
 		}
 		rules[r.ID] = true
-		if r.Mark == 0 || r.Mark >= WouldBlockIndex {
+		if r.Mark == 0 || Reserved(r.Mark) {
 			return fmt.Errorf("%w: %s", ErrUnallocatedRule, r.ID)
 		}
 		if len(r.Sets) == 0 {

@@ -45,6 +45,7 @@ table inet innerwall {
 	chain inbound {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept
+		ct mark & 0xffff0000 == 0xfffd0000 log prefix "innerwall " group 200 drop comment "innerwall revoked"
 		ct state established,related accept
 		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
 		ip saddr @s_7291532e6ef2b1f33409da399a731143_v4 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "innerwall rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
