@@ -15,7 +15,7 @@ import (
 // check that finds it gone reports the removal once, from the last instant
 // it was known present; later checks repeat the state without reporting
 // the removal again; a failed read says nothing either way; and the next
-// apply ends the removal at its own instant.
+// installation ends the removal at its own instant.
 func TestPresenceReportsRemovalOnceAndItsInterval(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
@@ -31,15 +31,12 @@ func TestPresenceReportsRemovalOnceAndItsInterval(t *testing.T) {
 		Restored:  func(at time.Time) { restored = append(restored, at) },
 		Now:       func() time.Time { return now },
 	}
-	store := Watched{PolicyStore: &MemoryStore{}, Presence: p}
 
 	if st := p.Check(ctx); st != innerwallv1.OwnedTableState_OWNED_TABLE_STATE_UNSPECIFIED {
 		t.Fatalf("before any install: %v", st)
 	}
 	installed = true
-	if err := store.Apply(ctx, &innerwallv1.WorkloadPolicy{Version: 1}); err != nil {
-		t.Fatal(err)
-	}
+	p.MarkInstalled(now)
 	now = t0.Add(30 * time.Second)
 	if st := p.Check(ctx); st != innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT {
 		t.Fatalf("installed: %v", st)
@@ -65,12 +62,10 @@ func TestPresenceReportsRemovalOnceAndItsInterval(t *testing.T) {
 	}
 	probeErr = nil
 
-	// A resent snapshot reinstalls the table.
+	// A convergence reinstalls the table.
 	present = true
 	now = t0.Add(100 * time.Second)
-	if err := store.Apply(ctx, &innerwallv1.WorkloadPolicy{Version: 1}); err != nil {
-		t.Fatal(err)
-	}
+	p.MarkInstalled(now)
 	if len(restored) != 1 || !restored[0].Equal(t0.Add(100*time.Second)) {
 		t.Fatalf("restorations = %v", restored)
 	}
@@ -79,14 +74,10 @@ func TestPresenceReportsRemovalOnceAndItsInterval(t *testing.T) {
 		t.Fatalf("after reinstall: %v, restorations %v", st, restored)
 	}
 
-	// A refused apply installs nothing and ends nothing.
+	// A second removal is reported from the last check that saw the table.
 	present = false
 	now = t0.Add(150 * time.Second)
 	_ = p.Check(ctx)
-	store.PolicyStore = &MemoryStore{Fail: func(*innerwallv1.WorkloadPolicy) error { return errors.New("refused") }}
-	if err := store.Apply(ctx, &innerwallv1.WorkloadPolicy{Version: 2}); err == nil {
-		t.Fatal("refused apply succeeded")
-	}
 	if len(removed) != 2 || !removed[1].Equal(t0.Add(120*time.Second)) || len(restored) != 1 {
 		t.Fatalf("removals %v restorations %v", removed, restored)
 	}
@@ -99,7 +90,4 @@ func TestPresenceNilSaysNothing(t *testing.T) {
 		t.Fatalf("nil presence: %v", st)
 	}
 	p.MarkInstalled(time.Now())
-	if err := (Watched{PolicyStore: &MemoryStore{}}).Apply(context.Background(), &innerwallv1.WorkloadPolicy{Version: 1}); err != nil {
-		t.Fatal(err)
-	}
 }

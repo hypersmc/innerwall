@@ -11,12 +11,12 @@ import (
 	"sort"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
-	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // MarksFileName is the file in the agent state directory, beside the
-// policy file, that holds the mark allocation.
+// persisted desired state, that holds the mark allocation. The earlier
+// release wrote it under the same name and in the same format, so the
+// allocation carries over an upgrade (ADR-0024 decision 17).
 const MarksFileName = "marks.bin"
 
 // MarksPath returns the mark allocation's path inside a state directory.
@@ -48,8 +48,8 @@ var marksMagic = []byte("innerwall-marks-v1\n")
 // connection older than the reuse of its value attributes to the value's
 // new holder.
 //
-// The allocation is persisted beside the policy file and saved before it,
-// so a rule's value survives restarts with the policy that uses it.
+// The allocation is persisted beside the desired state and saved before
+// the kernel sees a rule, so a rule's value survives restarts.
 type Allocator struct {
 	limit  uint32
 	next   uint32
@@ -85,31 +85,14 @@ func (a *Allocator) Clone() *Allocator {
 	return out
 }
 
-// Allocate gives every rule of next a value and returns them by rule id,
-// for rendering. A rule the allocation already knows keeps its value;
-// a new rule takes the lowest value never handed out, or once those are
-// gone, the value freed longest ago. A value held by a rule of installed,
-// the policy the kernel holds now, is never taken, because live
-// connections may carry it. On error the allocator may be partly updated;
-// the store allocates on a clone.
-func (a *Allocator) Allocate(next, installed *innerwallv1.WorkloadPolicy) (map[string]uint32, error) {
-	rules := rendered.Canonical(next).GetInboundRules()
-	ids := make([]string, 0, len(rules))
-	for _, r := range rules {
-		ids = append(ids, r.GetRuleId())
-	}
-	var live []string
-	for _, r := range installed.GetInboundRules() {
-		live = append(live, r.GetRuleId())
-	}
-	return a.AllocateIDs(ids, live)
-}
-
-// AllocateIDs is Allocate over rule ids: next are the ids of the rules to
-// number, in the order new rules take values, and installed the ids of the
-// rules the kernel holds now, whose values are never handed to another
-// rule. It is how a caller that holds rules without a WorkloadPolicy
-// numbers them, under exactly the same allocation.
+// AllocateIDs gives every rule of next a value and returns them by rule
+// id, for rendering: next are the ids of the rules to number, in the order
+// new rules take values, and installed the ids of the rules the kernel
+// holds now. A rule the allocation already knows keeps its value; a new
+// rule takes the lowest value never handed out, or once those are gone,
+// the value freed longest ago. A value held by a rule of installed is
+// never taken, because live connections may carry it. On error the
+// allocator may be partly updated; callers allocate on a clone.
 func (a *Allocator) AllocateIDs(next, installed []string) (map[string]uint32, error) {
 	a.gen++
 	out := make(map[string]uint32, len(next))
@@ -208,7 +191,7 @@ type marksRule struct {
 }
 
 // Save writes the allocation durably to path, under a magic line and a
-// SHA-256 trailer like the policy file.
+// SHA-256 trailer like the persisted desired state.
 func (a *Allocator) Save(path string) error {
 	f := marksFile{Next: a.next, Generation: a.gen, Rules: make([]marksRule, 0, len(a.byID))}
 	for id, s := range a.byID {

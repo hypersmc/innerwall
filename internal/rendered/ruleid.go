@@ -10,10 +10,9 @@ import (
 // RuleID returns the identity of the resolved rule rendered from authored
 // rule authoredID for one protocol. A resolved rule carries exactly one
 // protocol while an authored rule may permit several, so an authored rule
-// renders to one resolved rule per protocol; the wire contract's rule
-// removals and peer changes are keyed by resolved-rule id and therefore
-// need each of those to be distinct. The authored id is the prefix, so
-// provenance is a string split away (ADR-0018).
+// renders to one resolved rule per protocol, each with its own identity,
+// which a segment's rule keeps (ADR-0024 decision 2). The authored id is
+// the prefix, so provenance is a string split away (ADR-0018).
 func RuleID(authoredID string, p innerwallv1.Protocol) string {
 	return authoredID + "/" + protoName(p)
 }
@@ -30,4 +29,8 @@ func Provenance(ruleID string) (authoredID string, p innerwallv1.Protocol, err e
 		return "", innerwallv1.Protocol_PROTOCOL_UNSPECIFIED, fmt.Errorf("rendered: rule id %q names unknown protocol %q", ruleID, suffix)
 	}
 	return authoredID, innerwallv1.Protocol(v), nil
+}
+
+func protoName(p innerwallv1.Protocol) string {
+	return strings.ToLower(strings.TrimPrefix(p.String(), "PROTOCOL_"))
 }

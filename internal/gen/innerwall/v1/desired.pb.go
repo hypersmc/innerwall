@@ -629,7 +629,7 @@ type TargetDesiredState struct {
 	// or in the kernel, keeps the effective state it has, and reports the
 	// refusal (EffectiveState.refused); the control plane does not answer
 	// that with a snapshot, which would be refused again (ADR-0024 decision
-	// 14). The same list and behaviour as PolicyUpdate.required_features.
+	// 14).
 	RequiredFeatures []string `protobuf:"bytes,3,rep,name=required_features,json=requiredFeatures,proto3" json:"required_features,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

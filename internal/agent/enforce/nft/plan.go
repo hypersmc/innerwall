@@ -13,7 +13,7 @@ type ApplyKind string
 
 // Apply kinds.
 const (
-	// ApplyNone: nothing has been applied by this store.
+	// ApplyNone: nothing has been applied yet.
 	ApplyNone ApplyKind = ""
 	// ApplyFull: the table was built whole, because it was absent or of
 	// another layout.

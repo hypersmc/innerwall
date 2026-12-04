@@ -16,22 +16,23 @@ const probeTimeout = 5 * time.Second
 // Presence tracks whether the owned table the agent installed is still in
 // the kernel. The local kill switch deletes it without the daemon or the
 // control plane (ADR-0011), and with it goes everything the agent enforces
-// and observes; the version the agent last acknowledged is unchanged by
-// that, so it cannot say whether the table is there. Check reads the
+// and observes; the desired state the agent holds is unchanged by that,
+// so it cannot say whether the table is there. Check reads the
 // kernel when a heartbeat is composed and says, and the first check that
 // finds the table gone reports the interval since it was last known
 // present, so the blind period is recorded rather than read as quiet
 // (issue #64).
 //
 // Presence never reinstalls the table: removing it is the operator's kill
-// switch, and the daemon reinstalls only on its next apply or restart, as
-// the kill switch says.
+// switch, and the daemon reinstalls only at its next convergence or
+// restart, as the kill switch says.
 type Presence struct {
 	// Probe reads whether the owned table is in the kernel.
 	Probe func(ctx context.Context) (bool, error)
-	// Installed reports whether the agent has installed a policy; before
-	// one there is no table to expect, and Check says nothing. Always
-	// true when nil.
+	// Installed reports whether an owned table is expected: the agent
+	// holds desired state, or found persisted state it could not load;
+	// before that there is no table to expect, and Check says nothing.
+	// Always true when nil.
 	Installed func() bool
 	// Removed is called when a check first finds the table gone, with the
 	// earliest instant the removal can have happened: the last instant the
@@ -64,7 +65,7 @@ func (p *Presence) log() *slog.Logger {
 }
 
 // Check reads the kernel and returns the owned table's state as a
-// heartbeat carries it: unspecified before any policy is installed or when
+// heartbeat carries it: unspecified before any table is expected or when
 // the read fails, present, or absent. A nil Presence says nothing.
 func (p *Presence) Check(ctx context.Context) innerwallv1.OwnedTableState {
 	if p == nil || p.Probe == nil {
@@ -93,7 +94,7 @@ func (p *Presence) Check(ctx context.Context) innerwallv1.OwnedTableState {
 		if since.IsZero() {
 			since = now
 		}
-		p.log().Error("THE OWNED TABLE IS GONE FROM THE KERNEL: nothing on this host is enforced or observed by Innerwall; the next policy update or daemon restart reinstalls it",
+		p.log().Error("THE OWNED TABLE IS GONE FROM THE KERNEL: nothing on this host is enforced or observed by Innerwall; the next convergence or daemon restart reinstalls it",
 			"known_present_at", since)
 		if p.Removed != nil {
 			p.Removed(since)
@@ -125,23 +126,4 @@ func (p *Presence) restoredLocked(at time.Time) {
 	if p.Restored != nil {
 		p.Restored(at)
 	}
-}
-
-// Watched is a PolicyStore whose every successful apply is reported to a
-// Presence: an apply that succeeded installed the table, whatever the
-// kernel held before it.
-type Watched struct {
-	PolicyStore
-	Presence *Presence
-}
-
-// Apply implements PolicyStore.
-func (w Watched) Apply(ctx context.Context, policy *innerwallv1.WorkloadPolicy) error {
-	if err := w.PolicyStore.Apply(ctx, policy); err != nil {
-		return err
-	}
-	if w.Presence != nil {
-		w.Presence.MarkInstalled(w.Presence.now())
-	}
-	return nil
 }

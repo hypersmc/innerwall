@@ -36,7 +36,7 @@ func refusedBeforeAnything(t *testing.T, a *testAgent) error {
 
 // TestContractVersionMismatchRefusedExplicitly: an agent that announces no
 // contract version, or another one, is refused before anything is sent on
-// its stream: no HelloAck and no PolicyUpdate, a FailedPrecondition whose
+// its stream: no HelloAck and no DesiredUpdate, a FailedPrecondition whose
 // message names both versions, the refusal on the workload read with its
 // instant, and no snapshot recorded. A stream at the matching version is
 // served and resolves the refusal. A retired workload still meets the

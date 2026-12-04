@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
@@ -198,8 +199,8 @@ func TestRenderResolvesSelectorsPeersAndServices(t *testing.T) {
 	// Output is deterministic across renders.
 	again := compiler.Render(&compiler.Inputs{Workloads: []registry.Workload{db, web1, web2, api, noaddr}, Rulesets: rulesets, Services: []policy.Service{pg}, AddressGroups: []policy.AddressGroup{corp}})
 	for id := range out {
-		a, _ := rendered.Marshal(out[id])
-		b, _ := rendered.Marshal(again[id])
+		a, _ := proto.MarshalOptions{Deterministic: true}.Marshal(out[id])
+		b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(again[id])
 		if string(a) != string(b) {
 			t.Fatalf("render of %v is not deterministic", id)
 		}

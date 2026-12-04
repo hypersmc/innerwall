@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
 	"github.com/innerwall-dev/innerwall/internal/gateway"
@@ -147,9 +146,8 @@ func TestDirectedReconnectFullLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dials atomic.Int32
-	installed := &enforce.MemoryStore{}
 	daemon := agentsync.New(agentsync.Config{
-		Server: h.addr, Holder: holder, Store: installed, AgentVersion: "test", Desired: desiredPath(t),
+		Server: h.addr, Holder: holder, AgentVersion: "test", Desired: desiredPath(t),
 		BackoffBase: 10 * time.Millisecond, BackoffCap: 50 * time.Millisecond,
 		Dial: func(ctx context.Context, server string, holder *credential.Holder) (innerwallv1.AgentServiceClient, io.Closer, error) {
 			dials.Add(1)
@@ -410,7 +408,7 @@ func TestDirectedReconnectAcrossDeployTurnover(t *testing.T) {
 			t.Fatal(err)
 		}
 		daemon := agentsync.New(agentsync.Config{
-			Server: h.addr, Holder: holder, Store: &enforce.MemoryStore{}, AgentVersion: version, Desired: desiredPath(t),
+			Server: h.addr, Holder: holder, AgentVersion: version, Desired: desiredPath(t),
 			BackoffBase: 10 * time.Millisecond, BackoffCap: 50 * time.Millisecond,
 		})
 		dctx, dcancel := context.WithCancel(ctx)

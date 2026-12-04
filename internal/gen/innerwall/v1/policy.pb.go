@@ -697,13 +697,20 @@ func (x *Ruleset) GetDescription() string {
 // A single resolved inbound permission: concrete peers, one protocol, ports.
 // Its id carries the authored rule id for provenance — flow records and
 // diagnostics can point back to the intent that produced a given permission.
+//
+// Nothing on the wire carries it. The control plane uses it, inside
+// WorkloadPolicy, for the whole-estate render that is the oracle of the
+// incremental one, the dry run, the read model and the rendered-policy
+// read; agents receive the same permission as a SegmentRule that
+// references sets (ADR-0024 decisions 2, 15).
 type ResolvedRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The resolved rule's identity: the authored rule id, a slash, and the
 	// protocol name in lower case, e.g. "<authored-rule-id>/tcp". An authored
 	// rule that permits several protocols renders to one resolved rule per
-	// protocol, and deltas address each by this id, so the protocol is part
-	// of the identity. Provenance is the part before the slash (ADR-0018).
+	// protocol, so the protocol is part of the identity; a SegmentRule keeps
+	// the same spelling. Provenance is the part before the slash (ADR-0018,
+	// ADR-0024 decision 2).
 	RuleId string `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
 	// Concrete peer addresses: managed-workload addresses as host routes
 	// (/32 or /128) plus any literal CIDRs from the authored rule.
@@ -772,9 +779,15 @@ func (x *ResolvedRule) GetPorts() []*PortRange {
 	return nil
 }
 
-// The complete rendered policy for one workload at one version. Versions are
-// per-workload, monotonic, and opaque to everything except ordering. Small by
-// construction: a workload's rendered policy is its own inbound rules only.
+// One workload's resolved inbound rules, segments joined with the members of
+// the sets they reference, with its mode. Small by construction: a
+// workload's rendered policy is its own inbound rules only.
+//
+// Nothing on the wire carries it: agents receive segments, sets and desired
+// state (desired.proto). The control plane uses it for the whole-estate
+// render that is the oracle of the incremental render, the dry run, the read
+// model and the rendered-policy read, where version is the workload's
+// inbound desired revision (ADR-0024 decisions 10, 15, 16).
 type WorkloadPolicy struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Version       uint64                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -835,305 +848,6 @@ func (x *WorkloadPolicy) GetInboundRules() []*ResolvedRule {
 	return nil
 }
 
-// Full desired state. Sent on every new sync stream (see agent.proto) and as
-// the recovery path after a failed delta apply. Always replaces the agent's
-// entire policy state.
-type PolicySnapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Policy        *WorkloadPolicy        `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PolicySnapshot) Reset() {
-	*x = PolicySnapshot{}
-	mi := &file_innerwall_v1_policy_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PolicySnapshot) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PolicySnapshot) ProtoMessage() {}
-
-func (x *PolicySnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_policy_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PolicySnapshot.ProtoReflect.Descriptor instead.
-func (*PolicySnapshot) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_policy_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PolicySnapshot) GetPolicy() *WorkloadPolicy {
-	if x != nil {
-		return x.Policy
-	}
-	return nil
-}
-
-// An incremental change between two consecutive rendered versions. Only ever
-// valid within the live stream on which the base version was established:
-// from_version must equal the agent's currently applied version or the delta
-// must be discarded and a snapshot requested.
-type PolicyDelta struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FromVersion   uint64                 `protobuf:"varint,1,opt,name=from_version,json=fromVersion,proto3" json:"from_version,omitempty"`
-	ToVersion     uint64                 `protobuf:"varint,2,opt,name=to_version,json=toVersion,proto3" json:"to_version,omitempty"`
-	Changes       []*DeltaChange         `protobuf:"bytes,3,rep,name=changes,proto3" json:"changes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PolicyDelta) Reset() {
-	*x = PolicyDelta{}
-	mi := &file_innerwall_v1_policy_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PolicyDelta) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PolicyDelta) ProtoMessage() {}
-
-func (x *PolicyDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_policy_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PolicyDelta.ProtoReflect.Descriptor instead.
-func (*PolicyDelta) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_policy_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *PolicyDelta) GetFromVersion() uint64 {
-	if x != nil {
-		return x.FromVersion
-	}
-	return 0
-}
-
-func (x *PolicyDelta) GetToVersion() uint64 {
-	if x != nil {
-		return x.ToVersion
-	}
-	return 0
-}
-
-func (x *PolicyDelta) GetChanges() []*DeltaChange {
-	if x != nil {
-		return x.Changes
-	}
-	return nil
-}
-
-type DeltaChange struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Change:
-	//
-	//	*DeltaChange_UpsertRule
-	//	*DeltaChange_RemoveRuleId
-	//	*DeltaChange_AddPeers
-	//	*DeltaChange_RemovePeers
-	//	*DeltaChange_SetMode
-	Change        isDeltaChange_Change `protobuf_oneof:"change"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeltaChange) Reset() {
-	*x = DeltaChange{}
-	mi := &file_innerwall_v1_policy_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeltaChange) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeltaChange) ProtoMessage() {}
-
-func (x *DeltaChange) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_policy_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeltaChange.ProtoReflect.Descriptor instead.
-func (*DeltaChange) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_policy_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *DeltaChange) GetChange() isDeltaChange_Change {
-	if x != nil {
-		return x.Change
-	}
-	return nil
-}
-
-func (x *DeltaChange) GetUpsertRule() *ResolvedRule {
-	if x != nil {
-		if x, ok := x.Change.(*DeltaChange_UpsertRule); ok {
-			return x.UpsertRule
-		}
-	}
-	return nil
-}
-
-func (x *DeltaChange) GetRemoveRuleId() string {
-	if x != nil {
-		if x, ok := x.Change.(*DeltaChange_RemoveRuleId); ok {
-			return x.RemoveRuleId
-		}
-	}
-	return ""
-}
-
-func (x *DeltaChange) GetAddPeers() *PeerChange {
-	if x != nil {
-		if x, ok := x.Change.(*DeltaChange_AddPeers); ok {
-			return x.AddPeers
-		}
-	}
-	return nil
-}
-
-func (x *DeltaChange) GetRemovePeers() *PeerChange {
-	if x != nil {
-		if x, ok := x.Change.(*DeltaChange_RemovePeers); ok {
-			return x.RemovePeers
-		}
-	}
-	return nil
-}
-
-func (x *DeltaChange) GetSetMode() EnforcementMode {
-	if x != nil {
-		if x, ok := x.Change.(*DeltaChange_SetMode); ok {
-			return x.SetMode
-		}
-	}
-	return EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED
-}
-
-type isDeltaChange_Change interface {
-	isDeltaChange_Change()
-}
-
-type DeltaChange_UpsertRule struct {
-	// Add a new resolved rule, or replace an existing one wholesale.
-	UpsertRule *ResolvedRule `protobuf:"bytes,1,opt,name=upsert_rule,json=upsertRule,proto3,oneof"`
-}
-
-type DeltaChange_RemoveRuleId struct {
-	// Remove a resolved rule by its id (see ResolvedRule.rule_id).
-	RemoveRuleId string `protobuf:"bytes,2,opt,name=remove_rule_id,json=removeRuleId,proto3,oneof"`
-}
-
-type DeltaChange_AddPeers struct {
-	// Add peers to an existing resolved rule's peer set.
-	AddPeers *PeerChange `protobuf:"bytes,3,opt,name=add_peers,json=addPeers,proto3,oneof"`
-}
-
-type DeltaChange_RemovePeers struct {
-	// Remove peers from an existing resolved rule's peer set.
-	RemovePeers *PeerChange `protobuf:"bytes,4,opt,name=remove_peers,json=removePeers,proto3,oneof"`
-}
-
-type DeltaChange_SetMode struct {
-	// Change the workload's enforcement mode.
-	SetMode EnforcementMode `protobuf:"varint,5,opt,name=set_mode,json=setMode,proto3,enum=innerwall.v1.EnforcementMode,oneof"`
-}
-
-func (*DeltaChange_UpsertRule) isDeltaChange_Change() {}
-
-func (*DeltaChange_RemoveRuleId) isDeltaChange_Change() {}
-
-func (*DeltaChange_AddPeers) isDeltaChange_Change() {}
-
-func (*DeltaChange_RemovePeers) isDeltaChange_Change() {}
-
-func (*DeltaChange_SetMode) isDeltaChange_Change() {}
-
-type PeerChange struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The resolved rule's id (see ResolvedRule.rule_id).
-	RuleId        string   `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
-	PeerCidrs     []string `protobuf:"bytes,2,rep,name=peer_cidrs,json=peerCidrs,proto3" json:"peer_cidrs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PeerChange) Reset() {
-	*x = PeerChange{}
-	mi := &file_innerwall_v1_policy_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PeerChange) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PeerChange) ProtoMessage() {}
-
-func (x *PeerChange) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_policy_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PeerChange.ProtoReflect.Descriptor instead.
-func (*PeerChange) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_policy_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *PeerChange) GetRuleId() string {
-	if x != nil {
-		return x.RuleId
-	}
-	return ""
-}
-
-func (x *PeerChange) GetPeerCidrs() []string {
-	if x != nil {
-		return x.PeerCidrs
-	}
-	return nil
-}
-
 var File_innerwall_v1_policy_proto protoreflect.FileDescriptor
 
 const file_innerwall_v1_policy_proto_rawDesc = "" +
@@ -1189,27 +903,7 @@ const file_innerwall_v1_policy_proto_rawDesc = "" +
 	"\x0eWorkloadPolicy\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x121\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x1d.innerwall.v1.EnforcementModeR\x04mode\x12?\n" +
-	"\rinbound_rules\x18\x03 \x03(\v2\x1a.innerwall.v1.ResolvedRuleR\finboundRulesJ\x04\b\x04\x10\x05R\tregion_id\"F\n" +
-	"\x0ePolicySnapshot\x124\n" +
-	"\x06policy\x18\x01 \x01(\v2\x1c.innerwall.v1.WorkloadPolicyR\x06policy\"\x84\x01\n" +
-	"\vPolicyDelta\x12!\n" +
-	"\ffrom_version\x18\x01 \x01(\x04R\vfromVersion\x12\x1d\n" +
-	"\n" +
-	"to_version\x18\x02 \x01(\x04R\ttoVersion\x123\n" +
-	"\achanges\x18\x03 \x03(\v2\x19.innerwall.v1.DeltaChangeR\achanges\"\xb2\x02\n" +
-	"\vDeltaChange\x12=\n" +
-	"\vupsert_rule\x18\x01 \x01(\v2\x1a.innerwall.v1.ResolvedRuleH\x00R\n" +
-	"upsertRule\x12&\n" +
-	"\x0eremove_rule_id\x18\x02 \x01(\tH\x00R\fremoveRuleId\x127\n" +
-	"\tadd_peers\x18\x03 \x01(\v2\x18.innerwall.v1.PeerChangeH\x00R\baddPeers\x12=\n" +
-	"\fremove_peers\x18\x04 \x01(\v2\x18.innerwall.v1.PeerChangeH\x00R\vremovePeers\x12:\n" +
-	"\bset_mode\x18\x05 \x01(\x0e2\x1d.innerwall.v1.EnforcementModeH\x00R\asetModeB\b\n" +
-	"\x06change\"D\n" +
-	"\n" +
-	"PeerChange\x12\x17\n" +
-	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1d\n" +
-	"\n" +
-	"peer_cidrs\x18\x02 \x03(\tR\tpeerCidrs*U\n" +
+	"\rinbound_rules\x18\x03 \x03(\v2\x1a.innerwall.v1.ResolvedRuleR\finboundRulesJ\x04\b\x04\x10\x05R\tregion_id*U\n" +
 	"\tDirection\x12\x19\n" +
 	"\x15DIRECTION_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11DIRECTION_INBOUND\x10\x01\x12\x16\n" +
@@ -1228,7 +922,7 @@ func file_innerwall_v1_policy_proto_rawDescGZIP() []byte {
 }
 
 var file_innerwall_v1_policy_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_innerwall_v1_policy_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_innerwall_v1_policy_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_innerwall_v1_policy_proto_goTypes = []any{
 	(Direction)(0),            // 0: innerwall.v1.Direction
 	(*LabelSelector)(nil),     // 1: innerwall.v1.LabelSelector
@@ -1242,16 +936,12 @@ var file_innerwall_v1_policy_proto_goTypes = []any{
 	(*Ruleset)(nil),           // 9: innerwall.v1.Ruleset
 	(*ResolvedRule)(nil),      // 10: innerwall.v1.ResolvedRule
 	(*WorkloadPolicy)(nil),    // 11: innerwall.v1.WorkloadPolicy
-	(*PolicySnapshot)(nil),    // 12: innerwall.v1.PolicySnapshot
-	(*PolicyDelta)(nil),       // 13: innerwall.v1.PolicyDelta
-	(*DeltaChange)(nil),       // 14: innerwall.v1.DeltaChange
-	(*PeerChange)(nil),        // 15: innerwall.v1.PeerChange
-	(Protocol)(0),             // 16: innerwall.v1.Protocol
-	(EnforcementMode)(0),      // 17: innerwall.v1.EnforcementMode
+	(Protocol)(0),             // 12: innerwall.v1.Protocol
+	(EnforcementMode)(0),      // 13: innerwall.v1.EnforcementMode
 }
 var file_innerwall_v1_policy_proto_depIdxs = []int32{
 	2,  // 0: innerwall.v1.LabelSelector.matches:type_name -> innerwall.v1.LabelMatch
-	16, // 1: innerwall.v1.ServiceEntry.protocol:type_name -> innerwall.v1.Protocol
+	12, // 1: innerwall.v1.ServiceEntry.protocol:type_name -> innerwall.v1.Protocol
 	3,  // 2: innerwall.v1.ServiceEntry.ports:type_name -> innerwall.v1.PortRange
 	4,  // 3: innerwall.v1.ServiceDefinition.entries:type_name -> innerwall.v1.ServiceEntry
 	1,  // 4: innerwall.v1.PeerSelector.workloads:type_name -> innerwall.v1.LabelSelector
@@ -1260,21 +950,15 @@ var file_innerwall_v1_policy_proto_depIdxs = []int32{
 	4,  // 7: innerwall.v1.Rule.services:type_name -> innerwall.v1.ServiceEntry
 	1,  // 8: innerwall.v1.Ruleset.scope:type_name -> innerwall.v1.LabelSelector
 	8,  // 9: innerwall.v1.Ruleset.rules:type_name -> innerwall.v1.Rule
-	16, // 10: innerwall.v1.ResolvedRule.protocol:type_name -> innerwall.v1.Protocol
+	12, // 10: innerwall.v1.ResolvedRule.protocol:type_name -> innerwall.v1.Protocol
 	3,  // 11: innerwall.v1.ResolvedRule.ports:type_name -> innerwall.v1.PortRange
-	17, // 12: innerwall.v1.WorkloadPolicy.mode:type_name -> innerwall.v1.EnforcementMode
+	13, // 12: innerwall.v1.WorkloadPolicy.mode:type_name -> innerwall.v1.EnforcementMode
 	10, // 13: innerwall.v1.WorkloadPolicy.inbound_rules:type_name -> innerwall.v1.ResolvedRule
-	11, // 14: innerwall.v1.PolicySnapshot.policy:type_name -> innerwall.v1.WorkloadPolicy
-	14, // 15: innerwall.v1.PolicyDelta.changes:type_name -> innerwall.v1.DeltaChange
-	10, // 16: innerwall.v1.DeltaChange.upsert_rule:type_name -> innerwall.v1.ResolvedRule
-	15, // 17: innerwall.v1.DeltaChange.add_peers:type_name -> innerwall.v1.PeerChange
-	15, // 18: innerwall.v1.DeltaChange.remove_peers:type_name -> innerwall.v1.PeerChange
-	17, // 19: innerwall.v1.DeltaChange.set_mode:type_name -> innerwall.v1.EnforcementMode
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_innerwall_v1_policy_proto_init() }
@@ -1288,20 +972,13 @@ func file_innerwall_v1_policy_proto_init() {
 		(*PeerSelector_AddressGroupId)(nil),
 		(*PeerSelector_Cidr)(nil),
 	}
-	file_innerwall_v1_policy_proto_msgTypes[13].OneofWrappers = []any{
-		(*DeltaChange_UpsertRule)(nil),
-		(*DeltaChange_RemoveRuleId)(nil),
-		(*DeltaChange_AddPeers)(nil),
-		(*DeltaChange_RemovePeers)(nil),
-		(*DeltaChange_SetMode)(nil),
-	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_innerwall_v1_policy_proto_rawDesc), len(file_innerwall_v1_policy_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

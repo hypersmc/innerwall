@@ -12,26 +12,18 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
-// Adapter produces the applier's model from a rendered WorkloadPolicy, the
-// shape the wire still carries: peers listed per rule, and no sets or
-// generations. It is the only code in this package that knows that shape,
-// and it exists until the wire carries sets and their generations itself;
-// then it is deleted and the model is fed from the wire.
+// Adapter builds the applier's model from a list of resolved rules with
+// their peers, the shape the renderer's and planner's tests describe
+// rulesets in; nothing outside these tests produces the model this way.
+// The agent builds it from segments and sets (agent/reconcile).
 //
 // Every resolved rule gets private sets: one for its host addresses and
 // one for its prefixes, each present only when the rule has such peers (a
 // rule with no peers at all gets an empty host set, so its accepts still
 // render and still read back). A set's id is derived from the rule id and
-// the element type, so it is stable for as long as the rule exists.
-//
-// The adapter keeps every set's generation. It advances a generation
-// exactly when that set's membership changes. On first sight of a set (a
-// new rule, or any set after the daemon starts, since nothing here is
-// persisted) the generation starts one past whatever generation the
-// kernel's map holds for that id, or at 1: the adapter cannot know that
-// the kernel holds the same members, so it never claims a generation the
-// kernel already records for other members. The cost is that the first
-// apply after a start writes each set's elements whole once.
+// the element type. A set's generation advances exactly when its
+// membership changes, and on first sight starts one past whatever
+// generation the kernel's map holds for that id, or at 1.
 type Adapter struct {
 	mu   sync.Mutex
 	sets map[string]adapted
@@ -44,6 +36,21 @@ type adapted struct {
 
 // NewAdapter returns an adapter that has seen no set.
 func NewAdapter() *Adapter { return &Adapter{sets: map[string]adapted{}} }
+
+// Allocate numbers the rules of next under a, with the rules of installed
+// live (AllocateIDs).
+func (a *Allocator) Allocate(next, installed *innerwallv1.WorkloadPolicy) (map[string]uint32, error) {
+	rules := rendered.Canonical(next).GetInboundRules()
+	ids := make([]string, 0, len(rules))
+	for _, r := range rules {
+		ids = append(ids, r.GetRuleId())
+	}
+	var live []string
+	for _, r := range installed.GetInboundRules() {
+		live = append(live, r.GetRuleId())
+	}
+	return a.AllocateIDs(ids, live)
+}
 
 // AdapterSetID returns the id of the set holding one rule's peers of one
 // element type: the first 128 bits of a SHA-256 over both, in hexadecimal.

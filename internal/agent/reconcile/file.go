@@ -15,9 +15,10 @@ import (
 )
 
 // FormatVersion is the format of the persisted desired state this agent
-// writes and reads. Format 1 is the per-workload policy file
-// (enforce.PolicyFile, magic `innerwall-policy-v1`); desired state per
-// target is format 2.
+// writes and reads. Format 1 is the per-workload policy file of the
+// earlier release (magic `innerwall-policy-v1`, EarlierPolicyFileName),
+// which this agent recognises and never reads; desired state per target is
+// format 2.
 const FormatVersion = 2
 
 // The file starts with a magic line naming its format, so a file of
@@ -45,6 +46,15 @@ var (
 // directory, beside the mark allocation.
 type File struct {
 	Path string
+}
+
+// EarlierPolicyFileName is the file in the agent state directory where the
+// earlier release persisted the host's per-workload policy (format 1).
+const EarlierPolicyFileName = "policy.bin"
+
+// EarlierPolicyPath returns the earlier release's policy file in stateDir.
+func EarlierPolicyPath(stateDir string) string {
+	return filepath.Join(stateDir, EarlierPolicyFileName)
 }
 
 // FilePath returns the path of target's desired state in stateDir.

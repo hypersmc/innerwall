@@ -17,7 +17,14 @@
 // reference sets with generations, changed in place. Segments and sets
 // from the wire become that model directly; set names in the kernel
 // derive from set ids, and rules keep their connection-mark values
-// through the same persistent allocation the per-workload policy path
-// uses, so a connection names the rule that admitted it whichever path
-// installed it.
+// through one persistent allocation, the one the earlier release wrote,
+// so a connection names the rule that admitted it across revisions and
+// across the upgrade.
+//
+// An agent upgraded onto the earlier release's state finds its policy
+// file and no desired state: it loads nothing from the file and leaves
+// the kernel as it is, so the earlier table keeps enforcing and the
+// target reports why; the first snapshot rebuilds the table once, in one
+// transaction, and the file is removed once a desired state is installed
+// (ADR-0024 decision 17).
 package reconcile

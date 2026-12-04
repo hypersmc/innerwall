@@ -7,11 +7,11 @@
 //
 //	enroll   exchange a provisioning token for a workload credential
 //	renew    rotate the workload credential over mutual TLS
-//	daemon   hold the sync stream, apply policy to the owned nftables table,
-//	         collect and report flows, report inventory, renew
+//	daemon   hold the sync stream, converge the owned nftables table to the
+//	         desired state, collect and report flows, report inventory, renew
 //	down     the local kill switch: delete the owned nftables table
 //
-// The daemon re-applies its last acknowledged policy from disk before it
+// The daemon restores its persisted desired state from disk before it
 // dials anything, and leaves the kernel rules in place when it exits;
 // only `down` removes them (ADR-0011).
 package main

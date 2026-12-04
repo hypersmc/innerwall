@@ -86,18 +86,3 @@ func TestWriteDurableFailures(t *testing.T) {
 		})
 	}
 }
-
-// TestPolicyFileSaveIsDurable checks that the policy file goes through
-// the durable path, and that a save whose directory sync fails is
-// reported failed.
-func TestPolicyFileSaveIsDurable(t *testing.T) {
-	dir := t.TempDir()
-	calls := watchSyncs(t, "dir")
-	f := PolicyFile{Path: filepath.Join(dir, PolicyFileName)}
-	if err := f.Save(nil); err == nil {
-		t.Fatal("Save succeeded with a failing directory sync")
-	}
-	if len(*calls) != 2 || (*calls)[1] != "dir:"+dir {
-		t.Fatalf("syncs = %v", *calls)
-	}
-}
