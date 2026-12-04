@@ -515,13 +515,15 @@ func deriveSync(sess *session, es *innerwallv1.EffectiveState) (state innerwallv
 			return innerwallv1.SyncState_SYNC_STATE_PENDING, in.GetReason(), false, false
 		}
 		return innerwallv1.SyncState_SYNC_STATE_DEGRADED, in.GetReason(), true, false
-	default:
-		reason := in.GetReason()
-		if reason == "" {
-			reason = "the agent reports its effective state unknown"
-		}
-		return innerwallv1.SyncState_SYNC_STATE_DEGRADED, reason, false, false
+	case innerwallv1.ActivationState_ACTIVATION_STATE_UNKNOWN, innerwallv1.ActivationState_ACTIVATION_STATE_VALIDATING, innerwallv1.ActivationState_ACTIVATION_STATE_UNSPECIFIED:
 	}
+	// Unknown, and anything this release never reports: the agent cannot
+	// say what its kernel enforces.
+	reason := in.GetReason()
+	if reason == "" {
+		reason = "the agent reports its effective state unknown"
+	}
+	return innerwallv1.SyncState_SYNC_STATE_DEGRADED, reason, false, false
 }
 
 // setsCaughtUp says every set sent is installed at or past the generation
