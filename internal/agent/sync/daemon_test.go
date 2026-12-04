@@ -9,7 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,12 +19,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
+	"github.com/innerwall-dev/innerwall/internal/agent/reconcile"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
 	"github.com/innerwall-dev/innerwall/internal/contract"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // fakeServer is a scriptable control plane: each Sync stream is handed to
@@ -81,23 +80,6 @@ func (c *conn) expect(t *testing.T) *innerwallv1.SyncRequest {
 	}
 }
 
-func (c *conn) expectAck(t *testing.T, version uint64, st innerwallv1.AckStatus) *innerwallv1.PolicyAck {
-	t.Helper()
-	for {
-		m := c.expect(t)
-		ack := m.GetPolicyAck()
-		if ack == nil {
-			// Heartbeats and inventory may interleave; they are not what
-			// this expectation is about.
-			continue
-		}
-		if ack.GetVersion() != version || ack.GetStatus() != st {
-			t.Fatalf("ack = %v, want version %d %v", ack, version, st)
-		}
-		return ack
-	}
-}
-
 // helloAck is a HelloAck from a control plane of this release.
 func helloAck(hb, inv uint32) *innerwallv1.SyncResponse {
 	return helloAckAt(contract.Version, hb, inv)
@@ -109,22 +91,6 @@ func helloAckAt(v, hb, inv uint32) *innerwallv1.SyncResponse {
 	return &innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_HelloAck{HelloAck: &innerwallv1.HelloAck{
 		Config: &innerwallv1.SyncConfig{HeartbeatIntervalSeconds: hb, InventoryReportIntervalSeconds: inv}, ContractVersion: v,
 	}}}
-}
-
-func snapshot(p *innerwallv1.WorkloadPolicy) *innerwallv1.SyncResponse {
-	return &innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_PolicyUpdate{PolicyUpdate: &innerwallv1.PolicyUpdate{Update: &innerwallv1.PolicyUpdate_Snapshot{Snapshot: &innerwallv1.PolicySnapshot{Policy: p}}}}}
-}
-
-func delta(d *innerwallv1.PolicyDelta) *innerwallv1.SyncResponse {
-	return &innerwallv1.SyncResponse{Msg: &innerwallv1.SyncResponse_PolicyUpdate{PolicyUpdate: &innerwallv1.PolicyUpdate{Update: &innerwallv1.PolicyUpdate_Delta{Delta: d}}}}
-}
-
-func policy(v uint64, rules ...*innerwallv1.ResolvedRule) *innerwallv1.WorkloadPolicy {
-	return &innerwallv1.WorkloadPolicy{Version: v, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY, InboundRules: rules}
-}
-
-func rule(id string, peers ...string) *innerwallv1.ResolvedRule {
-	return &innerwallv1.ResolvedRule{RuleId: id, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, PeerCidrs: peers, Ports: []*innerwallv1.PortRange{{Start: 22, End: 22}}}
 }
 
 // startServer runs the fake control plane on a loopback listener without
@@ -152,17 +118,20 @@ func startServer(t *testing.T) (*fakeServer, agentsync.Dialer) {
 	return srv, dial
 }
 
-func startDaemon(t *testing.T, cfg agentsync.Config) (*enforce.MemoryStore, <-chan error) {
+// startDaemon runs a daemon over a fresh agent's desired-state path.
+func startDaemon(t *testing.T, cfg agentsync.Config) <-chan error {
 	t.Helper()
-	store := &enforce.MemoryStore{}
-	cfg.Store = store
-	return store, runDaemon(t, cfg)
+	cfg.Desired = newAgent(t).host
+	return runDaemon(t, cfg)
 }
 
-// runDaemon runs a daemon over the store cfg names.
+// runDaemon runs a daemon over the desired-state path cfg names.
 func runDaemon(t *testing.T, cfg agentsync.Config) <-chan error {
 	t.Helper()
 	cfg.AgentVersion = "test"
+	if cfg.Log == nil {
+		cfg.Log = quietLog
+	}
 	if cfg.BackoffBase == 0 {
 		cfg.BackoffBase = time.Millisecond
 		cfg.BackoffCap = 20 * time.Millisecond
@@ -175,123 +144,6 @@ func runDaemon(t *testing.T, cfg agentsync.Config) <-chan error {
 	return done
 }
 
-func TestAppliesInOrderAndAcksEach(t *testing.T) {
-	srv, dial := startServer(t)
-	store, _ := startDaemon(t, agentsync.Config{Dial: dial, Facts: func() *innerwallv1.HostFacts { return &innerwallv1.HostFacts{Hostname: "h"} }})
-	c := <-srv.conns
-	hello := c.expect(t).GetHello()
-	if hello == nil || hello.GetAppliedPolicyVersion() != 0 || hello.GetFacts().GetHostname() != "h" || hello.GetAgent().GetVersion() != "test" {
-		t.Fatalf("hello = %v", hello)
-	}
-	c.send(t, helloAck(0, 0))
-
-	v1 := policy(1, rule("a/tcp", "10.0.0.1/32"))
-	v2 := policy(2, rule("a/tcp", "10.0.0.1/32", "10.0.0.2/32"))
-	v3 := policy(3, rule("a/tcp", "10.0.0.2/32"), rule("b/tcp", "0.0.0.0/0"))
-	// Pipelined: snapshot and two deltas without waiting for acks.
-	c.send(t, snapshot(v1))
-	c.send(t, delta(rendered.Delta(v1, v2)))
-	c.send(t, delta(rendered.Delta(v2, v3)))
-	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	c.expectAck(t, 3, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	if cur := store.Current(); cur.GetVersion() != 3 || !rendered.Equal(cur, v3) {
-		t.Fatalf("installed = %v, want v3", cur)
-	}
-}
-
-func TestFailedApplyKeepsLastGoodAndAcksFailed(t *testing.T) {
-	srv, dial := startServer(t)
-	store, _ := startDaemon(t, agentsync.Config{Dial: dial})
-	store.Fail = func(p *innerwallv1.WorkloadPolicy) error {
-		if p.GetVersion() == 2 {
-			return errors.New("simulated firewall refusal")
-		}
-		return nil
-	}
-	c := <-srv.conns
-	c.expect(t)
-	c.send(t, helloAck(0, 0))
-	v1 := policy(1, rule("a/tcp", "10.0.0.1/32"))
-	v2 := policy(2, rule("a/tcp", "10.0.0.9/32"))
-	c.send(t, snapshot(v1))
-	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-
-	// The store refuses v2: FAILED with the reason, still on v1.
-	c.send(t, delta(rendered.Delta(v1, v2)))
-	ack := c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_FAILED)
-	if ack.GetErrorDetail() != "simulated firewall refusal" {
-		t.Fatalf("detail = %q", ack.GetErrorDetail())
-	}
-	if cur := store.Current(); cur.GetVersion() != 1 || !rendered.Equal(cur, v1) {
-		t.Fatalf("installed = %v, want v1 untouched", cur)
-	}
-	// A delta against a base the agent does not hold: FAILED, untouched.
-	c.send(t, delta(&innerwallv1.PolicyDelta{FromVersion: 5, ToVersion: 6}))
-	ack = c.expectAck(t, 6, innerwallv1.AckStatus_ACK_STATUS_FAILED)
-	if !strings.Contains(ack.GetErrorDetail(), "base version") {
-		t.Fatalf("detail = %q", ack.GetErrorDetail())
-	}
-	if cur := store.Current(); cur.GetVersion() != 1 {
-		t.Fatalf("installed version = %d after base mismatch", cur.GetVersion())
-	}
-	// The recovery snapshot applies.
-	v3 := policy(3, rule("a/tcp", "10.0.0.9/32"))
-	c.send(t, snapshot(v3))
-	c.expectAck(t, 3, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	if cur := store.Current(); cur.GetVersion() != 3 {
-		t.Fatalf("installed version = %d, want 3", cur.GetVersion())
-	}
-}
-
-// kernel is an nft runner that accepts every script and reads back no
-// table, so every apply builds the table whole.
-type kernel struct{}
-
-func (kernel) Apply(context.Context, string) error          { return nil }
-func (kernel) List(context.Context, string) (string, error) { return "", nil }
-func (kernel) Tables(context.Context) ([]string, error)     { return nil, nil }
-func (kernel) Inspect(context.Context, string) (nft.Installed, error) {
-	return nft.Installed{}, nil
-}
-
-// TestUnpersistedApplyAcksFailed runs the daemon over the nftables store
-// with a kernel that accepts everything and a state directory that stops
-// accepting writes after the first policy: the policy that cannot be
-// persisted is acknowledged FAILED, never APPLIED, and the agent stays on
-// the version it acknowledged before (ADR-0011, ADR-0020).
-func TestUnpersistedApplyAcksFailed(t *testing.T) {
-	srv, dial := startServer(t)
-	dir := t.TempDir()
-	store := nft.New(nft.Config{Runner: kernel{}, StateDir: dir})
-	runDaemon(t, agentsync.Config{Dial: dial, Store: store})
-	c := <-srv.conns
-	c.expect(t)
-	c.send(t, helloAck(0, 0))
-	v1 := policy(1, rule("a/tcp", "10.0.0.1/32"))
-	v2 := policy(2, rule("a/tcp", "10.0.0.9/32"))
-	c.send(t, snapshot(v1))
-	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-
-	// The policy file's place is taken by a non-empty directory: the
-	// durable write's rename cannot land.
-	path := enforce.PolicyPath(dir)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	c.send(t, delta(rendered.Delta(v1, v2)))
-	ack := c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_FAILED)
-	if !strings.Contains(ack.GetErrorDetail(), "persisting the policy") {
-		t.Fatalf("detail = %q", ack.GetErrorDetail())
-	}
-	if cur := store.Current(); !rendered.Equal(cur, v1) {
-		t.Fatalf("installed = %v, want v1", cur)
-	}
-}
-
 func TestReconnectIsFreshHelloWithBackoff(t *testing.T) {
 	srv, realDial := startServer(t)
 	var attempts atomic.Int32
@@ -302,30 +154,35 @@ func TestReconnectIsFreshHelloWithBackoff(t *testing.T) {
 		}
 		return realDial(ctx, server, h)
 	}
-	store, _ := startDaemon(t, agentsync.Config{Dial: dial})
+	_ = startDaemon(t, agentsync.Config{Dial: dial, Facts: func() *innerwallv1.HostFacts { return &innerwallv1.HostFacts{Hostname: "h"} }})
 	c := <-srv.conns
 	if got := attempts.Load(); got != failures+1 {
 		t.Fatalf("dial attempts = %d, want %d", got, failures+1)
 	}
-	c.expect(t)
+	hello := c.expect(t).GetHello()
+	if hello == nil || hello.GetFacts().GetHostname() != "h" || hello.GetAgent().GetVersion() != "test" || hello.GetContractVersion() != contract.Version {
+		t.Fatalf("hello = %v", hello)
+	}
 	c.send(t, helloAck(0, 0))
-	c.send(t, snapshot(policy(4, rule("a/tcp", "10.0.0.1/32"))))
-	c.expectAck(t, 4, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
+	c.send(t, desiredSnapshot(4))
+	if e := c.expectEffective(t); e.GetInbound().GetRevision() != 4 {
+		t.Fatalf("effective state = %v", e)
+	}
 
 	// The control plane drops the stream; the daemon comes back with a
-	// fresh Hello reporting what it has applied, and takes a snapshot
-	// again (the contract: reconnects never resume with deltas).
+	// fresh Hello and takes a snapshot again (the contract: reconnects
+	// never resume within the earlier stream). A set change from the
+	// generation the earlier stream sent is not applied before the new
+	// stream's snapshot: the piece ends the stream.
 	c.close()
 	c2 := <-srv.conns
-	hello := c2.expect(t).GetHello()
-	if hello == nil || hello.GetAppliedPolicyVersion() != 4 {
-		t.Fatalf("second hello = %v", hello)
+	if c2.expect(t).GetHello() == nil {
+		t.Fatal("expected Hello on the second stream")
 	}
 	c2.send(t, helloAck(0, 0))
-	c2.send(t, snapshot(policy(5)))
-	c2.expectAck(t, 5, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	if store.Current().GetVersion() != 5 {
-		t.Fatalf("installed version = %d", store.Current().GetVersion())
+	c2.send(t, desiredSnapshot(5))
+	if e := c2.expectEffective(t); e.GetInbound().GetRevision() != 5 || e.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
+		t.Fatalf("effective state on the second stream = %v", e)
 	}
 }
 
@@ -371,8 +228,8 @@ func TestHeartbeatAndInventoryFollowConfig(t *testing.T) {
 	c := <-srv.conns
 	c.expect(t)
 	c.send(t, helloAck(1, 1))
-	c.send(t, snapshot(policy(1)))
-	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
+	c.send(t, desiredSnapshot(1))
+	c.expectEffective(t)
 	var sawHeartbeat, sawInventory bool
 	deadline := time.After(10 * time.Second)
 	for !sawHeartbeat || !sawInventory {
@@ -429,14 +286,14 @@ func TestRenewalCheckedWhenConnected(t *testing.T) {
 	c.send(t, helloAck(1, 0))
 	waitCheck("at stream establishment")
 	for c.expect(t).GetHeartbeat() == nil {
-		// Inventory and acks may come first; the heartbeat is what counts.
+		// Inventory may come first; the heartbeat is what counts.
 	}
 	waitCheck("on the heartbeat tick")
 }
 
 func TestReenrollDirectiveStopsTheDaemon(t *testing.T) {
 	srv, dial := startServer(t)
-	_, done := startDaemon(t, agentsync.Config{Dial: dial})
+	done := startDaemon(t, agentsync.Config{Dial: dial})
 	c := <-srv.conns
 	c.expect(t)
 	c.send(t, helloAck(0, 0))
@@ -466,7 +323,7 @@ func TestDirectedReconnectRedialsImmediatelyWithoutBackoff(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	c1 := <-srv.conns
 	c1.expect(t)
@@ -531,7 +388,7 @@ func TestStreamEstablishmentResetsReconnectAttemptCounter(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	// Consume the 3 initial failure backoff events.
 	for i := 1; i <= 3; i++ {
@@ -586,7 +443,7 @@ func TestAuthenticConnectionDropUsesBackoffWithJitter(t *testing.T) {
 			reconnects <- reconnectEvent{attempt: attempt, wait: wait}
 		},
 	}
-	_, _ = startDaemon(t, cfg)
+	_ = startDaemon(t, cfg)
 
 	c1 := <-srv.conns
 	c1.expect(t)
@@ -614,43 +471,18 @@ func TestAuthenticConnectionDropUsesBackoffWithJitter(t *testing.T) {
 	c2.send(t, helloAck(0, 0))
 }
 
-// countingKernel is an nft runner that accepts every script and counts
-// the transactions it was handed.
-type countingKernel struct{ applies atomic.Int32 }
-
-func (k *countingKernel) Apply(context.Context, string) error {
-	k.applies.Add(1)
-	return nil
-}
-func (*countingKernel) List(context.Context, string) (string, error) { return "", nil }
-func (*countingKernel) Tables(context.Context) ([]string, error)     { return nil, nil }
-func (*countingKernel) Inspect(context.Context, string) (nft.Installed, error) {
-	return nft.Installed{}, nil
-}
-
-// countingStore counts the policies the daemon asks its store to install.
-type countingStore struct {
-	enforce.PolicyStore
-	applies atomic.Int32
-}
-
-func (s *countingStore) Apply(ctx context.Context, p *innerwallv1.WorkloadPolicy) error {
-	s.applies.Add(1)
-	return s.PolicyStore.Apply(ctx, p)
-}
-
-// durable is what the nftables store holds on disk: the policy file and
-// the mark allocation, byte for byte.
-type durable struct{ policy, marks []byte }
+// durable is what the agent holds on disk: the persisted desired state
+// and the mark allocation, byte for byte.
+type durable struct{ desired, marks []byte }
 
 func (d durable) equal(o durable) bool {
-	return bytes.Equal(d.policy, o.policy) && bytes.Equal(d.marks, o.marks)
+	return bytes.Equal(d.desired, o.desired) && bytes.Equal(d.marks, o.marks)
 }
 
-// stateFiles reads the durable files the nftables store writes.
+// stateFiles reads the durable files the agent writes.
 func stateFiles(t *testing.T, dir string) durable {
 	t.Helper()
-	policy, err := os.ReadFile(enforce.PolicyPath(dir))
+	desired, err := os.ReadFile(reconcile.FilePath(dir, reconcile.HostTarget))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,37 +490,37 @@ func stateFiles(t *testing.T, dir string) durable {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return durable{policy: policy, marks: marks}
+	return durable{desired: desired, marks: marks}
 }
 
-// installedOverNft runs a daemon over the nftables store in a fresh state
-// directory, connects it, and has it apply v1 on a stream of this release,
-// so the policy file, the mark allocation and the kernel all hold v1.
-func installedOverNft(t *testing.T, cfg agentsync.Config) (srv *fakeServer, c *conn, dir string, k *countingKernel, store *countingStore) {
+// installed runs a daemon over a fresh agent, connects it, and has it
+// activate revision 1 on a stream of this release, so the persisted
+// desired state, the mark allocation and the kernel all hold it.
+func installed(t *testing.T, cfg agentsync.Config, features ...string) (srv *fakeServer, c *conn, a *agent) {
 	t.Helper()
 	srv, dial := startServer(t)
-	dir = t.TempDir()
-	k = &countingKernel{}
-	store = &countingStore{PolicyStore: nft.New(nft.Config{Runner: k, StateDir: dir})}
-	cfg.Dial, cfg.Store = dial, store
+	a = newAgent(t, features...)
+	cfg.Dial, cfg.Desired = dial, a.host
 	runDaemon(t, cfg)
 	c = <-srv.conns
 	if hello := c.expect(t).GetHello(); hello.GetContractVersion() != contract.Version {
 		t.Fatalf("hello contract version = %d, want %d", hello.GetContractVersion(), contract.Version)
 	}
 	c.send(t, helloAck(0, 0))
-	c.send(t, snapshot(policy(1, rule("a/tcp", "10.0.0.1/32"))))
-	c.expectAck(t, 1, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	return srv, c, dir, k, store
+	c.send(t, desiredSnapshot(1))
+	if e := c.expectEffective(t); e.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
+		t.Fatalf("effective state = %v", e)
+	}
+	return srv, c, a
 }
 
 // TestHelloAckContractVersionMismatchAppliesNothing: a HelloAck that
 // announces no contract version, or another one, ends the stream before
 // anything on it is applied. The snapshot the control plane pipelined
-// behind it is neither installed nor acknowledged, the policy file, the
-// mark allocation and the kernel keep what they held, and the daemon
-// redials with backoff that the refusal does not reset (ADR-0024
-// decision 14, ADR-0011).
+// behind it is neither persisted, installed nor answered, the persisted
+// desired state, the mark allocation and the kernel keep what they held,
+// and the daemon redials with backoff that the refusal does not reset
+// (ADR-0024 decision 14, ADR-0011).
 func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -696,11 +528,11 @@ func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
 	}{{"missing", contract.Unannounced}, {"different", contract.Version + 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			reconnects := make(chan int, 16)
-			srv, c, dir, k, store := installedOverNft(t, agentsync.Config{
+			srv, c, a := installed(t, agentsync.Config{
 				BackoffBase: time.Millisecond, BackoffCap: 20 * time.Millisecond,
 				OnReconnect: func(attempt int, _ time.Duration) { reconnects <- attempt },
 			})
-			before, kernelBefore, appliesBefore := stateFiles(t, dir), k.applies.Load(), store.applies.Load()
+			before, kernelBefore := stateFiles(t, a.dir), len(a.k.Applied())
 
 			// The established stream drops: the first retry is attempt 1.
 			c.close()
@@ -721,7 +553,7 @@ func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
 				next.send(t, helloAckAt(tc.version, 0, 0))
 				// Pipelined behind it, as a control plane sends it; the daemon
 				// may already have ended the stream, so a failed send is fine.
-				_ = next.stream.Send(snapshot(policy(2, rule("a/tcp", "10.0.0.9/32"))))
+				_ = next.stream.Send(desiredSnapshot(2))
 				// The daemon ends the stream without a word on it.
 				select {
 				case m := <-next.in:
@@ -732,60 +564,76 @@ func TestHelloAckContractVersionMismatchAppliesNothing(t *testing.T) {
 				}
 				want++
 			}
-			if !stateFiles(t, dir).equal(before) {
+			if !stateFiles(t, a.dir).equal(before) {
 				t.Fatal("the durable state changed on a refused stream")
 			}
-			if k.applies.Load() != kernelBefore || store.applies.Load() != appliesBefore {
-				t.Fatalf("kernel transactions %d -> %d, store applies %d -> %d on a refused stream", kernelBefore, k.applies.Load(), appliesBefore, store.applies.Load())
+			if len(a.k.Applied()) != kernelBefore {
+				t.Fatalf("kernel transactions %d -> %d on a refused stream", kernelBefore, len(a.k.Applied()))
 			}
-			if cur := store.Current(); cur.GetVersion() != 1 {
-				t.Fatalf("installed version = %d, want 1", cur.GetVersion())
+			if eff := a.rec.Effective(context.Background()); eff.GetInbound().GetRevision() != 1 || eff.GetInbound().GetDesiredRevision() != 1 {
+				t.Fatalf("effective state = %v, want revision 1", eff)
 			}
 		})
 	}
 }
 
-// TestUnknownRequiredFeatureRefusedBeforeAnyChange: an update naming a
-// required feature the agent does not know, snapshot or delta, is
-// acknowledged INCOMPATIBLE with the unknown names, and the store is never
-// asked to install it: the policy file, the mark allocation and the kernel
-// are untouched. A feature the agent knows passes the guard (ADR-0024
-// decision 14).
+// TestUnknownRequiredFeatureRefusedBeforeAnyChange: a desired state naming
+// a required feature the agent does not know, in a snapshot or alone, is
+// answered with effective state that carries the refusal and the unknown
+// names, and nothing durable or in the kernel changes. A feature the agent
+// knows passes the guard (ADR-0024 decision 14).
 func TestUnknownRequiredFeatureRefusedBeforeAnyChange(t *testing.T) {
-	_, c, dir, k, store := installedOverNft(t, agentsync.Config{Features: []string{"known"}})
-	before, kernelBefore, appliesBefore := stateFiles(t, dir), k.applies.Load(), store.applies.Load()
-	v1 := store.Current()
-	v2 := policy(2, rule("a/tcp", "10.0.0.9/32"))
+	_, c, a := installed(t, agentsync.Config{}, "known")
+	before, kernelBefore := stateFiles(t, a.dir), len(a.k.Applied())
 
-	withFeatures := func(m *innerwallv1.SyncResponse, features ...string) *innerwallv1.SyncResponse {
-		m.GetPolicyUpdate().RequiredFeatures = features
-		return m
+	c.send(t, desiredSnapshot(2, "known", "future-a", "future-b", "future-a"))
+	if e := c.expectEffective(t); !slices.Equal(e.GetRefused().GetUnknownFeatures(), []string{"future-a", "future-b"}) || e.GetInbound().GetRevision() != 1 {
+		t.Fatalf("effective state = %v, want the refusal with the unknown names", e)
 	}
-	c.send(t, withFeatures(delta(rendered.Delta(v1, v2)), "known", "future-a", "future-b", "future-a"))
-	if ack := c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE); ack.GetErrorDetail() != "future-a,future-b" {
-		t.Fatalf("detail = %q, want the unknown names", ack.GetErrorDetail())
+	c.send(t, desiredMsg(&innerwallv1.DesiredUpdate{Target: reconcile.HostTarget, Piece: &innerwallv1.DesiredUpdate_Desired{
+		Desired: desiredSnapshot(3, "future-a").GetDesiredUpdate().GetSnapshot().GetDesired(),
+	}}))
+	if e := c.expectEffective(t); !slices.Equal(e.GetRefused().GetUnknownFeatures(), []string{"future-a"}) || e.GetInbound().GetDesiredRevision() != 1 {
+		t.Fatalf("effective state = %v", e)
 	}
-	c.send(t, withFeatures(snapshot(policy(3, rule("b/tcp", "10.0.0.7/32"))), "future-a"))
-	if ack := c.expectAck(t, 3, innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE); ack.GetErrorDetail() != "future-a" {
-		t.Fatalf("detail = %q", ack.GetErrorDetail())
+	if len(a.k.Applied()) != kernelBefore {
+		t.Fatalf("kernel transactions %d -> %d for an incompatible desired state", kernelBefore, len(a.k.Applied()))
 	}
-	if store.applies.Load() != appliesBefore {
-		t.Fatalf("the store was asked to install an incompatible update (%d applies, want %d)", store.applies.Load(), appliesBefore)
-	}
-	if k.applies.Load() != kernelBefore {
-		t.Fatalf("kernel transactions %d -> %d for an incompatible update", kernelBefore, k.applies.Load())
-	}
-	if !stateFiles(t, dir).equal(before) {
-		t.Fatal("the durable state changed for an incompatible update")
-	}
-	if cur := store.Current(); !rendered.Equal(cur, v1) {
-		t.Fatalf("installed = %v, want v1", cur)
+	if !stateFiles(t, a.dir).equal(before) {
+		t.Fatal("the durable state changed for an incompatible desired state")
 	}
 
 	// A known feature alone is no obstacle.
-	c.send(t, withFeatures(snapshot(v2), "known"))
-	c.expectAck(t, 2, innerwallv1.AckStatus_ACK_STATUS_APPLIED)
-	if cur := store.Current(); !rendered.Equal(cur, v2) {
-		t.Fatalf("installed = %v, want v2", cur)
+	c.send(t, desiredSnapshot(2, "known"))
+	if e := c.expectEffective(t); e.GetRefused() != nil || e.GetInbound().GetRevision() != 2 {
+		t.Fatalf("effective state = %v, want revision 2", e)
+	}
+}
+
+// TestUnpersistablePieceEndsTheStream: a piece the agent cannot persist
+// ends the stream before anything acts on it; the kernel keeps what it
+// held, and the next stream starts from a snapshot (ADR-0024 decision 8).
+func TestUnpersistablePieceEndsTheStream(t *testing.T) {
+	srv, c, a := installed(t, agentsync.Config{})
+	kernelBefore := len(a.k.Applied())
+	// The persisted state's place is taken by a non-empty directory: the
+	// durable write's rename cannot land.
+	path := reconcile.FilePath(a.dir, reconcile.HostTarget)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.send(t, desiredChange(3, 4, "10.0.0.2"))
+	c.expectEnded(t)
+	if len(a.k.Applied()) != kernelBefore {
+		t.Fatal("a piece that could not be persisted reached the kernel")
+	}
+	if tb := a.k.Snapshot(); tb.Gens[setA[:32]] != 3 {
+		t.Fatalf("kernel generations = %v", tb.Gens)
+	}
+	if c2 := <-srv.conns; c2.expect(t).GetHello() == nil {
+		t.Fatal("expected Hello on the next stream")
 	}
 }

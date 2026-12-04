@@ -27,10 +27,10 @@ func TestKillSwitchIsReportedOnTheSyncPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := enrollAgent(t, h, token, "h-1", "10.0.0.10/24")
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	v := a.expectSnapshot().GetVersion()
-	a.ack(v, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	a.applied()
 	heartbeat := func(state innerwallv1.OwnedTableState) {
 		a.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Heartbeat{Heartbeat: &innerwallv1.Heartbeat{UptimeSeconds: 30, OwnedTable: state}}})
 	}
@@ -43,8 +43,8 @@ func TestKillSwitchIsReportedOnTheSyncPath(t *testing.T) {
 	w := waitFor(t, st, a.id, "absent", func(w *registry.Workload) bool {
 		return w.OwnedTable == innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT
 	})
-	if w.OwnedTableAbsentSince == nil || w.SyncState != innerwallv1.SyncState_SYNC_STATE_SYNCED || w.AppliedVersion != v {
-		t.Fatalf("after the kill switch: since %v, %v v%d", w.OwnedTableAbsentSince, w.SyncState, w.AppliedVersion)
+	if w.OwnedTableAbsentSince == nil || w.SyncState != innerwallv1.SyncState_SYNC_STATE_SYNCED || w.EffectiveRevision != v {
+		t.Fatalf("after the kill switch: since %v, %v v%d", w.OwnedTableAbsentSince, w.SyncState, w.EffectiveRevision)
 	}
 	since := *w.OwnedTableAbsentSince
 
@@ -58,10 +58,10 @@ func TestKillSwitchIsReportedOnTheSyncPath(t *testing.T) {
 	// The operator resends a snapshot; the agent applies it, which
 	// reinstalls the table.
 	a.disconnect()
-	a.connect(v, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	a.expectSnapshot()
-	a.ack(v, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	a.applied()
 	w = waitFor(t, st, a.id, "present after the resent snapshot", func(w *registry.Workload) bool {
 		return w.OwnedTable == innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT
 	})

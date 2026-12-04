@@ -63,7 +63,7 @@ Inspect it with `sudo nft list table inet innerwall`. The kernel prints its own 
 An agent fails static: never open, never closed (ADR-0011).
 
 - **The control plane goes away:** nothing changes on any host. Enforcement continues from the installed table; flow windows are held in a bounded buffer and delivered when the control plane returns.
-- **The agent restarts or the host reboots:** the daemon re-applies its last acknowledged policy from disk before it dials anything, so the host is enforcing before it is connected. The persisted version and mode survive.
+- **The agent restarts or the host reboots:** the daemon restores its persisted desired state from disk before it dials anything, so the host is enforcing before it is connected. The persisted revision and mode survive.
 - **The control plane returns:** agents reconnect by themselves, with exponential backoff and full jitter (at most five minutes between attempts), and each new stream begins with a snapshot of the workload's current policy. No operator action is needed.
 - **The daemon stops:** the kernel rules stay in place, still enforcing. Only the kill switch removes them.
 

@@ -108,8 +108,8 @@ func (le *largeEstate) move(i int) {
 // TestAddressChangeAtScale: on the 5,000-workload estate, one api
 // workload or one monitoring workload changing its address advances the
 // generation of exactly the sets that hold it, rewrites no segment and no
-// desired state, and advances the version of exactly the workloads whose
-// joined policy names it.
+// desired state, and advances no desired revision: the change reaches
+// agents as that one set's change.
 func TestAddressChangeAtScale(t *testing.T) {
 	ctx := context.Background()
 	le := newLargeEstate(t)
@@ -125,10 +125,9 @@ func TestAddressChangeAtScale(t *testing.T) {
 		name     string
 		workload int
 		set      string
-		versions int
 	}{
-		{"api workload", le.api, le.apiSet, 16},          // the application's db tier
-		{"monitoring workload", le.mon, le.monSet, 5000}, // every workload admits monitoring
+		{"api workload", le.api, le.apiSet},
+		{"monitoring workload", le.mon, le.monSet},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := ms.effective
@@ -156,19 +155,18 @@ func TestAddressChangeAtScale(t *testing.T) {
 					t.Fatalf("set %s went generation %d -> %d", id, was, s.Generation)
 				}
 			}
-			if len(rep.Changed) != c.versions {
-				t.Fatalf("%d versions advanced, want %d", len(rep.Changed), c.versions)
+			if len(rep.Changed) != 0 || len(rep.SetsChanged) != 1 {
+				t.Fatalf("%d desired revisions advanced and %d sets changed, want none and one", len(rep.Changed), len(rep.SetsChanged))
 			}
 		})
 	}
 }
 
-// BenchmarkRenderAddressChange measures render and plan compute on the
+// BenchmarkRenderAddressChange measures render compute on the
 // 5,000-workload, 301-ruleset estate for one api workload and one
 // monitoring workload changing address, through the engine (the
-// incremental render, its structural change, and the adapter's join and
-// plan of the workloads whose policy can have changed), beside the render
-// of everything with its plan over every workload for the same change.
+// incremental render and its structural change), beside the render of
+// everything for the same change.
 func BenchmarkRenderAddressChange(b *testing.B) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -196,19 +194,11 @@ func BenchmarkRenderAddressChange(b *testing.B) {
 		})
 		b.Run("whole-estate/"+c.name, func(b *testing.B) {
 			le := newLargeEstate(b)
-			previous := map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{}
-			for _, o := range compiler.Plan(previous, compiler.Render(le.in)) {
-				previous[o.ID] = o.Policy
-			}
 			i := c.pick(le)
 			b.ResetTimer()
 			for range b.N {
 				le.move(i)
-				for _, o := range compiler.Plan(previous, compiler.Render(le.in)) {
-					if o.Changed {
-						previous[o.ID] = o.Policy
-					}
-				}
+				_ = compiler.Render(le.in)
 			}
 		})
 	}

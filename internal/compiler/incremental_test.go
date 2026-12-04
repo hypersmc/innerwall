@@ -472,8 +472,9 @@ func equalPersisted(t *testing.T, got, want *compiler.Effective) {
 //     of everything (Render, the oracle);
 //   - generations and revisions advance exactly when the rules say;
 //   - writing only the rows the change names reproduces the result;
-//   - through the engine, each workload's persisted policy and version are
-//     what the whole-estate render and Plan would have persisted.
+//   - through the engine, the persisted structure is the same, and every
+//     workload's persisted desired state joined with its sets is the
+//     whole-estate render.
 func TestIncrementalEqualsFullDerivation(t *testing.T) {
 	ctx := context.Background()
 	for seed := range uint64(60) {
@@ -481,7 +482,6 @@ func TestIncrementalEqualsFullDerivation(t *testing.T) {
 		prev := compiler.NewEffective()
 		ms := newMemStore(e.in)
 		engine := &compiler.Engine{Store: ms, Log: quiet}
-		oracle := map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{}
 		for step := range 60 {
 			what := "initial build"
 			if step > 0 {
@@ -523,72 +523,17 @@ func TestIncrementalEqualsFullDerivation(t *testing.T) {
 			if _, err := engine.Render(ctx); err != nil {
 				fail("engine render: %v", err)
 			}
-			for _, o := range compiler.Plan(oracle, compiler.Render(e.in)) {
-				if o.Changed {
-					oracle[o.ID] = o.Policy
-				}
+			equalStructure(t, ms.effective, ch.Next)
+			full := compiler.Render(e.in)
+			joined := compiler.JoinAll(ms.effective)
+			if len(joined) != len(full) {
+				fail("persisted %d desired states, the whole-estate render %d", len(joined), len(full))
 			}
-			if len(ms.policies) != len(oracle) {
-				fail("persisted %d policies, the whole-estate render %d", len(ms.policies), len(oracle))
-			}
-			for id, want := range oracle {
-				got := ms.policies[id]
-				gb, _ := rendered.Marshal(got)
-				wb, _ := rendered.Marshal(want)
-				if got.GetVersion() != want.GetVersion() || string(gb) != string(wb) {
-					fail("policy of %s persisted at %d as %v, the whole-estate render at %d as %v", id, got.GetVersion(), got, want.GetVersion(), want)
+			for id, want := range full {
+				if got := joined[id]; !rendered.Equal(got, want) || got.GetMode() != want.GetMode() {
+					fail("persisted desired state of %s joins to %v, the whole-estate render %v", id, got, want)
 				}
 			}
 		}
-	}
-}
-
-// TestRenderRebuildsWithoutVersionChange: a control plane starting on a
-// database from the previous release has policies and no structure. Its
-// first render builds the structure whole and advances no version whose
-// joined output is unchanged.
-func TestRenderRebuildsWithoutVersionChange(t *testing.T) {
-	ctx := context.Background()
-	e := newEstate(7)
-	ms := newMemStore(e.in)
-	// The previous release persisted the whole-estate render.
-	for _, o := range compiler.Plan(nil, compiler.Render(e.in)) {
-		ms.policies[o.ID] = o.Policy
-	}
-	rep, err := (&compiler.Engine{Store: ms, Log: quiet}).Render(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rep.Changed) != 0 {
-		t.Fatalf("first render advanced %d versions", len(rep.Changed))
-	}
-	if ms.last == nil || len(ms.effective.Targets) != len(ms.policies) {
-		t.Fatalf("structure not built: %+v", ms.effective)
-	}
-	equalStructure(t, ms.effective, compiler.Derive(e.in))
-}
-
-// TestRenderRepairsMissingPolicy: an active workload with no persisted
-// policy gets one on the next render even when nothing changed.
-func TestRenderRepairsMissingPolicy(t *testing.T) {
-	ctx := context.Background()
-	e := newEstate(11)
-	ms := newMemStore(e.in)
-	engine := &compiler.Engine{Store: ms, Log: quiet}
-	if _, err := engine.Render(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var victim identity.WorkloadID
-	for id := range ms.policies {
-		victim = id
-		break
-	}
-	delete(ms.policies, victim)
-	rep, err := engine.Render(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rep.Changed) != 1 || rep.Changed[0].ID != victim || ms.policies[victim].GetVersion() != 1 {
-		t.Fatalf("repair render = %+v", rep.Changed)
 	}
 }

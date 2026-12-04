@@ -113,8 +113,8 @@ func TestRetirementEndToEnd(t *testing.T) {
 	}
 	ruleID := rendered.RuleID(rs.Rules[0].ID.String(), innerwallv1.Protocol_PROTOCOL_TCP)
 
-	db.connect(0, facts("db-1", "10.0.0.10/24"))
-	web.connect(0, facts("web-1", "10.0.0.20/24"))
+	db.connect(facts("db-1", "10.0.0.10/24"))
+	web.connect(facts("web-1", "10.0.0.20/24"))
 	db.expectHelloAck()
 	web.expectHelloAck()
 	dbSnap := db.expectSnapshot()
@@ -126,10 +126,10 @@ func TestRetirementEndToEnd(t *testing.T) {
 		out := map[identity.WorkloadID]uint64{}
 		for _, a := range []*testAgent{db, web, other} {
 			p, err := st.GetWorkloadPolicy(ctx, a.id)
-			if err != nil || p == nil {
-				t.Fatalf("policy of %s = %v err = %v", a.id, p, err)
+			if err != nil {
+				t.Fatalf("policy of %s: %v", a.id, err)
 			}
-			out[a.id] = p.GetVersion()
+			out[a.id] = p.GetVersion() // zero once retired: no desired state
 		}
 		return out
 	}
@@ -147,8 +147,8 @@ func TestRetirementEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Rendered.Changed) != 1 || res.Rendered.Changed[0].ID != db.id {
-		t.Fatalf("render report = %+v, want db alone advanced", res.Rendered)
+	if len(res.Rendered.Changed) != 0 || len(res.Rendered.SetsChanged) != 1 {
+		t.Fatalf("render report = %+v, want one set changed and no desired revision advanced", res.Rendered)
 	}
 	// This replica held the stream, so the retirement says it ended here,
 	// whichever path ended it (#220). Retire writes the line before it
@@ -160,25 +160,22 @@ func TestRetirementEndToEnd(t *testing.T) {
 	// The live stream ends at once, with nothing said about why.
 	wantOpaqueRefusal(t, "the retired workload's live stream", streamEnded(t, web))
 
-	// db is pushed a delta removing web's address; other and the
-	// retired workload keep their versions.
-	delta := db.expectDelta()
-	if delta.GetFromVersion() != before[db.id] || delta.GetToVersion() != before[db.id]+1 {
-		t.Fatalf("delta = %v, want %d to %d", delta, before[db.id], before[db.id]+1)
+	// db is sent the set that held web's address, without it, and no new
+	// revision; other keeps its revision, and the retired workload has no
+	// desired state any more.
+	next := db.expectUpdate()
+	if kinds := pieceKinds(db.held.pieces); len(kinds) != 1 || (kinds[0] != "set" && kinds[0] != "set_change") {
+		t.Fatalf("pieces after retirement = %v, want one piece of the set", kinds)
 	}
-	next, err := rendered.Apply(dbSnap, delta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := next.GetInboundRules(); len(r) != 1 || len(r[0].GetPeerCidrs()) != 0 {
-		t.Fatalf("db policy after retirement = %v, want the rule with no peers", next)
+	if r := next.GetInboundRules(); next.GetVersion() != before[db.id] || len(r) != 1 || len(r[0].GetPeerCidrs()) != 0 {
+		t.Fatalf("db policy after retirement = %v, want the rule with no peers at revision %d", next, before[db.id])
 	}
 	after := versions()
-	if after[db.id] != before[db.id]+1 || after[other.id] != before[other.id] || after[web.id] != before[web.id] {
-		t.Fatalf("versions %v -> %v: want db alone advanced by one", before, after)
+	if after[db.id] != before[db.id] || after[other.id] != before[other.id] {
+		t.Fatalf("revisions %v -> %v: want none advanced", before, after)
 	}
-	if p, _ := st.GetWorkloadPolicy(ctx, web.id); !rendered.Equal(p, webPolicy) {
-		t.Fatalf("the retired workload's persisted policy changed: %v -> %v", webPolicy, p)
+	if p, _ := st.GetWorkloadPolicy(ctx, web.id); p != nil {
+		t.Fatalf("the retired workload still has desired state: %v (was %v)", p, webPolicy)
 	}
 
 	// Every door refuses the retired credential the same way.
@@ -274,7 +271,7 @@ func TestRetirementEndsAStreamHeldElsewhere(t *testing.T) {
 	// The directive reaches the replica holding the stream.
 	a := enrollAgent(t, writer, token, "h-1", "10.0.0.10/24")
 	a.h = holder
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	a.expectSnapshot()
 	waitFor(t, st, a.id, "pending", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_PENDING })
@@ -287,7 +284,7 @@ func TestRetirementEndsAStreamHeldElsewhere(t *testing.T) {
 	// heartbeat.
 	b := enrollAgent(t, writer, token, "h-2", "10.0.0.11/24")
 	b.h = deaf
-	b.connect(0, nil)
+	b.connect(nil)
 	b.expectHelloAck()
 	b.expectSnapshot()
 	waitFor(t, st, b.id, "pending", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_PENDING })
@@ -328,7 +325,7 @@ func TestReenrollingARetiredHostIsANewIdentity(t *testing.T) {
 	if w, err := st.LookupWorkload(ctx, again.id); err != nil || w.Retired() || w.Hostname != "web-1" {
 		t.Fatalf("new workload = %+v err = %v, want active", w, err)
 	}
-	again.connect(0, nil)
+	again.connect(nil)
 	again.expectHelloAck()
 	again.expectSnapshot()
 	again.disconnect()

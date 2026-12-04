@@ -9,16 +9,16 @@ option go_package = "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v
 //   1. The AUTHORED model (Ruleset, Rule, selectors): what operators write.
 //      Selectors express intent over labels and are evaluated only by the
 //      control plane.
-//   2. The RENDERED model (WorkloadPolicy, snapshots, deltas): what agents
-//      receive on the sync stream (ADR-0002). Fully resolved to concrete
-//      addresses, ports, and protocols.
+//   2. The RENDERED model: what the authored model resolves to, fully
+//      concrete in addresses, ports, and protocols. Agents receive it as
+//      segments and sets (desired.proto, ADR-0024); WorkloadPolicy below
+//      is the same resolution joined per workload, for the control plane's
+//      own reads.
 //
-// Agents never evaluate selectors. The control plane resolves intent to a
-// concrete per-workload artifact and ships that. This keeps agent behavior
-// deterministic and debuggable from the rendered artifact alone, and lets
-// selector semantics evolve without an agent upgrade. It also makes deltas
-// natural: the high-churn quantity is peer membership in a resolved rule,
-// which is exactly what PolicyDelta expresses.
+// Agents never evaluate selectors. The control plane resolves intent and
+// ships the result. This keeps agent behavior deterministic and debuggable
+// from what it was sent alone, and lets selector semantics evolve without
+// an agent upgrade.
 
 import "innerwall/v1/inventory.proto";
 
@@ -127,12 +127,19 @@ message Ruleset {
 // A single resolved inbound permission: concrete peers, one protocol, ports.
 // Its id carries the authored rule id for provenance — flow records and
 // diagnostics can point back to the intent that produced a given permission.
+//
+// Nothing on the wire carries it. The control plane uses it, inside
+// WorkloadPolicy, for the whole-estate render that is the oracle of the
+// incremental one, the dry run, the read model and the rendered-policy
+// read; agents receive the same permission as a SegmentRule that
+// references sets (ADR-0024 decisions 2, 15).
 message ResolvedRule {
   // The resolved rule's identity: the authored rule id, a slash, and the
   // protocol name in lower case, e.g. "<authored-rule-id>/tcp". An authored
   // rule that permits several protocols renders to one resolved rule per
-  // protocol, and deltas address each by this id, so the protocol is part
-  // of the identity. Provenance is the part before the slash (ADR-0018).
+  // protocol, so the protocol is part of the identity; a SegmentRule keeps
+  // the same spelling. Provenance is the part before the slash (ADR-0018,
+  // ADR-0024 decision 2).
   string rule_id = 1;
   // Concrete peer addresses: managed-workload addresses as host routes
   // (/32 or /128) plus any literal CIDRs from the authored rule.
@@ -141,9 +148,15 @@ message ResolvedRule {
   repeated PortRange ports = 4;
 }
 
-// The complete rendered policy for one workload at one version. Versions are
-// per-workload, monotonic, and opaque to everything except ordering. Small by
-// construction: a workload's rendered policy is its own inbound rules only.
+// One workload's resolved inbound rules, segments joined with the members of
+// the sets they reference, with its mode. Small by construction: a
+// workload's rendered policy is its own inbound rules only.
+//
+// Nothing on the wire carries it: agents receive segments, sets and desired
+// state (desired.proto). The control plane uses it for the whole-estate
+// render that is the oracle of the incremental render, the dry run, the read
+// model and the rendered-policy read, where version is the workload's
+// inbound desired revision (ADR-0024 decisions 10, 15, 16).
 message WorkloadPolicy {
   uint64 version = 1;
   EnforcementMode mode = 2;
@@ -152,42 +165,4 @@ message WorkloadPolicy {
   // Reserved for multi-region topology (ADR-0012).
   reserved 4;
   reserved "region_id";
-}
-
-// Full desired state. Sent on every new sync stream (see agent.proto) and as
-// the recovery path after a failed delta apply. Always replaces the agent's
-// entire policy state.
-message PolicySnapshot {
-  WorkloadPolicy policy = 1;
-}
-
-// An incremental change between two consecutive rendered versions. Only ever
-// valid within the live stream on which the base version was established:
-// from_version must equal the agent's currently applied version or the delta
-// must be discarded and a snapshot requested.
-message PolicyDelta {
-  uint64 from_version = 1;
-  uint64 to_version = 2;
-  repeated DeltaChange changes = 3;
-}
-
-message DeltaChange {
-  oneof change {
-    // Add a new resolved rule, or replace an existing one wholesale.
-    ResolvedRule upsert_rule = 1;
-    // Remove a resolved rule by its id (see ResolvedRule.rule_id).
-    string remove_rule_id = 2;
-    // Add peers to an existing resolved rule's peer set.
-    PeerChange add_peers = 3;
-    // Remove peers from an existing resolved rule's peer set.
-    PeerChange remove_peers = 4;
-    // Change the workload's enforcement mode.
-    EnforcementMode set_mode = 5;
-  }
-}
-
-message PeerChange {
-  // The resolved rule's id (see ResolvedRule.rule_id).
-  string rule_id = 1;
-  repeated string peer_cidrs = 2;
 }

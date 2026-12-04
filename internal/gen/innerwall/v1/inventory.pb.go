@@ -140,13 +140,15 @@ type SyncState int32
 
 const (
 	SyncState_SYNC_STATE_UNSPECIFIED SyncState = 0
-	// Applied policy version matches the latest rendered version.
+	// The kernel enforces the desired revision last sent, with every set at
+	// or above its floor (ADR-0024 decision 16).
 	SyncState_SYNC_STATE_SYNCED SyncState = 1
-	// A newer rendered version exists that the agent has not yet acknowledged.
+	// Something sent is not yet reported effective, or a direction waits
+	// for a set.
 	SyncState_SYNC_STATE_PENDING SyncState = 2
-	// The agent reported a failed apply, or synchronization or a policy update
-	// was refused (ADR-0024 decision 14); the agent remains on its last good
-	// version.
+	// The agent reported a direction not activated with a reason, an unknown
+	// state, or a refusal of synchronization or of desired state (ADR-0024
+	// decision 14); the agent keeps the effective state it has.
 	SyncState_SYNC_STATE_DEGRADED SyncState = 3
 	// No live sync stream for this workload.
 	SyncState_SYNC_STATE_OFFLINE SyncState = 4

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
 
@@ -34,18 +33,6 @@ func NewHost(rs ...*Reconciler) *Host {
 
 // Target returns the reconciler of target, or nil.
 func (h *Host) Target(target string) *Reconciler { return h.targets[target] }
-
-// Persisted reports whether any target has persisted desired state on
-// disk, which is what makes a start restore this path rather than the
-// per-workload policy path.
-func (h *Host) Persisted() bool {
-	for _, r := range h.order {
-		if r.Persisted() {
-			return true
-		}
-	}
-	return false
-}
 
 // Expected reports whether any target expects an owned table.
 func (h *Host) Expected() bool {
@@ -94,22 +81,6 @@ func (h *Host) Accept(u *innerwallv1.DesiredUpdate) (bool, error) {
 		return false, nil
 	}
 	return r.Accept(u)
-}
-
-// Takeover is Reconciler.Takeover for every target.
-func (h *Host) Takeover(from enforce.Writer) {
-	for _, r := range h.order {
-		r.Takeover(from)
-	}
-}
-
-// Release is Reconciler.Release for every target.
-func (h *Host) Release() error {
-	var errs []error
-	for _, r := range h.order {
-		errs = append(errs, r.Release())
-	}
-	return errors.Join(errs...)
 }
 
 // Converge converges target and returns its effective state.

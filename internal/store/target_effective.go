@@ -1,0 +1,163 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
+	"github.com/innerwall-dev/innerwall/internal/identity"
+	"github.com/innerwall-dev/innerwall/internal/registry"
+	"github.com/innerwall-dev/innerwall/internal/store/db"
+)
+
+// The reported effective state of each target (ADR-0024 decision 6),
+// stored as the agent sent it: scalar fields as columns, lists as JSON
+// arrays of the plain records below. Field names are fixed here, apart
+// from the Go names, so a rename never changes what is stored.
+
+type behindFloorJSON struct {
+	SetID string `json:"set_id"`
+	Floor uint64 `json:"floor"`
+	Held  uint64 `json:"held_generation"`
+}
+
+type installedSetJSON struct {
+	SetID      string `json:"set_id"`
+	Generation uint64 `json:"generation"`
+}
+
+type refusedChangeJSON struct {
+	SetID string `json:"set_id"`
+	From  uint64 `json:"from_generation"`
+	To    uint64 `json:"to_generation"`
+	Held  uint64 `json:"held_generation"`
+}
+
+type refusedJSON struct {
+	Revision uint64   `json:"revision"`
+	Features []string `json:"unknown_features"`
+	Reason   string   `json:"reason"`
+}
+
+// effectiveParams is the statement's arguments for one report, apart from
+// the workload, the stream and the instant.
+func effectiveParams(r registry.EffectiveReport) (db.RecordTargetEffectiveStateParams, error) {
+	e := r.Effective
+	in := e.GetInbound()
+	behind := make([]behindFloorJSON, 0, len(in.GetSetsBehindFloor()))
+	for _, b := range in.GetSetsBehindFloor() {
+		behind = append(behind, behindFloorJSON{SetID: b.GetSetId(), Floor: b.GetFloor(), Held: b.GetHeldGeneration()})
+	}
+	installed := make([]installedSetJSON, 0, len(e.GetInstalledSets()))
+	for _, s := range e.GetInstalledSets() {
+		installed = append(installed, installedSetJSON{SetID: s.GetSetId(), Generation: s.GetGeneration()})
+	}
+	refusedChanges := make([]refusedChangeJSON, 0, len(e.GetRefusedSetChanges()))
+	for _, c := range e.GetRefusedSetChanges() {
+		refusedChanges = append(refusedChanges, refusedChangeJSON{SetID: c.GetSetId(), From: c.GetFromGeneration(), To: c.GetToGeneration(), Held: c.GetHeldGeneration()})
+	}
+	p := db.RecordTargetEffectiveStateParams{
+		Target:                   e.GetTarget(),
+		InboundRevision:          int64(in.GetRevision()), //nolint:gosec // revisions are small
+		InboundMode:              int32(in.GetMode()),
+		InboundActivation:        int32(in.GetActivation()),
+		InboundReason:            in.GetReason(),
+		InboundDesiredRevision:   int64(in.GetDesiredRevision()), //nolint:gosec // revisions are small
+		InboundMissingSegmentIds: nonNil(in.GetMissingSegmentIds()),
+		SyncState:                int32(r.State),
+		SyncError:                r.Detail,
+		ApplyFailed:              r.ApplyFailed,
+		Committed:                r.Committed,
+		Incompatible:             r.IncompatibleFeatures != nil,
+		RefusedFeatures:          nonNil(r.IncompatibleFeatures),
+	}
+	if in.GetActivatedAt() != nil {
+		at := in.GetActivatedAt().AsTime()
+		p.InboundActivatedAt = &at
+	}
+	var err error
+	if p.InboundSetsBehindFloor, err = json.Marshal(behind); err != nil {
+		return p, fmt.Errorf("store: encoding sets behind floor: %w", err)
+	}
+	if p.InstalledSets, err = json.Marshal(installed); err != nil {
+		return p, fmt.Errorf("store: encoding installed sets: %w", err)
+	}
+	if p.RefusedSetChanges, err = json.Marshal(refusedChanges); err != nil {
+		return p, fmt.Errorf("store: encoding refused set changes: %w", err)
+	}
+	if f := e.GetRefused(); f != nil {
+		if p.Refused, err = json.Marshal(refusedJSON{Revision: f.GetRevision(), Features: nonNil(f.GetUnknownFeatures()), Reason: f.GetReason()}); err != nil {
+			return p, fmt.Errorf("store: encoding refusal: %w", err)
+		}
+	}
+	return p, nil
+}
+
+// StoredEffective is the effective state stored for one target: the
+// report as the agent sent it, the stream that reported it, and when.
+type StoredEffective struct {
+	Effective  *innerwallv1.EffectiveState
+	Stream     uuid.UUID
+	ReportedAt time.Time
+}
+
+// GetEffectiveState returns the effective state stored for one target of
+// a workload, or nil when none has been reported.
+func (s *Store) GetEffectiveState(ctx context.Context, id identity.WorkloadID, target string) (*StoredEffective, error) {
+	row, err := s.q.GetTargetEffectiveState(ctx, db.GetTargetEffectiveStateParams{WorkloadID: id.UUID(), Target: target})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: reading effective state: %w", err)
+	}
+	in := &innerwallv1.DirectionEffective{
+		Direction:         innerwallv1.Direction_DIRECTION_INBOUND,
+		Revision:          uint64(row.InboundRevision), //nolint:gosec // non-negative
+		Mode:              innerwallv1.EnforcementMode(row.InboundMode),
+		Activation:        innerwallv1.ActivationState(row.InboundActivation),
+		Reason:            row.InboundReason,
+		DesiredRevision:   uint64(row.InboundDesiredRevision), //nolint:gosec // non-negative
+		MissingSegmentIds: row.InboundMissingSegmentIds,
+	}
+	if row.InboundActivatedAt != nil {
+		in.ActivatedAt = timestamppb.New(*row.InboundActivatedAt)
+	}
+	var behind []behindFloorJSON
+	var installed []installedSetJSON
+	var refusedChanges []refusedChangeJSON
+	if err := json.Unmarshal(row.InboundSetsBehindFloor, &behind); err != nil {
+		return nil, fmt.Errorf("store: decoding sets behind floor: %w", err)
+	}
+	if err := json.Unmarshal(row.InstalledSets, &installed); err != nil {
+		return nil, fmt.Errorf("store: decoding installed sets: %w", err)
+	}
+	if err := json.Unmarshal(row.RefusedSetChanges, &refusedChanges); err != nil {
+		return nil, fmt.Errorf("store: decoding refused set changes: %w", err)
+	}
+	for _, b := range behind {
+		in.SetsBehindFloor = append(in.SetsBehindFloor, &innerwallv1.SetBehindFloor{SetId: b.SetID, Floor: b.Floor, HeldGeneration: b.Held})
+	}
+	e := &innerwallv1.EffectiveState{Target: row.Target, Inbound: in}
+	for _, i := range installed {
+		e.InstalledSets = append(e.InstalledSets, &innerwallv1.InstalledSet{SetId: i.SetID, Generation: i.Generation})
+	}
+	for _, c := range refusedChanges {
+		e.RefusedSetChanges = append(e.RefusedSetChanges, &innerwallv1.RefusedSetChange{SetId: c.SetID, FromGeneration: c.From, ToGeneration: c.To, HeldGeneration: c.Held})
+	}
+	if row.Refused != nil {
+		var f refusedJSON
+		if err := json.Unmarshal(row.Refused, &f); err != nil {
+			return nil, fmt.Errorf("store: decoding refusal: %w", err)
+		}
+		e.Refused = &innerwallv1.RefusedDesired{Revision: f.Revision, UnknownFeatures: f.Features, Reason: f.Reason}
+	}
+	return &StoredEffective{Effective: e, Stream: row.StreamID, ReportedAt: row.ReportedAt}, nil
+}

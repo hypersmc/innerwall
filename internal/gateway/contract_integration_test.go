@@ -36,7 +36,7 @@ func refusedBeforeAnything(t *testing.T, a *testAgent) error {
 
 // TestContractVersionMismatchRefusedExplicitly: an agent that announces no
 // contract version, or another one, is refused before anything is sent on
-// its stream: no HelloAck and no PolicyUpdate, a FailedPrecondition whose
+// its stream: no HelloAck and no DesiredUpdate, a FailedPrecondition whose
 // message names both versions, the refusal on the workload read with its
 // instant, and no snapshot recorded. A stream at the matching version is
 // served and resolves the refusal. A retired workload still meets the
@@ -57,7 +57,7 @@ func TestContractVersionMismatchRefusedExplicitly(t *testing.T) {
 		t.Run(fmt.Sprintf("announces %d", announced), func(t *testing.T) {
 			a := enrollAgent(t, h, token, fmt.Sprintf("h-%d", announced), "10.0.0.10/24")
 			before := time.Now()
-			a.connectAt(announced, 0, facts(a.id.String(), "10.0.0.10/24"))
+			a.connectAt(announced, facts(a.id.String(), "10.0.0.10/24"))
 			err := refusedBeforeAnything(t, a)
 			wantCode(t, err, codes.FailedPrecondition)
 			msg := status.Convert(err).Message()
@@ -83,7 +83,7 @@ func TestContractVersionMismatchRefusedExplicitly(t *testing.T) {
 
 			// The same agent at the matching version is served, and the
 			// stream's open resolves the refusal.
-			a.connect(0, nil)
+			a.connect(nil)
 			if ack := a.recv().GetHelloAck(); ack == nil || ack.GetContractVersion() != contract.Version {
 				t.Fatalf("HelloAck = %v, want contract version %d", ack, contract.Version)
 			}
@@ -101,7 +101,7 @@ func TestContractVersionMismatchRefusedExplicitly(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, announced := range []uint32{contract.Unannounced, contract.Version + 1, contract.Version} {
-			a.connectAt(announced, 0, nil)
+			a.connectAt(announced, nil)
 			wantOpaqueRefusal(t, fmt.Sprintf("a retired workload announcing %d", announced), refusedBeforeAnything(t, a))
 		}
 		w, err := st.LookupWorkload(ctx, a.id)
@@ -114,13 +114,13 @@ func TestContractVersionMismatchRefusedExplicitly(t *testing.T) {
 	})
 }
 
-// TestIncompatibleAckRecordedWithoutResend: an INCOMPATIBLE ack records the
-// refusal with the unknown feature names, distinct from a failed apply, and
-// is answered with nothing: no recovery snapshot, and no delta for a later
-// render of the workload on that stream, so nothing loops; a FAILED ack for
-// a delta pipelined behind it is not answered either. The stream's next
-// open sends the snapshot once, and an APPLIED ack resolves the refusal
-// (ADR-0024 decision 14).
+// TestIncompatibleAckRecordedWithoutResend: effective state refusing
+// desired state for unknown required features records the refusal with
+// the feature names, distinct from a failed apply, and is answered with
+// nothing: no snapshot, and nothing for a later render of the workload on
+// that stream, so nothing loops; the refusal repeated is not answered
+// either. The stream's next open sends the snapshot once, and effective
+// state without a refusal resolves it (ADR-0024 decisions 8, 14).
 func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 	st := storetest.Open(t)
 	h := newHarness(t, st)
@@ -131,12 +131,12 @@ func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := enrollAgent(t, h, token, "h", "10.0.0.10/24")
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	if snap := a.expectSnapshot(); snap.GetVersion() != 1 {
 		t.Fatalf("snapshot = %v", snap)
 	}
-	a.ack(1, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	a.applied()
 	waitFor(t, st, a.id, "synced at 1", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED })
 
 	setMode := func(mode innerwallv1.EnforcementMode) {
@@ -149,15 +149,15 @@ func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 		}
 	}
 	setMode(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)
-	if d := a.expectDelta(); d.GetToVersion() != 2 {
+	if d := a.expectUpdate(); d.GetVersion() != 2 {
 		t.Fatalf("delta = %v", d)
 	}
-	a.ack(2, innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE, "future-a,future-b")
+	a.refuse("future-a,future-b")
 	w := waitFor(t, st, a.id, "incompatible recorded", func(w *registry.Workload) bool { return w.Refusal != nil })
 	if r := w.Refusal; r.Kind != registry.RefusalIncompatible || !slices.Equal(r.Features, []string{"future-a", "future-b"}) || r.AgentContract != 0 || r.ControlPlaneContract != 0 {
 		t.Fatalf("refusal = %+v", r)
 	}
-	if w.SyncState != innerwallv1.SyncState_SYNC_STATE_DEGRADED || !strings.Contains(w.SyncError, "future-a, future-b") || w.LastApplyFailedAt != nil || w.AppliedVersion != 1 {
+	if w.SyncState != innerwallv1.SyncState_SYNC_STATE_DEGRADED || !strings.Contains(w.SyncError, "future-a, future-b") || w.LastApplyFailedAt != nil || w.EffectiveRevision != 1 {
 		t.Fatalf("workload = %+v, want degraded with the names, no apply failure, still on 1", w)
 	}
 	detail := w.SyncError
@@ -170,13 +170,13 @@ func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 		t.Fatalf("policy = %v err=%v, want version 3", p, err)
 	}
 	a.expectNothing(500 * time.Millisecond)
-	// A delta that was pipelined behind the refused update fails on an
-	// agent that kept its previous version; that is not answered or
-	// recorded over the refusal either.
-	a.ack(3, innerwallv1.AckStatus_ACK_STATUS_FAILED, "base version 1 does not match 2")
+	// The agent goes on reporting the refusal until it accepts desired
+	// state; a report repeating it is not answered, and is recorded as
+	// the refusal, never as a failed apply.
+	a.refuse("future-a,future-b")
 	a.expectNothing(500 * time.Millisecond)
 	if w, err := st.LookupWorkload(ctx, a.id); err != nil || w.SyncError != detail || w.LastApplyFailedAt != nil || w.Refusal == nil {
-		t.Fatalf("workload after a failed ack behind the refusal = %+v err=%v", w, err)
+		t.Fatalf("workload after the refusal repeated = %+v err=%v", w, err)
 	}
 
 	// The workload read shows it.
@@ -191,7 +191,7 @@ func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 	// The next stream is sent its snapshot once, at the current version.
 	a.disconnect()
 	waitFor(t, st, a.id, "offline", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_OFFLINE })
-	a.connect(1, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	if snap := a.expectSnapshot(); snap.GetVersion() != 3 {
 		t.Fatalf("snapshot on the next stream = %v", snap)
@@ -200,9 +200,9 @@ func TestIncompatibleAckRecordedWithoutResend(t *testing.T) {
 	if w, err := st.LookupWorkload(ctx, a.id); err != nil || w.Refusal == nil {
 		t.Fatalf("refusal resolved before an applied ack: %+v err=%v", w, err)
 	}
-	a.ack(3, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	a.applied()
 	waitFor(t, st, a.id, "synced at 3, refusal resolved", func(w *registry.Workload) bool {
-		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.AppliedVersion == 3 && w.Refusal == nil && w.SyncError == ""
+		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.EffectiveRevision == 3 && w.Refusal == nil && w.SyncError == ""
 	})
 	a.disconnect()
 }

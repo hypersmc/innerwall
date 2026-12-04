@@ -422,20 +422,21 @@ func withoutIDs(rules []*innerwallv1.ResolvedRule) []string {
 func TestSetLabels(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	dbVersion := f.version(t, f.db)
+	dbVersion, webVersion := f.version(t, f.db), f.version(t, f.web)
 	current := registry.LabelsVersion(f.store.Workload(f.web).Labels)
 	err := f.svc.SetLabels(ctx, f.web, []registry.Label{{Key: "role", Value: "db"}}, "stale")
 	var lv *registry.LabelsVersionError
 	if !errors.Is(err, registry.ErrLabelsChanged) || !errors.As(err, &lv) || lv.Current != current {
 		t.Fatalf("stale labels err = %v", err)
 	}
-	// Moving web-1 into the db scope renders: db-1's peers lose the web
-	// address and web-1 gains the ruleset.
+	// Moving web-1 into the db scope renders: db-1's peer set loses the
+	// web address, a change of membership that leaves db-1's desired
+	// revision alone, and web-1 gains the ruleset, which advances its own.
 	if err := f.svc.SetLabels(ctx, f.web, []registry.Label{{Key: "role", Value: "db"}}, current); err != nil {
 		t.Fatal(err)
 	}
-	if f.version(t, f.db) != dbVersion+1 {
-		t.Fatalf("db version %d, want %d", f.version(t, f.db), dbVersion+1)
+	if f.version(t, f.db) != dbVersion || f.version(t, f.web) != webVersion+1 {
+		t.Fatalf("db revision %d, web revision %d; want %d and %d", f.version(t, f.db), f.version(t, f.web), dbVersion, webVersion+1)
 	}
 	if got := f.store.Workload(f.web).Labels; len(got) != 1 || got[0].Value != "db" {
 		t.Fatalf("labels = %v", got)

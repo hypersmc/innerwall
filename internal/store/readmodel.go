@@ -76,7 +76,7 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 			ID: r.ID, RegionID: r.RegionID, ProvisioningTokenID: r.ProvisioningTokenID, Hostname: r.Hostname, EnrolledAt: r.EnrolledAt,
 			CredentialSerial: r.CredentialSerial, CredentialExpiresAt: r.CredentialExpiresAt, LastRenewedAt: r.LastRenewedAt,
 			Mode: r.Mode, Facts: r.Facts, AgentVersion: r.AgentVersion, AgentCapabilities: r.AgentCapabilities, LastSeenAt: r.LastSeenAt,
-			SyncState: r.SyncState, AppliedPolicyVersion: r.AppliedPolicyVersion, SyncError: r.SyncError, DroppedFlowRecords: r.DroppedFlowRecords,
+			SyncState: r.SyncState, EffectiveRevision: r.EffectiveRevision, SyncError: r.SyncError, DroppedFlowRecords: r.DroppedFlowRecords,
 			CredentialRenewalError: r.CredentialRenewalError, LastSnapshotSentAt: r.LastSnapshotSentAt,
 			LastAckedAt: r.LastAckedAt, LastApplyFailedAt: r.LastApplyFailedAt, SourceOverruns: r.SourceOverruns,
 			ClockSkewOffsetMs: r.ClockSkewOffsetMs, ClockSkewObservedAt: r.ClockSkewObservedAt, ClockSkewCurrent: r.ClockSkewCurrent,

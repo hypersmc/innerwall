@@ -20,7 +20,9 @@ func TestRetireEndpoint(t *testing.T) {
 	path := func(id string) string { return "/api/v1/workloads/" + id + "/retire" }
 
 	resp, body := s.call(t, http.MethodPost, path(s.web.String()), "", nil)
-	if resp.status != http.StatusOK || body["workload_id"] != s.web.String() || body["versions_advanced"] != float64(1) {
+	// Retiring web takes its addresses out of the set db-1's rule admits:
+	// a change of membership, which advances no desired revision.
+	if resp.status != http.StatusOK || body["workload_id"] != s.web.String() || body["versions_advanced"] != float64(0) {
 		t.Fatalf("retire web: %d %v", resp.status, body)
 	}
 	if v, present := body["silence_closed"]; !present || v != nil {

@@ -151,5 +151,5 @@ func (s *Server) reconcile(sess *session) {
 			s.log.Error("checking a live stream's workload for retirement", "workload_id", sess.id, "error", err)
 		}
 	}
-	s.pushLatest(sess)
+	s.syncTarget(sess)
 }

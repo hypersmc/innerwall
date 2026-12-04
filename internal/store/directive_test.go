@@ -114,12 +114,18 @@ func TestSnapshotInstantAndReconnectDirective(t *testing.T) {
 	if _, err := (&compiler.Engine{Store: s}).Render(ctx); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case c := <-announced2:
-		if c.ID != id || c.Version != 1 {
-			t.Fatalf("announcement = %+v", c)
+	for {
+		select {
+		case c := <-announced2:
+			if c.Kind == compiler.AnnounceSet {
+				continue
+			}
+			if c.Kind != compiler.AnnounceTarget || c.ID != id || c.Revision != 1 {
+				t.Fatalf("announcement = %+v", c)
+			}
+			return
+		case <-time.After(5 * time.Second):
+			t.Fatal("announcement after a skipped directive not delivered")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("announcement after a skipped directive not delivered")
 	}
 }

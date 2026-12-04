@@ -4,7 +4,7 @@ package nft_test
 
 // The network-namespace suite exercises enforcement against a real kernel:
 // a veth pair joins this process's namespace (the peer) to a fresh one
-// (the target), the target runs the agent's enforcement store, conntrack
+// (the target), the target runs the agent's reconciler, conntrack
 // source, and log source against real nftables, and the peer sends real
 // traffic. It needs root, nft, and nsenter, and is selected by the netns
 // build tag so the ordinary test job is unaffected; `make test-netns`
@@ -43,8 +43,8 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/agent/collect"
 	"github.com/innerwall-dev/innerwall/internal/agent/collect/conntrack"
 	"github.com/innerwall-dev/innerwall/internal/agent/collect/nflog"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
+	"github.com/innerwall-dev/innerwall/internal/agent/reconcile"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
 
@@ -319,7 +319,7 @@ func TestEnforcementInNamespace(t *testing.T) {
 	}
 	expectDial(t, peerIP, portDenied, refused)
 
-	// Restart re-applies from disk before anything else happens.
+	// Restart restores from disk before anything else happens.
 	restart := newChild(t, inNamespace(os.Args[0], "-test.run=^TestNetnsRole$", "-test.v"), "restart")
 	restart.wait()
 	if out := nftList(); !strings.Contains(out, "innerwall terminal enforced") {
@@ -328,18 +328,18 @@ func TestEnforcementInNamespace(t *testing.T) {
 	expectDial(t, peerIP, portDenied, timedOut)
 
 	// The kill switch removes the table and only the table; the persisted
-	// policy stays.
+	// desired state stays.
 	down := newChild(t, inNamespace(os.Args[0], "-test.run=^TestNetnsRole$", "-test.v"), "down")
 	down.wait()
 	if out := nftList(); !strings.Contains(out, "No such file or directory") && strings.Contains(out, "chain") {
 		t.Fatalf("table after teardown:\n%s", out)
 	}
 	expectDial(t, peerIP, portDenied, refused)
-	if _, err := os.Stat(enforce.PolicyPath(stateDir)); err != nil {
-		t.Fatalf("teardown removed the persisted policy: %v", err)
+	if _, err := os.Stat(reconcile.FilePath(stateDir, reconcile.HostTarget)); err != nil {
+		t.Fatalf("teardown removed the persisted desired state: %v", err)
 	}
 
-	// An apply after the kill switch builds the table whole again.
+	// A convergence after the kill switch builds the table whole again.
 	reinstall := newChild(t, inNamespace(os.Args[0], "-test.run=^TestNetnsRole$", "-test.v"), "reinstall")
 	reinstall.wait()
 	if out := nftList(); !strings.Contains(out, "innerwall terminal enforced") || !strings.Contains(out, nft.LayoutMarker) {
@@ -480,35 +480,38 @@ func TestNetnsRole(t *testing.T) {
 	case "untracked":
 		runUntracked(t)
 	case "restart":
-		s := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
-		if err := s.Load(); err != nil {
+		d := newAgentDriver(nil)
+		if err := d.rec.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if s.Current().GetVersion() != 7 || s.Mode() != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED {
-			t.Fatalf("loaded policy = %v", s.Current())
+		held := d.rec.Held()
+		if held == nil || held.Desired.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED || held.Active == nil || held.Active.Revision != held.Desired.Revision {
+			t.Fatalf("loaded desired state = %+v", held)
 		}
-		if err := s.Restore(context.Background()); err != nil {
-			t.Fatal(err)
+		if d.rec.LastApply() != nft.ApplyFull {
+			t.Fatalf("restore kind = %s", d.rec.LastApply())
 		}
-		if s.LastApply() != nft.ApplyFull {
-			t.Fatalf("restore kind = %s", s.LastApply())
+		if eff := d.rec.Effective(context.Background()); eff.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
+			t.Fatalf("effective state after the restore = %v", eff)
 		}
 	case "reinstall":
-		s := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
-		if err := s.Load(); err != nil {
+		// A running daemon after the kill switch: its next convergence
+		// builds the table whole again from the desired state it holds.
+		d := newAgentDriver(nil)
+		if _, err := d.rec.Load(); err != nil {
 			t.Fatal(err)
 		}
-		if present, err := s.TablePresent(context.Background()); err != nil || present {
-			t.Fatalf("table present before the apply = %v, %v", present, err)
+		if present, err := nft.TablePresent(context.Background(), nil, tableName); err != nil || present {
+			t.Fatalf("table present before the convergence = %v, %v", present, err)
 		}
-		if err := s.Apply(context.Background(), policyAt(8, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32")); err != nil {
-			t.Fatal(err)
+		if eff := d.rec.Converge(context.Background()); eff.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
+			t.Fatalf("effective state after the convergence = %v", eff)
 		}
-		if s.LastApply() != nft.ApplyFull {
-			t.Fatalf("apply after the kill switch = %s", s.LastApply())
+		if d.rec.LastApply() != nft.ApplyFull {
+			t.Fatalf("convergence after the kill switch = %s", d.rec.LastApply())
 		}
-		if present, err := s.TablePresent(context.Background()); err != nil || !present {
-			t.Fatalf("table present after the apply = %v, %v", present, err)
+		if present, err := nft.TablePresent(context.Background(), nil, tableName); err != nil || !present {
+			t.Fatalf("table present after the convergence = %v, %v", present, err)
 		}
 	case "inplace":
 		runInPlace(t)
@@ -523,14 +526,13 @@ func TestNetnsRole(t *testing.T) {
 	case "down":
 		// The presence read a heartbeat carries sees the table before the
 		// kill switch and its absence after (issue #64).
-		s := nft.New(nft.Config{StateDir: t.TempDir(), Table: tableName, NflogGroup: nflogGroup})
-		if present, err := s.TablePresent(context.Background()); err != nil || !present {
+		if present, err := nft.TablePresent(context.Background(), nil, tableName); err != nil || !present {
 			t.Fatalf("table present before teardown = %v, %v", present, err)
 		}
 		if err := nft.Teardown(context.Background(), nil, nft.Options{Table: tableName}); err != nil {
 			t.Fatal(err)
 		}
-		if present, err := s.TablePresent(context.Background()); err != nil || present {
+		if present, err := nft.TablePresent(context.Background(), nil, tableName); err != nil || present {
 			t.Fatalf("table present after teardown = %v, %v", present, err)
 		}
 	default:
@@ -633,6 +635,12 @@ func (r *rawMarks) noneWithout(t *testing.T, foreign uint32) {
 // device only.
 func liveMark(t *testing.T, src string) uint32 {
 	t.Helper()
+	return liveMarkOn(t, src, portAllowed)
+}
+
+// liveMarkOn is liveMark for a connection to port.
+func liveMarkOn(t *testing.T, src string, port uint16) uint32 {
+	t.Helper()
 	c, err := ct.Dial(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -646,7 +654,7 @@ func liveMark(t *testing.T, src string) uint32 {
 			t.Fatal(err)
 		}
 		for _, f := range flows {
-			if f.TupleOrig.IP.SourceAddress.Unmap() == want && f.TupleOrig.Proto.DestinationPort == portAllowed {
+			if f.TupleOrig.IP.SourceAddress.Unmap() == want && f.TupleOrig.Proto.DestinationPort == port {
 				return f.Mark
 			}
 		}
@@ -657,11 +665,8 @@ func liveMark(t *testing.T, src string) uint32 {
 	}
 }
 
-func policyAt(version uint64, mode innerwallv1.EnforcementMode, peers ...string) *innerwallv1.WorkloadPolicy {
-	return &innerwallv1.WorkloadPolicy{Version: version, Mode: mode, InboundRules: []*innerwallv1.ResolvedRule{
-		{RuleId: ruleA, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, PeerCidrs: peers, Ports: []*innerwallv1.PortRange{{Start: portAllowed, End: portAllowed}}},
-	}}
-}
+// ruleAFor is rule A admitting peers to the allowed port.
+func ruleAFor(peers ...string) wantRule { return tcpRule(ruleA, portAllowed, peers...) }
 
 func runTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -682,13 +687,14 @@ func runTarget(t *testing.T) {
 		t.Fatalf("installing the foreign table: %v", err)
 	}
 
-	// The agent side: the store over real nft, and the two sources. The
-	// classifier is wrapped to record every raw mark the kernel reports,
-	// so the test can see the foreign bits beside ours.
-	store := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
-	if err := store.Load(); err != nil {
+	// The agent side: the reconciler over real nft, and the two sources.
+	// The classifier is wrapped to record every raw mark the kernel
+	// reports, so the test can see the foreign bits beside ours.
+	agent := newAgentDriver(nil)
+	if _, err := agent.rec.Load(); err != nil {
 		t.Fatal(err)
 	}
+	store := agent.rec
 	obs := &observed{}
 	marks := &rawMarks{}
 	sources := collect.Sources{
@@ -708,7 +714,7 @@ func runTarget(t *testing.T) {
 	}
 
 	// Enforced: peer may reach the allowed port and nothing else.
-	if err := store.Apply(ctx, policyAt(1, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32")); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, ruleAFor(peerIP)); err != nil {
 		t.Fatal(err)
 	}
 	if store.LastApply() != nft.ApplyFull {
@@ -736,7 +742,7 @@ func runTarget(t *testing.T) {
 	}
 
 	// Membership: the second peer address joins rule A's host set; the chain is not touched.
-	if err := store.Apply(ctx, policyAt(2, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32", peer2IP+"/32")); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, ruleAFor(peerIP, peer2IP)); err != nil {
 		t.Fatal(err)
 	}
 	if store.LastApply() != nft.ApplyMembers {
@@ -750,8 +756,8 @@ func runTarget(t *testing.T) {
 
 	// Held connections: two peers join rule A and hold a connection open
 	// each, marked with rule A's value.
-	held := policyAt(3, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32", peer2IP+"/32", heldIP+"/32", heldRemovedIP+"/32")
-	if err := store.Apply(ctx, held); err != nil {
+	held := ruleAFor(peerIP, peer2IP, heldIP, heldRemovedIP)
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, held); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Println("READY hold")
@@ -768,10 +774,8 @@ func runTarget(t *testing.T) {
 	// A rule that sorts before rule A is added. Rule A keeps its value, and
 	// the held connection, marked under the earlier version, still names
 	// rule A, not the newcomer.
-	early := &innerwallv1.ResolvedRule{RuleId: ruleEarly, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, PeerCidrs: []string{"10.99.0.200/32"}, Ports: []*innerwallv1.PortRange{{Start: portDenied, End: portDenied}}}
-	renumbered := policyAt(4, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32", peer2IP+"/32", heldIP+"/32", heldRemovedIP+"/32")
-	renumbered.InboundRules = append(renumbered.InboundRules, early)
-	if err := store.Apply(ctx, renumbered); err != nil {
+	early := tcpRule(ruleEarly, portDenied, "10.99.0.200")
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, early, held); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := store.Mark(ruleEarly); m == markA {
@@ -782,8 +786,7 @@ func runTarget(t *testing.T) {
 	}
 	// Rule A is removed. The established connection survives, still
 	// marked, and names the removed rule A, never the rule left in place.
-	removed := &innerwallv1.WorkloadPolicy{Version: 5, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, InboundRules: []*innerwallv1.ResolvedRule{early}}
-	if err := store.Apply(ctx, removed); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, early); err != nil {
 		t.Fatal(err)
 	}
 	if d, id := store.Classify(liveMark(t, heldRemovedIP)); d != innerwallv1.PolicyDecision_POLICY_DECISION_ALLOWED || id != ruleA {
@@ -794,7 +797,7 @@ func runTarget(t *testing.T) {
 
 	// Simulation: everything passes; what enforcement would drop is
 	// reported as WOULD_BLOCK. Rule A returns on its own value.
-	if err := store.Apply(ctx, policyAt(6, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, peerIP+"/32", peer2IP+"/32")); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, ruleAFor(peerIP, peer2IP)); err != nil {
 		t.Fatal(err)
 	}
 	if store.LastApply() != nft.ApplyInPlace {
@@ -817,11 +820,11 @@ func runTarget(t *testing.T) {
 	if m, _ := store.Mark(ruleA); m != markA {
 		t.Fatalf("rule A returned on %#x, want its own %#x", m, markA)
 	}
-	if err := store.Apply(ctx, policyAt(7, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, peerIP+"/32", peer2IP+"/32")); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, ruleAFor(peerIP, peer2IP)); err != nil {
 		t.Fatal(err)
 	}
-	listing, err := store.List(ctx)
-	if err != nil || !strings.Contains(listing, "innerwall terminal enforced") || !strings.Contains(listing, nft.SetName(nft.AdapterSetID(ruleA, nft.ElementHosts), false)) {
+	listing, err := (nft.ExecRunner{}).List(ctx, tableName)
+	if err != nil || !strings.Contains(listing, "innerwall terminal enforced") || !strings.Contains(listing, peerSetName(ruleA)) {
 		t.Fatalf("listing = %v\n%s", err, listing)
 	}
 	fmt.Println("READY final")
@@ -845,12 +848,12 @@ func runUntracked(t *testing.T) {
 	if err := (nft.ExecRunner{}).Apply(ctx, notrackScript); err != nil {
 		t.Fatalf("installing the notrack table: %v", err)
 	}
-	store := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
-	if err := store.Load(); err != nil {
+	agent := newAgentDriver(nil)
+	if _, err := agent.rec.Load(); err != nil {
 		t.Fatal(err)
 	}
 	obs := &observed{}
-	go func() { _ = (&nflog.Source{Group: nflogGroup, Decide: store.TerminalDecision}).Run(ctx, obs.add) }()
+	go func() { _ = (&nflog.Source{Group: nflogGroup, Decide: agent.rec.TerminalDecision}).Run(ctx, obs.add) }()
 	time.Sleep(300 * time.Millisecond) // let the subscription register
 
 	icmpFrom := func(ip string, d innerwallv1.PolicyDecision) func(collect.Observation) bool {
@@ -858,13 +861,9 @@ func runUntracked(t *testing.T) {
 			return o.Src == netip.MustParseAddr(ip) && o.Protocol == innerwallv1.Protocol_PROTOCOL_ICMP && o.Decision == d
 		}
 	}
-	policy := func(version uint64, mode innerwallv1.EnforcementMode) *innerwallv1.WorkloadPolicy {
-		return &innerwallv1.WorkloadPolicy{Version: version, Mode: mode, InboundRules: []*innerwallv1.ResolvedRule{
-			{RuleId: "0191e5c0-0000-7000-8000-00000000000c/icmp", Protocol: innerwallv1.Protocol_PROTOCOL_ICMP, PeerCidrs: []string{peerIP + "/32"}},
-		}}
-	}
+	icmp := wantRule{id: "0191e5c0-0000-7000-8000-00000000000c/icmp", proto: innerwallv1.Protocol_PROTOCOL_ICMP, peers: []string{peerIP}}
 
-	if err := store.Apply(ctx, policy(1, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED)); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, icmp); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Println("READY enforced")
@@ -872,7 +871,7 @@ func runUntracked(t *testing.T) {
 	obs.waitFor(t, "the unlisted peer's untracked echo blocked", icmpFrom(peer2IP, innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED))
 	obs.none(t, "the admitted peer's untracked echo blocked", icmpFrom(peerIP, innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED))
 
-	if err := store.Apply(ctx, policy(2, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION)); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, icmp); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Println("READY simulation")
@@ -941,13 +940,11 @@ func runVisibility(t *testing.T) {
 
 	upTarget(t)
 
-	store := nft.New(nft.Config{StateDir: os.Getenv(envStateDir), Table: tableName, NflogGroup: nflogGroup})
-	if err := store.Load(); err != nil {
-		t.Fatal(err)
+	agent := newAgentDriver(nil)
+	if loaded, err := agent.rec.Load(); err != nil || loaded {
+		t.Fatalf("a fresh state directory loaded desired state: %v, %v", loaded, err)
 	}
-	if store.Current() != nil {
-		t.Fatalf("a fresh state directory loaded %v", store.Current())
-	}
+	store := agent.rec
 	buffer := collect.NewBuffer(0)
 	collector := &collect.Collector{
 		Source: collect.Sources{
@@ -964,17 +961,21 @@ func runVisibility(t *testing.T) {
 	// The first snapshot: visibility, carrying a rule that, enforced,
 	// would admit only the first peer to the allowed port. In visibility
 	// it renders nothing.
-	if err := store.Apply(ctx, policyAt(1, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY, peerIP+"/32")); err != nil {
+	if err := agent.apply(ctx, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY, ruleAFor(peerIP)); err != nil {
 		t.Fatal(err)
 	}
-	listing, err := store.List(ctx)
+	listing, err := (nft.ExecRunner{}).List(ctx, tableName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Beside the layout marker and the generation map, which is empty,
-	// the table is the observation chain and nothing else.
+	// Beside the layout marker, the generation map, which is empty, and
+	// the direction map, which records the activation, the table is the
+	// observation chain and nothing else.
 	_, chain, _ := strings.Cut(listing, "\tchain ")
-	if !strings.Contains(listing, nft.LayoutMarker) || !strings.Contains(listing, "map "+nft.GenerationMap+" {") || strings.Contains(listing, "elements") ||
+	_, gens, _ := strings.Cut(listing, "map "+nft.GenerationMap+" {")
+	gens, _, _ = strings.Cut(gens, "}")
+	if !strings.Contains(listing, nft.LayoutMarker) || !strings.Contains(listing, "map "+nft.GenerationMap+" {") || strings.Contains(gens, "elements") ||
+		!strings.Contains(listing, "map "+nft.DirectionMap+" {") ||
 		!strings.Contains(listing, "chain "+nft.ObserveChainName+" {") || !strings.Contains(chain, "ct state new") ||
 		strings.Count(listing, "chain ") != 1 || strings.Contains(listing, "set ") ||
 		strings.Contains(chain, "drop") || strings.Contains(chain, "log ") || strings.Contains(chain, "mark") {

@@ -115,7 +115,7 @@ func TestStreamOpenRecordsThePresentedCredential(t *testing.T) {
 	// last issued, and logs it.
 	first := leafOf(t, agent)
 	firstSerial := enroll.CredentialSerial(first)
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	w := waitFor(t, st, agent.id, "the presented credential", func(w *registry.Workload) bool { return w.PresentedCredential != nil })
@@ -157,7 +157,7 @@ func TestStreamOpenRecordsThePresentedCredential(t *testing.T) {
 	}
 
 	// The next stream presents the renewed credential.
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	w = waitFor(t, st, agent.id, "the renewed credential presented", func(w *registry.Workload) bool {

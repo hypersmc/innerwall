@@ -53,8 +53,8 @@ const (
 	// RefusalContractVersion names a stream refused for its contract
 	// version.
 	RefusalContractVersion = "contract-version"
-	// RefusalIncompatiblePolicy names a policy update the agent refused
-	// as incompatible.
+	// RefusalIncompatiblePolicy names a desired state the agent refused
+	// as incompatible: it requires a feature the agent does not know.
 	RefusalIncompatiblePolicy = "incompatible-policy"
 )
 

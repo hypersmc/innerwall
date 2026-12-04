@@ -77,7 +77,7 @@ type quietRegistry struct {
 	marked chan struct{}
 }
 
-func (quietRegistry) RecordAgent(context.Context, identity.WorkloadID, registry.AgentInfo, uint64, *registry.PresentedCredential, time.Time) error {
+func (quietRegistry) RecordAgent(context.Context, identity.WorkloadID, registry.AgentInfo, *registry.PresentedCredential, time.Time) error {
 	return nil
 }
 
@@ -97,10 +97,15 @@ func (r quietRegistry) MarkStreamOffline(context.Context, identity.WorkloadID, u
 	return true, nil
 }
 
+// onePolicy holds one empty desired state for every workload.
 type onePolicy struct{}
 
-func (onePolicy) GetWorkloadPolicy(context.Context, identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
-	return &innerwallv1.WorkloadPolicy{Version: 1}, nil
+func (onePolicy) GetTarget(context.Context, identity.WorkloadID) (*compiler.Target, error) {
+	return &compiler.Target{Desired: &compiler.Desired{Revision: 1, Barrier: map[string]uint64{}}}, nil
+}
+
+func (onePolicy) GetPeerSets(context.Context, []string) (map[string]*compiler.PeerSet, error) {
+	return map[string]*compiler.PeerSet{}, nil
 }
 
 func newStalledServer(t *testing.T) (*Server, *records, quietRegistry) {

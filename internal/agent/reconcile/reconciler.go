@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
@@ -22,14 +21,20 @@ import (
 type Config struct {
 	// Target is the target's id; HostTarget in this release.
 	Target string
-	// Runner reads and writes the target's owned table. In the agent it is
-	// an nft.GatedRunner holding enforce.WriterDesired.
+	// Runner reads and writes the target's owned table.
 	Runner nft.Runner
 	// File is where the target's desired state persists.
 	File File
-	// MarksPath is the target's mark allocation, shared with the
-	// per-workload policy path for the host so connections keep their
-	// attribution across the change of path (ADR-0024 decision 17).
+	// Earlier is the policy file an agent of the earlier release persisted
+	// for the target, recognized and never read (ADR-0024 decision 17):
+	// while it is on disk and no desired state is, the target loads
+	// nothing, leaves the kernel as it is, so the earlier table keeps
+	// enforcing, and reports why; it is removed once a desired state has
+	// been activated. Empty for a target that has none.
+	Earlier string
+	// MarksPath is the target's mark allocation. The earlier release wrote
+	// the same allocation in the same format, so connections admitted
+	// before an upgrade keep their attribution (ADR-0024 decision 17).
 	MarksPath string
 	// Table and NflogGroup parameterize the rendering.
 	Table      string
@@ -45,7 +50,11 @@ type Config struct {
 	Sleep func(ctx context.Context, d time.Duration)
 	// Now is the clock that stamps activations; time.Now when nil.
 	Now func() time.Time
-	Log *slog.Logger
+	// OnApplied is called with the instant after every transaction the
+	// kernel accepted, which installed the owned table whatever the kernel
+	// held before. Nothing when nil.
+	OnApplied func(at time.Time)
+	Log       *slog.Logger
 }
 
 // Reconciler converges one target's owned table to the target's persisted
@@ -86,10 +95,11 @@ type Reconciler struct {
 	// says a later attempt may succeed.
 	failure   string
 	transient bool
-	// foreign says the kernel was last written by the per-workload
-	// policy path in this process, so the direction map, which that path
-	// never writes, does not describe what the kernel enforces.
-	foreign bool
+	// earlier says the earlier release's policy file was on disk at
+	// Load and has not yet been removed.
+	earlier bool
+	// kind is how the last successful attempt reached the kernel.
+	kind nft.ApplyKind
 	// last is the effective state last returned, without its refusals.
 	last *innerwallv1.EffectiveState
 }
@@ -129,13 +139,12 @@ func New(cfg Config) *Reconciler {
 // Target returns the target's id.
 func (r *Reconciler) Target() string { return r.cfg.Target }
 
-// Persisted reports whether a desired-state file is on disk for the
-// target, whatever it holds.
-func (r *Reconciler) Persisted() bool { return r.cfg.File.Exists() }
-
 // Expected reports whether an owned table is expected in the kernel: the
 // target holds desired state, or had a persisted file at start that could
-// not be loaded. A heartbeat reports a missing table as absent only then.
+// not be loaded, the earlier release's policy file included. A heartbeat
+// reports a missing table as absent only then, so a host rebooted between
+// an upgrade and its first synchronization reports enforcement absent
+// (ADR-0024 decisions 8, 17).
 func (r *Reconciler) Expected() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -165,11 +174,29 @@ func (r *Reconciler) Restore(ctx context.Context) error {
 // earlier one loads nothing, and neither does state naming a required
 // feature this agent does not know (ADR-0024 decisions 8, 14): the error
 // is returned, and effective state says UNKNOWN with the reason until a
-// snapshot arrives.
+// snapshot arrives. With no desired state on disk, the earlier release's
+// policy file is recognized and loads nothing the same way: the table the
+// earlier agent installed keeps enforcing until the first snapshot
+// rebuilds it (ADR-0024 decision 17).
 func (r *Reconciler) Load() (bool, error) {
 	r.loadMarks()
+	earlier := r.cfg.Earlier != "" && (File{Path: r.cfg.Earlier}).Exists()
+	r.mu.Lock()
+	r.earlier = earlier
+	r.mu.Unlock()
 	if !r.cfg.File.Exists() {
-		return false, nil
+		if !earlier {
+			return false, nil
+		}
+		_, err := File{Path: r.cfg.Earlier}.Load()
+		if err == nil || errors.Is(err, ErrNewerFormat) {
+			err = fmt.Errorf("%w: %s", ErrCorrupt, r.cfg.Earlier)
+		}
+		err = fmt.Errorf("the policy file of an earlier release is loaded by no agent of this one; the table it installed keeps enforcing until the first snapshot: %w", err)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.expected, r.loadErr = true, err
+		return false, err
 	}
 	h, err := r.cfg.File.Load()
 	r.mu.Lock()
@@ -215,32 +242,6 @@ func (r *Reconciler) BeginStream() {
 	r.refused = nil
 	r.refusedDesired = nil
 	r.last = nil
-}
-
-// Takeover is called when this path takes the kernel from the other one,
-// after a snapshot of this path was accepted: the allocation is read again
-// from disk, where the other path persisted every value it handed out,
-// and nothing this process installed earlier is trusted.
-func (r *Reconciler) Takeover(from enforce.Writer) {
-	r.loadMarks()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.prev = nil
-	r.foreign = from == enforce.WriterPolicy
-}
-
-// Release is called when the other path takes the kernel: the persisted
-// desired state is removed, so a restart restores the other path's state,
-// and nothing is held.
-func (r *Reconciler) Release() error {
-	r.mu.Lock()
-	r.held = nil
-	r.expected = false
-	r.loadErr = nil
-	r.prev = nil
-	r.failure, r.transient = "", false
-	r.mu.Unlock()
-	return r.cfg.File.Remove()
 }
 
 // Accept validates one piece of desired state and persists the state it
@@ -432,14 +433,14 @@ func (r *Reconciler) unknownFeatures(required []string) []string {
 }
 
 // errPermanent marks a convergence failure that retrying cannot cure: a
-// model the applier refuses, or a kernel this path does not hold.
+// model the applier refuses.
 type errPermanent struct{ error }
 
 func (e errPermanent) Unwrap() error { return e.error }
 
 func permanent(err error) bool {
 	var p errPermanent
-	return errors.As(err, &p) || errors.Is(err, enforce.ErrNotKernelWriter) || errors.Is(err, nft.ErrInvalidModel) ||
+	return errors.As(err, &p) || errors.Is(err, nft.ErrInvalidModel) ||
 		errors.Is(err, nft.ErrTooManyRules) || errors.Is(err, nft.ErrUnallocatedRule) || errors.Is(err, nft.ErrMarksExhausted)
 }
 
@@ -530,7 +531,7 @@ func withoutRefusals(e *innerwallv1.EffectiveState) *innerwallv1.EffectiveState 
 // the kernel holds is left as it is.
 func (r *Reconciler) attempt(ctx context.Context) error {
 	r.mu.Lock()
-	held, prev, alloc, foreign := r.held, r.prev, r.alloc.Clone(), r.foreign
+	held, prev, alloc := r.held, r.prev, r.alloc.Clone()
 	r.mu.Unlock()
 	if held == nil {
 		return nil
@@ -549,7 +550,7 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	target, activating := desired, len(missing) == 0 && len(behind) == 0
 	if !activating {
 		target = nil
-		if a := held.Active; a != nil && !foreign {
+		if a := held.Active; a != nil {
 			am, ab := held.waiting(a)
 			ab = slices.DeleteFunc(ab, func(b *innerwallv1.SetBehindFloor) bool { return b.GetHeldGeneration() > 0 })
 			if len(am) == 0 && len(ab) == 0 && (!inst.Present || (hasRec && rec.Revision == a.Revision)) {
@@ -577,8 +578,8 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	if err != nil {
 		return errPermanent{err}
 	}
-	if prev == nil && !foreign && hasRec && rec.Revision == target.Revision && rec.Mode == target.Mode {
-		// A start, or a takeover, onto a kernel whose direction map records
+	if prev == nil && hasRec && rec.Revision == target.Revision && rec.Mode == target.Mode {
+		// A start onto a kernel whose direction map records
 		// this very revision: the chain the kernel holds is this revision's,
 		// read back from the kernel, so it is not refilled. Sets are still
 		// compared by the generation the kernel records, and a set whose
@@ -605,10 +606,14 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 		if err := r.cfg.Runner.Apply(ctx, script); err != nil {
 			return err
 		}
+		if r.cfg.OnApplied != nil {
+			r.cfg.OnApplied(r.cfg.Now())
+		}
 	}
 	r.mu.Lock()
 	r.prev = model
-	r.foreign = false
+	r.kind = kind
+	removeEarlier := activating && r.earlier
 	becameActive := activating && (held.Active == nil || held.Active.Revision != desired.Revision || held.Active.Mode != desired.Mode)
 	var save *Held
 	if becameActive && r.held == held {
@@ -623,6 +628,19 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 		// desired revision in the kernel's direction map and knows anyway.
 		if err := r.cfg.File.Save(save); err != nil {
 			r.log.Warn("recording the activated revision on disk failed; the kernel records it", "error", err)
+		}
+	}
+	if removeEarlier {
+		// The earlier release's policy file goes only once a desired state
+		// is installed, so a crash before that still finds it and reports
+		// why nothing was loaded (ADR-0024 decision 17).
+		if err := (File{Path: r.cfg.Earlier}).Remove(); err != nil {
+			r.log.Warn("removing the earlier release's policy file failed; it is retried at the next activation", "error", err)
+		} else {
+			r.mu.Lock()
+			r.earlier = false
+			r.mu.Unlock()
+			r.log.Info("the earlier release's policy file is removed: a desired state is installed", "revision", target.Revision)
 		}
 	}
 	if kind != nft.ApplyUnchanged {
@@ -657,7 +675,7 @@ func (r *Reconciler) compose(ctx context.Context) *innerwallv1.EffectiveState {
 		eff.Refused = proto.Clone(r.refusedDesired).(*innerwallv1.RefusedDesired) //nolint:forcetypeassert // Clone returns its argument's type
 	}
 	if readErr == nil {
-		if rec, ok := installedRecord(inst); ok && !r.foreign {
+		if rec, ok := installedRecord(inst); ok {
 			in.Revision, in.Mode = rec.Revision, rec.Mode
 			in.ActivatedAt = timestamppb.New(rec.ActivatedAt)
 		}
@@ -731,8 +749,14 @@ func (r *Reconciler) keyNames() map[string]string {
 }
 
 // Classify maps a connection mark to the decision and rule that admitted
-// the connection, through the stable allocation, exactly as the
-// per-workload policy path does (nft.Store.Classify).
+// the connection, reading only the agent's region of the mark and
+// resolving it through the stable allocation, never through the installed
+// rules' order: a rule's value is ALLOWED by that rule, whichever revision
+// installed it, the earlier release's included; the would-block value is
+// WOULD_BLOCK; anything else was not evaluated (visibility mode, or a
+// connection older than any ruleset) and is OBSERVED. A connection whose
+// rule has since been removed is ALLOWED by the removed rule, named by its
+// own id: a freed value is not reused until the region is exhausted.
 func (r *Reconciler) Classify(mark uint32) (innerwallv1.PolicyDecision, string) {
 	index := nft.RuleIndex(mark)
 	if index == nft.WouldBlockIndex {
@@ -777,6 +801,26 @@ func (r *Reconciler) Held() *Held {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.held
+}
+
+// Mark returns the connection-mark value, in place, that the allocation
+// gives ruleID, for diagnostics and tests.
+func (r *Reconciler) Mark(ruleID string) (uint32, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	index, ok := r.alloc.Mark(ruleID)
+	if !ok {
+		return 0, false
+	}
+	return nft.RuleMark(index), true
+}
+
+// LastApply reports how the last successful convergence reached the
+// kernel; ApplyNone before one.
+func (r *Reconciler) LastApply() nft.ApplyKind {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.kind
 }
 
 // Model returns a copy of the model the last successful transaction of

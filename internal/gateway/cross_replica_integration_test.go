@@ -99,10 +99,10 @@ func TestOfflineMarkFromAnotherReplicaNeverOverwritesNewerStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	older := enrollAgent(t, a, token, "h-1", "10.0.0.10/24")
-	older.connect(0, nil)
+	older.connect(nil)
 	older.expectHelloAck()
-	snap := older.expectSnapshot()
-	older.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	older.expectSnapshot()
+	older.applied()
 	waitFor(t, st, older.id, "synced on replica A", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED
 	})
@@ -112,13 +112,13 @@ func TestOfflineMarkFromAnotherReplicaNeverOverwritesNewerStream(t *testing.T) {
 
 	newer := older.twin()
 	newer.h = b
-	newer.connect(snap.GetVersion(), nil)
+	newer.connect(nil)
 	newer.expectHelloAck()
-	snap = newer.expectSnapshot()
+	newer.expectSnapshot()
 	waitFor(t, st, newer.id, "pending on replica B", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_PENDING
 	})
-	newer.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	newer.applied()
 	waitFor(t, st, newer.id, "synced on replica B", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED
 	})
@@ -155,10 +155,10 @@ func TestOfflineMarkWithNoNewerStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	ag := enrollAgent(t, a, token, "h-1", "10.0.0.10/24")
-	ag.connect(0, nil)
+	ag.connect(nil)
 	ag.expectHelloAck()
-	snap := ag.expectSnapshot()
-	ag.ack(snap.GetVersion(), innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	ag.expectSnapshot()
+	ag.applied()
 	waitFor(t, st, ag.id, "synced", func(w *registry.Workload) bool {
 		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED
 	})

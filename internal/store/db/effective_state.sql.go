@@ -98,6 +98,48 @@ func (q *Queries) DeleteTargetDesiredState(ctx context.Context, arg DeleteTarget
 	return err
 }
 
+const getTargetDesiredState = `-- name: GetTargetDesiredState :one
+
+SELECT workload_id, direction, revision, segment_ids, mode, barrier, rendered_at
+FROM target_desired_states
+WHERE workload_id = $1 AND direction = $2
+`
+
+type GetTargetDesiredStateParams struct {
+	WorkloadID uuid.UUID
+	Direction  int32
+}
+
+type GetTargetDesiredStateRow struct {
+	WorkloadID uuid.UUID
+	Direction  int32
+	Revision   int64
+	SegmentIds []string
+	Mode       int32
+	Barrier    []byte
+	RenderedAt time.Time
+}
+
+// What a sync stream sends, read by the replica serving it: one
+// target's desired state, and the segments and sets it names, each read
+// by id. The desired state is read before the sets, so every set read
+// after it is at or above the floor its barrier names (generations only
+// advance).
+func (q *Queries) GetTargetDesiredState(ctx context.Context, arg GetTargetDesiredStateParams) (GetTargetDesiredStateRow, error) {
+	row := q.db.QueryRow(ctx, getTargetDesiredState, arg.WorkloadID, arg.Direction)
+	var i GetTargetDesiredStateRow
+	err := row.Scan(
+		&i.WorkloadID,
+		&i.Direction,
+		&i.Revision,
+		&i.SegmentIds,
+		&i.Mode,
+		&i.Barrier,
+		&i.RenderedAt,
+	)
+	return i, err
+}
+
 const insertLabelSelectorIndexEntry = `-- name: InsertLabelSelectorIndexEntry :exec
 INSERT INTO label_selector_index (key, value, selector_kind, selector_ref)
 VALUES ($1, $2, $3, $4)
@@ -213,6 +255,32 @@ func (q *Queries) ListPeerSetMembers(ctx context.Context) ([]PeerSetMember, erro
 	return items, nil
 }
 
+const listPeerSetMembersByID = `-- name: ListPeerSetMembersByID :many
+SELECT set_id, element FROM peer_set_members
+WHERE set_id = ANY($1::text[])
+ORDER BY set_id, element
+`
+
+func (q *Queries) ListPeerSetMembersByID(ctx context.Context, ids []string) ([]PeerSetMember, error) {
+	rows, err := q.db.Query(ctx, listPeerSetMembersByID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PeerSetMember{}
+	for rows.Next() {
+		var i PeerSetMember
+		if err := rows.Scan(&i.SetID, &i.Element); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPeerSets = `-- name: ListPeerSets :many
 
 SELECT id, kind, selector, address_group_id, prefixes, observer_domain, element_type, reach, generation
@@ -244,6 +312,55 @@ func (q *Queries) ListPeerSets(ctx context.Context) ([]ListPeerSetsRow, error) {
 	items := []ListPeerSetsRow{}
 	for rows.Next() {
 		var i ListPeerSetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Selector,
+			&i.AddressGroupID,
+			&i.Prefixes,
+			&i.ObserverDomain,
+			&i.ElementType,
+			&i.Reach,
+			&i.Generation,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPeerSetsByID = `-- name: ListPeerSetsByID :many
+SELECT id, kind, selector, address_group_id, prefixes, observer_domain, element_type, reach, generation
+FROM peer_sets
+WHERE id = ANY($1::text[])
+ORDER BY id
+`
+
+type ListPeerSetsByIDRow struct {
+	ID             string
+	Kind           int32
+	Selector       []byte
+	AddressGroupID *uuid.UUID
+	Prefixes       []string
+	ObserverDomain string
+	ElementType    int32
+	Reach          int32
+	Generation     int64
+}
+
+func (q *Queries) ListPeerSetsByID(ctx context.Context, ids []string) ([]ListPeerSetsByIDRow, error) {
+	rows, err := q.db.Query(ctx, listPeerSetsByID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPeerSetsByIDRow{}
+	for rows.Next() {
+		var i ListPeerSetsByIDRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Kind,
@@ -380,6 +497,37 @@ func (q *Queries) ListSegments(ctx context.Context) ([]ListSegmentsRow, error) {
 	return items, nil
 }
 
+const listSegmentsByID = `-- name: ListSegmentsByID :many
+SELECT id, content FROM segments
+WHERE id = ANY($1::text[])
+ORDER BY id
+`
+
+type ListSegmentsByIDRow struct {
+	ID      string
+	Content string
+}
+
+func (q *Queries) ListSegmentsByID(ctx context.Context, ids []string) ([]ListSegmentsByIDRow, error) {
+	rows, err := q.db.Query(ctx, listSegmentsByID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSegmentsByIDRow{}
+	for rows.Next() {
+		var i ListSegmentsByIDRow
+		if err := rows.Scan(&i.ID, &i.Content); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetDesiredStates = `-- name: ListTargetDesiredStates :many
 SELECT workload_id, direction, revision, segment_ids, mode, barrier
 FROM target_desired_states
@@ -412,71 +560,6 @@ func (q *Queries) ListTargetDesiredStates(ctx context.Context) ([]ListTargetDesi
 			&i.Mode,
 			&i.Barrier,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWorkloadPoliciesOf = `-- name: ListWorkloadPoliciesOf :many
-SELECT workload_id, version, policy, rendered_at FROM workload_policies
-WHERE workload_id = ANY($1::uuid[])
-ORDER BY workload_id
-`
-
-func (q *Queries) ListWorkloadPoliciesOf(ctx context.Context, ids []uuid.UUID) ([]WorkloadPolicy, error) {
-	rows, err := q.db.Query(ctx, listWorkloadPoliciesOf, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []WorkloadPolicy{}
-	for rows.Next() {
-		var i WorkloadPolicy
-		if err := rows.Scan(
-			&i.WorkloadID,
-			&i.Version,
-			&i.Policy,
-			&i.RenderedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWorkloadPolicyVersions = `-- name: ListWorkloadPolicyVersions :many
-
-SELECT workload_id, version FROM workload_policies
-ORDER BY workload_id
-`
-
-type ListWorkloadPolicyVersionsRow struct {
-	WorkloadID uuid.UUID
-	Version    int64
-}
-
-// The adapter's reads of the per-workload rendered policy: the version of
-// every persisted policy, and the policies of the workloads a render can
-// have changed.
-func (q *Queries) ListWorkloadPolicyVersions(ctx context.Context) ([]ListWorkloadPolicyVersionsRow, error) {
-	rows, err := q.db.Query(ctx, listWorkloadPolicyVersions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListWorkloadPolicyVersionsRow{}
-	for rows.Next() {
-		var i ListWorkloadPolicyVersionsRow
-		if err := rows.Scan(&i.WorkloadID, &i.Version); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -22,67 +22,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type AckStatus int32
-
-const (
-	AckStatus_ACK_STATUS_UNSPECIFIED AckStatus = 0
-	// The update was applied atomically to the host firewall.
-	AckStatus_ACK_STATUS_APPLIED AckStatus = 1
-	// The apply failed as a unit; the agent remains on its previous version.
-	// Partial application is not representable by design: a version number is
-	// only meaningful if it describes the complete installed state.
-	AckStatus_ACK_STATUS_FAILED AckStatus = 2
-	// The update names a required feature the agent does not know. Nothing was
-	// changed, durable or in the kernel; the agent remains on its previous
-	// version. Unlike FAILED this is permanent for the update, so the control
-	// plane does not answer it with a snapshot, which would be refused again
-	// (ADR-0024 decision 14).
-	AckStatus_ACK_STATUS_INCOMPATIBLE AckStatus = 3
-)
-
-// Enum value maps for AckStatus.
-var (
-	AckStatus_name = map[int32]string{
-		0: "ACK_STATUS_UNSPECIFIED",
-		1: "ACK_STATUS_APPLIED",
-		2: "ACK_STATUS_FAILED",
-		3: "ACK_STATUS_INCOMPATIBLE",
-	}
-	AckStatus_value = map[string]int32{
-		"ACK_STATUS_UNSPECIFIED":  0,
-		"ACK_STATUS_APPLIED":      1,
-		"ACK_STATUS_FAILED":       2,
-		"ACK_STATUS_INCOMPATIBLE": 3,
-	}
-)
-
-func (x AckStatus) Enum() *AckStatus {
-	p := new(AckStatus)
-	*p = x
-	return p
-}
-
-func (x AckStatus) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (AckStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_innerwall_v1_agent_proto_enumTypes[0].Descriptor()
-}
-
-func (AckStatus) Type() protoreflect.EnumType {
-	return &file_innerwall_v1_agent_proto_enumTypes[0]
-}
-
-func (x AckStatus) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use AckStatus.Descriptor instead.
-func (AckStatus) EnumDescriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{0}
-}
-
 // The owned table as a heartbeat found it in the kernel.
 type OwnedTableState int32
 
@@ -123,11 +62,11 @@ func (x OwnedTableState) String() string {
 }
 
 func (OwnedTableState) Descriptor() protoreflect.EnumDescriptor {
-	return file_innerwall_v1_agent_proto_enumTypes[1].Descriptor()
+	return file_innerwall_v1_agent_proto_enumTypes[0].Descriptor()
 }
 
 func (OwnedTableState) Type() protoreflect.EnumType {
-	return &file_innerwall_v1_agent_proto_enumTypes[1]
+	return &file_innerwall_v1_agent_proto_enumTypes[0]
 }
 
 func (x OwnedTableState) Number() protoreflect.EnumNumber {
@@ -136,7 +75,7 @@ func (x OwnedTableState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OwnedTableState.Descriptor instead.
 func (OwnedTableState) EnumDescriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{1}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{0}
 }
 
 type EvidenceGapKind int32
@@ -217,11 +156,11 @@ func (x EvidenceGapKind) String() string {
 }
 
 func (EvidenceGapKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_innerwall_v1_agent_proto_enumTypes[2].Descriptor()
+	return file_innerwall_v1_agent_proto_enumTypes[1].Descriptor()
 }
 
 func (EvidenceGapKind) Type() protoreflect.EnumType {
-	return &file_innerwall_v1_agent_proto_enumTypes[2]
+	return &file_innerwall_v1_agent_proto_enumTypes[1]
 }
 
 func (x EvidenceGapKind) Number() protoreflect.EnumNumber {
@@ -230,7 +169,7 @@ func (x EvidenceGapKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvidenceGapKind.Descriptor instead.
 func (EvidenceGapKind) EnumDescriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{2}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{1}
 }
 
 // The agent's flow sources.
@@ -269,11 +208,11 @@ func (x EvidenceSource) String() string {
 }
 
 func (EvidenceSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_innerwall_v1_agent_proto_enumTypes[3].Descriptor()
+	return file_innerwall_v1_agent_proto_enumTypes[2].Descriptor()
 }
 
 func (EvidenceSource) Type() protoreflect.EnumType {
-	return &file_innerwall_v1_agent_proto_enumTypes[3]
+	return &file_innerwall_v1_agent_proto_enumTypes[2]
 }
 
 func (x EvidenceSource) Number() protoreflect.EnumNumber {
@@ -282,7 +221,7 @@ func (x EvidenceSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvidenceSource.Descriptor instead.
 func (EvidenceSource) EnumDescriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{3}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 // The outcome the policy engine reached (or would have reached) for a flow.
@@ -331,11 +270,11 @@ func (x PolicyDecision) String() string {
 }
 
 func (PolicyDecision) Descriptor() protoreflect.EnumDescriptor {
-	return file_innerwall_v1_agent_proto_enumTypes[4].Descriptor()
+	return file_innerwall_v1_agent_proto_enumTypes[3].Descriptor()
 }
 
 func (PolicyDecision) Type() protoreflect.EnumType {
-	return &file_innerwall_v1_agent_proto_enumTypes[4]
+	return &file_innerwall_v1_agent_proto_enumTypes[3]
 }
 
 func (x PolicyDecision) Number() protoreflect.EnumNumber {
@@ -344,7 +283,7 @@ func (x PolicyDecision) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PolicyDecision.Descriptor instead.
 func (PolicyDecision) EnumDescriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{4}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{3}
 }
 
 type EnrollRequest struct {
@@ -592,7 +531,6 @@ type SyncRequest struct {
 	// Types that are valid to be assigned to Msg:
 	//
 	//	*SyncRequest_Hello
-	//	*SyncRequest_PolicyAck
 	//	*SyncRequest_Inventory
 	//	*SyncRequest_Heartbeat
 	//	*SyncRequest_EffectiveState
@@ -647,15 +585,6 @@ func (x *SyncRequest) GetHello() *Hello {
 	return nil
 }
 
-func (x *SyncRequest) GetPolicyAck() *PolicyAck {
-	if x != nil {
-		if x, ok := x.Msg.(*SyncRequest_PolicyAck); ok {
-			return x.PolicyAck
-		}
-	}
-	return nil
-}
-
 func (x *SyncRequest) GetInventory() *InventoryReport {
 	if x != nil {
 		if x, ok := x.Msg.(*SyncRequest_Inventory); ok {
@@ -691,10 +620,6 @@ type SyncRequest_Hello struct {
 	Hello *Hello `protobuf:"bytes,1,opt,name=hello,proto3,oneof"`
 }
 
-type SyncRequest_PolicyAck struct {
-	PolicyAck *PolicyAck `protobuf:"bytes,2,opt,name=policy_ack,json=policyAck,proto3,oneof"`
-}
-
 type SyncRequest_Inventory struct {
 	Inventory *InventoryReport `protobuf:"bytes,3,opt,name=inventory,proto3,oneof"`
 }
@@ -705,15 +630,12 @@ type SyncRequest_Heartbeat struct {
 
 type SyncRequest_EffectiveState struct {
 	// The effective state of one target, read back from the kernel: the
-	// acknowledgement of a stream that carries DesiredUpdate, sent after
-	// every convergence attempt and whenever the read-back changes. Never
-	// sent on a stream that carries PolicyUpdate (ADR-0024 decision 6).
+	// acknowledgement of desired state, sent after every convergence
+	// attempt and whenever the read-back changes (ADR-0024 decision 6).
 	EffectiveState *EffectiveState `protobuf:"bytes,5,opt,name=effective_state,json=effectiveState,proto3,oneof"`
 }
 
 func (*SyncRequest_Hello) isSyncRequest_Msg() {}
-
-func (*SyncRequest_PolicyAck) isSyncRequest_Msg() {}
 
 func (*SyncRequest_Inventory) isSyncRequest_Msg() {}
 
@@ -726,7 +648,6 @@ type SyncResponse struct {
 	// Types that are valid to be assigned to Msg:
 	//
 	//	*SyncResponse_HelloAck
-	//	*SyncResponse_PolicyUpdate
 	//	*SyncResponse_Directive
 	//	*SyncResponse_DesiredUpdate
 	Msg           isSyncResponse_Msg `protobuf_oneof:"msg"`
@@ -780,15 +701,6 @@ func (x *SyncResponse) GetHelloAck() *HelloAck {
 	return nil
 }
 
-func (x *SyncResponse) GetPolicyUpdate() *PolicyUpdate {
-	if x != nil {
-		if x, ok := x.Msg.(*SyncResponse_PolicyUpdate); ok {
-			return x.PolicyUpdate
-		}
-	}
-	return nil
-}
-
 func (x *SyncResponse) GetDirective() *Directive {
 	if x != nil {
 		if x, ok := x.Msg.(*SyncResponse_Directive); ok {
@@ -815,26 +727,18 @@ type SyncResponse_HelloAck struct {
 	HelloAck *HelloAck `protobuf:"bytes,1,opt,name=hello_ack,json=helloAck,proto3,oneof"`
 }
 
-type SyncResponse_PolicyUpdate struct {
-	PolicyUpdate *PolicyUpdate `protobuf:"bytes,2,opt,name=policy_update,json=policyUpdate,proto3,oneof"`
-}
-
 type SyncResponse_Directive struct {
 	Directive *Directive `protobuf:"bytes,3,opt,name=directive,proto3,oneof"`
 }
 
 type SyncResponse_DesiredUpdate struct {
 	// One piece of a target's desired state: segments, sets and the
-	// desired state of each direction (ADR-0024). A stream carries either
-	// PolicyUpdate or DesiredUpdate, decided by the first snapshot the
-	// control plane sends on it, and every stream that carries DesiredUpdate
-	// begins with a snapshot of each target.
+	// desired state of each direction (ADR-0024). Every stream begins with
+	// a snapshot of each target.
 	DesiredUpdate *DesiredUpdate `protobuf:"bytes,4,opt,name=desired_update,json=desiredUpdate,proto3,oneof"`
 }
 
 func (*SyncResponse_HelloAck) isSyncResponse_Msg() {}
-
-func (*SyncResponse_PolicyUpdate) isSyncResponse_Msg() {}
 
 func (*SyncResponse_Directive) isSyncResponse_Msg() {}
 
@@ -844,11 +748,7 @@ func (*SyncResponse_DesiredUpdate) isSyncResponse_Msg() {}
 type Hello struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Agent *AgentInfo             `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
-	// The policy version currently applied on the host; 0 if none. Informs
-	// server-side status only — the server always responds with a snapshot
-	// regardless of this value.
-	AppliedPolicyVersion uint64     `protobuf:"varint,2,opt,name=applied_policy_version,json=appliedPolicyVersion,proto3" json:"applied_policy_version,omitempty"`
-	Facts                *HostFacts `protobuf:"bytes,3,opt,name=facts,proto3" json:"facts,omitempty"`
+	Facts *HostFacts             `protobuf:"bytes,3,opt,name=facts,proto3" json:"facts,omitempty"`
 	// The wire contract version this agent speaks. Zero, which is what an
 	// agent that predates the field sends, is a version no release speaks.
 	// The control plane reads it before it sends any policy and refuses the
@@ -894,13 +794,6 @@ func (x *Hello) GetAgent() *AgentInfo {
 		return x.Agent
 	}
 	return nil
-}
-
-func (x *Hello) GetAppliedPolicyVersion() uint64 {
-	if x != nil {
-		return x.AppliedPolicyVersion
-	}
-	return 0
 }
 
 func (x *Hello) GetFacts() *HostFacts {
@@ -1044,165 +937,6 @@ func (x *SyncConfig) GetFlowBatchMaxRecords() uint32 {
 	return 0
 }
 
-type PolicyUpdate struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Update:
-	//
-	//	*PolicyUpdate_Snapshot
-	//	*PolicyUpdate_Delta
-	Update isPolicyUpdate_Update `protobuf_oneof:"update"`
-	// The features the policy this update produces depends on, by name. An
-	// agent that does not know every one refuses the update before it changes
-	// anything durable or in the kernel, keeps what it holds, and acknowledges
-	// INCOMPATIBLE (ADR-0024 decision 14). Empty means the policy depends on
-	// nothing beyond the contract version.
-	RequiredFeatures []string `protobuf:"bytes,3,rep,name=required_features,json=requiredFeatures,proto3" json:"required_features,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *PolicyUpdate) Reset() {
-	*x = PolicyUpdate{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PolicyUpdate) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PolicyUpdate) ProtoMessage() {}
-
-func (x *PolicyUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PolicyUpdate.ProtoReflect.Descriptor instead.
-func (*PolicyUpdate) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *PolicyUpdate) GetUpdate() isPolicyUpdate_Update {
-	if x != nil {
-		return x.Update
-	}
-	return nil
-}
-
-func (x *PolicyUpdate) GetSnapshot() *PolicySnapshot {
-	if x != nil {
-		if x, ok := x.Update.(*PolicyUpdate_Snapshot); ok {
-			return x.Snapshot
-		}
-	}
-	return nil
-}
-
-func (x *PolicyUpdate) GetDelta() *PolicyDelta {
-	if x != nil {
-		if x, ok := x.Update.(*PolicyUpdate_Delta); ok {
-			return x.Delta
-		}
-	}
-	return nil
-}
-
-func (x *PolicyUpdate) GetRequiredFeatures() []string {
-	if x != nil {
-		return x.RequiredFeatures
-	}
-	return nil
-}
-
-type isPolicyUpdate_Update interface {
-	isPolicyUpdate_Update()
-}
-
-type PolicyUpdate_Snapshot struct {
-	Snapshot *PolicySnapshot `protobuf:"bytes,1,opt,name=snapshot,proto3,oneof"`
-}
-
-type PolicyUpdate_Delta struct {
-	Delta *PolicyDelta `protobuf:"bytes,2,opt,name=delta,proto3,oneof"`
-}
-
-func (*PolicyUpdate_Snapshot) isPolicyUpdate_Update() {}
-
-func (*PolicyUpdate_Delta) isPolicyUpdate_Update() {}
-
-type PolicyAck struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The to-version of the update being acknowledged.
-	Version uint64    `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	Status  AckStatus `protobuf:"varint,2,opt,name=status,proto3,enum=innerwall.v1.AckStatus" json:"status,omitempty"`
-	// Populated when status is FAILED, with the reason. When status is
-	// INCOMPATIBLE it is the unknown feature names, comma-separated and
-	// nothing else.
-	ErrorDetail   string `protobuf:"bytes,3,opt,name=error_detail,json=errorDetail,proto3" json:"error_detail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PolicyAck) Reset() {
-	*x = PolicyAck{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PolicyAck) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PolicyAck) ProtoMessage() {}
-
-func (x *PolicyAck) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PolicyAck.ProtoReflect.Descriptor instead.
-func (*PolicyAck) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *PolicyAck) GetVersion() uint64 {
-	if x != nil {
-		return x.Version
-	}
-	return 0
-}
-
-func (x *PolicyAck) GetStatus() AckStatus {
-	if x != nil {
-		return x.Status
-	}
-	return AckStatus_ACK_STATUS_UNSPECIFIED
-}
-
-func (x *PolicyAck) GetErrorDetail() string {
-	if x != nil {
-		return x.ErrorDetail
-	}
-	return ""
-}
-
 // Periodic inventory refresh, agent -> server.
 type InventoryReport struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -1214,7 +948,7 @@ type InventoryReport struct {
 
 func (x *InventoryReport) Reset() {
 	*x = InventoryReport{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[11]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +960,7 @@ func (x *InventoryReport) String() string {
 func (*InventoryReport) ProtoMessage() {}
 
 func (x *InventoryReport) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[11]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +973,7 @@ func (x *InventoryReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryReport.ProtoReflect.Descriptor instead.
 func (*InventoryReport) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *InventoryReport) GetFacts() *HostFacts {
@@ -1289,7 +1023,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[12]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1301,7 +1035,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[12]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1314,7 +1048,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Heartbeat) GetUptimeSeconds() uint64 {
@@ -1367,7 +1101,7 @@ type Directive struct {
 
 func (x *Directive) Reset() {
 	*x = Directive{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[13]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1379,7 +1113,7 @@ func (x *Directive) String() string {
 func (*Directive) ProtoMessage() {}
 
 func (x *Directive) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[13]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1392,7 +1126,7 @@ func (x *Directive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Directive.ProtoReflect.Descriptor instead.
 func (*Directive) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Directive) GetDirective() isDirective_Directive {
@@ -1454,7 +1188,7 @@ type Reconnect struct {
 
 func (x *Reconnect) Reset() {
 	*x = Reconnect{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[14]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1466,7 +1200,7 @@ func (x *Reconnect) String() string {
 func (*Reconnect) ProtoMessage() {}
 
 func (x *Reconnect) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[14]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1479,7 +1213,7 @@ func (x *Reconnect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reconnect.ProtoReflect.Descriptor instead.
 func (*Reconnect) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 type Reenroll struct {
@@ -1490,7 +1224,7 @@ type Reenroll struct {
 
 func (x *Reenroll) Reset() {
 	*x = Reenroll{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[15]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1502,7 +1236,7 @@ func (x *Reenroll) String() string {
 func (*Reenroll) ProtoMessage() {}
 
 func (x *Reenroll) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[15]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1515,7 +1249,7 @@ func (x *Reenroll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reenroll.ProtoReflect.Descriptor instead.
 func (*Reenroll) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 // One aggregation window of flow records from one agent.
@@ -1545,7 +1279,7 @@ type ReportFlowsRequest struct {
 
 func (x *ReportFlowsRequest) Reset() {
 	*x = ReportFlowsRequest{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[16]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1557,7 +1291,7 @@ func (x *ReportFlowsRequest) String() string {
 func (*ReportFlowsRequest) ProtoMessage() {}
 
 func (x *ReportFlowsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[16]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1570,7 +1304,7 @@ func (x *ReportFlowsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportFlowsRequest.ProtoReflect.Descriptor instead.
 func (*ReportFlowsRequest) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ReportFlowsRequest) GetWindowStart() *timestamppb.Timestamp {
@@ -1631,7 +1365,7 @@ type EvidenceGap struct {
 
 func (x *EvidenceGap) Reset() {
 	*x = EvidenceGap{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[17]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1643,7 +1377,7 @@ func (x *EvidenceGap) String() string {
 func (*EvidenceGap) ProtoMessage() {}
 
 func (x *EvidenceGap) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[17]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1656,7 +1390,7 @@ func (x *EvidenceGap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvidenceGap.ProtoReflect.Descriptor instead.
 func (*EvidenceGap) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EvidenceGap) GetKind() EvidenceGapKind {
@@ -1704,7 +1438,7 @@ type ReportFlowsResponse struct {
 
 func (x *ReportFlowsResponse) Reset() {
 	*x = ReportFlowsResponse{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[18]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1716,7 +1450,7 @@ func (x *ReportFlowsResponse) String() string {
 func (*ReportFlowsResponse) ProtoMessage() {}
 
 func (x *ReportFlowsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[18]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1729,7 +1463,7 @@ func (x *ReportFlowsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportFlowsResponse.ProtoReflect.Descriptor instead.
 func (*ReportFlowsResponse) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReportFlowsResponse) GetAcceptedRecords() uint64 {
@@ -1776,7 +1510,7 @@ type FlowRecord struct {
 
 func (x *FlowRecord) Reset() {
 	*x = FlowRecord{}
-	mi := &file_innerwall_v1_agent_proto_msgTypes[19]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1788,7 +1522,7 @@ func (x *FlowRecord) String() string {
 func (*FlowRecord) ProtoMessage() {}
 
 func (x *FlowRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_agent_proto_msgTypes[19]
+	mi := &file_innerwall_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1801,7 +1535,7 @@ func (x *FlowRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowRecord.ProtoReflect.Descriptor instead.
 func (*FlowRecord) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_innerwall_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FlowRecord) GetSrcAddress() string {
@@ -1907,26 +1641,23 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"\acsr_pem\x18\x01 \x01(\fR\x06csrPem\"f\n" +
 	"\x17RenewCredentialResponse\x12'\n" +
 	"\x0fcertificate_pem\x18\x01 \x01(\fR\x0ecertificatePem\x12\"\n" +
-	"\rca_bundle_pem\x18\x02 \x01(\fR\vcaBundlePem\"\xbc\x02\n" +
+	"\rca_bundle_pem\x18\x02 \x01(\fR\vcaBundlePem\"\x94\x02\n" +
 	"\vSyncRequest\x12+\n" +
-	"\x05hello\x18\x01 \x01(\v2\x13.innerwall.v1.HelloH\x00R\x05hello\x128\n" +
-	"\n" +
-	"policy_ack\x18\x02 \x01(\v2\x17.innerwall.v1.PolicyAckH\x00R\tpolicyAck\x12=\n" +
+	"\x05hello\x18\x01 \x01(\v2\x13.innerwall.v1.HelloH\x00R\x05hello\x12=\n" +
 	"\tinventory\x18\x03 \x01(\v2\x1d.innerwall.v1.InventoryReportH\x00R\tinventory\x127\n" +
 	"\theartbeat\x18\x04 \x01(\v2\x17.innerwall.v1.HeartbeatH\x00R\theartbeat\x12G\n" +
 	"\x0feffective_state\x18\x05 \x01(\v2\x1c.innerwall.v1.EffectiveStateH\x00R\x0eeffectiveStateB\x05\n" +
-	"\x03msg\"\x8e\x02\n" +
+	"\x03msgJ\x04\b\x02\x10\x03R\n" +
+	"policy_ack\"\xe0\x01\n" +
 	"\fSyncResponse\x125\n" +
-	"\thello_ack\x18\x01 \x01(\v2\x16.innerwall.v1.HelloAckH\x00R\bhelloAck\x12A\n" +
-	"\rpolicy_update\x18\x02 \x01(\v2\x1a.innerwall.v1.PolicyUpdateH\x00R\fpolicyUpdate\x127\n" +
+	"\thello_ack\x18\x01 \x01(\v2\x16.innerwall.v1.HelloAckH\x00R\bhelloAck\x127\n" +
 	"\tdirective\x18\x03 \x01(\v2\x17.innerwall.v1.DirectiveH\x00R\tdirective\x12D\n" +
 	"\x0edesired_update\x18\x04 \x01(\v2\x1b.innerwall.v1.DesiredUpdateH\x00R\rdesiredUpdateB\x05\n" +
-	"\x03msg\"\xc6\x01\n" +
+	"\x03msgJ\x04\b\x02\x10\x03R\rpolicy_update\"\xae\x01\n" +
 	"\x05Hello\x12-\n" +
-	"\x05agent\x18\x01 \x01(\v2\x17.innerwall.v1.AgentInfoR\x05agent\x124\n" +
-	"\x16applied_policy_version\x18\x02 \x01(\x04R\x14appliedPolicyVersion\x12-\n" +
+	"\x05agent\x18\x01 \x01(\v2\x17.innerwall.v1.AgentInfoR\x05agent\x12-\n" +
 	"\x05facts\x18\x03 \x01(\v2\x17.innerwall.v1.HostFactsR\x05facts\x12)\n" +
-	"\x10contract_version\x18\x04 \x01(\rR\x0fcontractVersion\"g\n" +
+	"\x10contract_version\x18\x04 \x01(\rR\x0fcontractVersionJ\x04\b\x02\x10\x03R\x16applied_policy_version\"g\n" +
 	"\bHelloAck\x120\n" +
 	"\x06config\x18\x01 \x01(\v2\x18.innerwall.v1.SyncConfigR\x06config\x12)\n" +
 	"\x10contract_version\x18\x02 \x01(\rR\x0fcontractVersion\"\x91\x02\n" +
@@ -1935,16 +1666,7 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"\x1aheartbeat_interval_seconds\x18\x01 \x01(\rR\x18heartbeatIntervalSeconds\x12I\n" +
 	"!inventory_report_interval_seconds\x18\x02 \x01(\rR\x1einventoryReportIntervalSeconds\x12E\n" +
 	"\x1fflow_aggregation_window_seconds\x18\x03 \x01(\rR\x1cflowAggregationWindowSeconds\x123\n" +
-	"\x16flow_batch_max_records\x18\x04 \x01(\rR\x13flowBatchMaxRecords\"\xb4\x01\n" +
-	"\fPolicyUpdate\x12:\n" +
-	"\bsnapshot\x18\x01 \x01(\v2\x1c.innerwall.v1.PolicySnapshotH\x00R\bsnapshot\x121\n" +
-	"\x05delta\x18\x02 \x01(\v2\x19.innerwall.v1.PolicyDeltaH\x00R\x05delta\x12+\n" +
-	"\x11required_features\x18\x03 \x03(\tR\x10requiredFeaturesB\b\n" +
-	"\x06update\"y\n" +
-	"\tPolicyAck\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x04R\aversion\x12/\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x17.innerwall.v1.AckStatusR\x06status\x12!\n" +
-	"\ferror_detail\x18\x03 \x01(\tR\verrorDetail\"\x8f\x01\n" +
+	"\x16flow_batch_max_records\x18\x04 \x01(\rR\x13flowBatchMaxRecords\"\x8f\x01\n" +
 	"\x0fInventoryReport\x12-\n" +
 	"\x05facts\x18\x01 \x01(\v2\x17.innerwall.v1.HostFactsR\x05facts\x12M\n" +
 	"\x12listening_services\x18\x02 \x03(\v2\x1e.innerwall.v1.ListeningServiceR\x11listeningServices\"\x87\x02\n" +
@@ -1996,12 +1718,7 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"first_seen\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
 	"\tlast_seen\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12!\n" +
-	"\fprocess_name\x18\f \x01(\tR\vprocessName*s\n" +
-	"\tAckStatus\x12\x1a\n" +
-	"\x16ACK_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
-	"\x12ACK_STATUS_APPLIED\x10\x01\x12\x15\n" +
-	"\x11ACK_STATUS_FAILED\x10\x02\x12\x1b\n" +
-	"\x17ACK_STATUS_INCOMPATIBLE\x10\x03*q\n" +
+	"\fprocess_name\x18\f \x01(\tR\vprocessName*q\n" +
 	"\x0fOwnedTableState\x12!\n" +
 	"\x1dOWNED_TABLE_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OWNED_TABLE_STATE_PRESENT\x10\x01\x12\x1c\n" +
@@ -2045,96 +1762,86 @@ func file_innerwall_v1_agent_proto_rawDescGZIP() []byte {
 	return file_innerwall_v1_agent_proto_rawDescData
 }
 
-var file_innerwall_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_innerwall_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_innerwall_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_innerwall_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_innerwall_v1_agent_proto_goTypes = []any{
-	(AckStatus)(0),                  // 0: innerwall.v1.AckStatus
-	(OwnedTableState)(0),            // 1: innerwall.v1.OwnedTableState
-	(EvidenceGapKind)(0),            // 2: innerwall.v1.EvidenceGapKind
-	(EvidenceSource)(0),             // 3: innerwall.v1.EvidenceSource
-	(PolicyDecision)(0),             // 4: innerwall.v1.PolicyDecision
-	(*EnrollRequest)(nil),           // 5: innerwall.v1.EnrollRequest
-	(*EnrollResponse)(nil),          // 6: innerwall.v1.EnrollResponse
-	(*RenewCredentialRequest)(nil),  // 7: innerwall.v1.RenewCredentialRequest
-	(*RenewCredentialResponse)(nil), // 8: innerwall.v1.RenewCredentialResponse
-	(*SyncRequest)(nil),             // 9: innerwall.v1.SyncRequest
-	(*SyncResponse)(nil),            // 10: innerwall.v1.SyncResponse
-	(*Hello)(nil),                   // 11: innerwall.v1.Hello
-	(*HelloAck)(nil),                // 12: innerwall.v1.HelloAck
-	(*SyncConfig)(nil),              // 13: innerwall.v1.SyncConfig
-	(*PolicyUpdate)(nil),            // 14: innerwall.v1.PolicyUpdate
-	(*PolicyAck)(nil),               // 15: innerwall.v1.PolicyAck
-	(*InventoryReport)(nil),         // 16: innerwall.v1.InventoryReport
-	(*Heartbeat)(nil),               // 17: innerwall.v1.Heartbeat
-	(*Directive)(nil),               // 18: innerwall.v1.Directive
-	(*Reconnect)(nil),               // 19: innerwall.v1.Reconnect
-	(*Reenroll)(nil),                // 20: innerwall.v1.Reenroll
-	(*ReportFlowsRequest)(nil),      // 21: innerwall.v1.ReportFlowsRequest
-	(*EvidenceGap)(nil),             // 22: innerwall.v1.EvidenceGap
-	(*ReportFlowsResponse)(nil),     // 23: innerwall.v1.ReportFlowsResponse
-	(*FlowRecord)(nil),              // 24: innerwall.v1.FlowRecord
-	(*HostFacts)(nil),               // 25: innerwall.v1.HostFacts
-	(*Label)(nil),                   // 26: innerwall.v1.Label
-	(*EffectiveState)(nil),          // 27: innerwall.v1.EffectiveState
-	(*DesiredUpdate)(nil),           // 28: innerwall.v1.DesiredUpdate
-	(*AgentInfo)(nil),               // 29: innerwall.v1.AgentInfo
-	(*PolicySnapshot)(nil),          // 30: innerwall.v1.PolicySnapshot
-	(*PolicyDelta)(nil),             // 31: innerwall.v1.PolicyDelta
-	(*ListeningService)(nil),        // 32: innerwall.v1.ListeningService
-	(*timestamppb.Timestamp)(nil),   // 33: google.protobuf.Timestamp
-	(Protocol)(0),                   // 34: innerwall.v1.Protocol
-	(Direction)(0),                  // 35: innerwall.v1.Direction
+	(OwnedTableState)(0),            // 0: innerwall.v1.OwnedTableState
+	(EvidenceGapKind)(0),            // 1: innerwall.v1.EvidenceGapKind
+	(EvidenceSource)(0),             // 2: innerwall.v1.EvidenceSource
+	(PolicyDecision)(0),             // 3: innerwall.v1.PolicyDecision
+	(*EnrollRequest)(nil),           // 4: innerwall.v1.EnrollRequest
+	(*EnrollResponse)(nil),          // 5: innerwall.v1.EnrollResponse
+	(*RenewCredentialRequest)(nil),  // 6: innerwall.v1.RenewCredentialRequest
+	(*RenewCredentialResponse)(nil), // 7: innerwall.v1.RenewCredentialResponse
+	(*SyncRequest)(nil),             // 8: innerwall.v1.SyncRequest
+	(*SyncResponse)(nil),            // 9: innerwall.v1.SyncResponse
+	(*Hello)(nil),                   // 10: innerwall.v1.Hello
+	(*HelloAck)(nil),                // 11: innerwall.v1.HelloAck
+	(*SyncConfig)(nil),              // 12: innerwall.v1.SyncConfig
+	(*InventoryReport)(nil),         // 13: innerwall.v1.InventoryReport
+	(*Heartbeat)(nil),               // 14: innerwall.v1.Heartbeat
+	(*Directive)(nil),               // 15: innerwall.v1.Directive
+	(*Reconnect)(nil),               // 16: innerwall.v1.Reconnect
+	(*Reenroll)(nil),                // 17: innerwall.v1.Reenroll
+	(*ReportFlowsRequest)(nil),      // 18: innerwall.v1.ReportFlowsRequest
+	(*EvidenceGap)(nil),             // 19: innerwall.v1.EvidenceGap
+	(*ReportFlowsResponse)(nil),     // 20: innerwall.v1.ReportFlowsResponse
+	(*FlowRecord)(nil),              // 21: innerwall.v1.FlowRecord
+	(*HostFacts)(nil),               // 22: innerwall.v1.HostFacts
+	(*Label)(nil),                   // 23: innerwall.v1.Label
+	(*EffectiveState)(nil),          // 24: innerwall.v1.EffectiveState
+	(*DesiredUpdate)(nil),           // 25: innerwall.v1.DesiredUpdate
+	(*AgentInfo)(nil),               // 26: innerwall.v1.AgentInfo
+	(*ListeningService)(nil),        // 27: innerwall.v1.ListeningService
+	(*timestamppb.Timestamp)(nil),   // 28: google.protobuf.Timestamp
+	(Protocol)(0),                   // 29: innerwall.v1.Protocol
+	(Direction)(0),                  // 30: innerwall.v1.Direction
 }
 var file_innerwall_v1_agent_proto_depIdxs = []int32{
-	25, // 0: innerwall.v1.EnrollRequest.facts:type_name -> innerwall.v1.HostFacts
-	26, // 1: innerwall.v1.EnrollResponse.assigned_labels:type_name -> innerwall.v1.Label
-	11, // 2: innerwall.v1.SyncRequest.hello:type_name -> innerwall.v1.Hello
-	15, // 3: innerwall.v1.SyncRequest.policy_ack:type_name -> innerwall.v1.PolicyAck
-	16, // 4: innerwall.v1.SyncRequest.inventory:type_name -> innerwall.v1.InventoryReport
-	17, // 5: innerwall.v1.SyncRequest.heartbeat:type_name -> innerwall.v1.Heartbeat
-	27, // 6: innerwall.v1.SyncRequest.effective_state:type_name -> innerwall.v1.EffectiveState
-	12, // 7: innerwall.v1.SyncResponse.hello_ack:type_name -> innerwall.v1.HelloAck
-	14, // 8: innerwall.v1.SyncResponse.policy_update:type_name -> innerwall.v1.PolicyUpdate
-	18, // 9: innerwall.v1.SyncResponse.directive:type_name -> innerwall.v1.Directive
-	28, // 10: innerwall.v1.SyncResponse.desired_update:type_name -> innerwall.v1.DesiredUpdate
-	29, // 11: innerwall.v1.Hello.agent:type_name -> innerwall.v1.AgentInfo
-	25, // 12: innerwall.v1.Hello.facts:type_name -> innerwall.v1.HostFacts
-	13, // 13: innerwall.v1.HelloAck.config:type_name -> innerwall.v1.SyncConfig
-	30, // 14: innerwall.v1.PolicyUpdate.snapshot:type_name -> innerwall.v1.PolicySnapshot
-	31, // 15: innerwall.v1.PolicyUpdate.delta:type_name -> innerwall.v1.PolicyDelta
-	0,  // 16: innerwall.v1.PolicyAck.status:type_name -> innerwall.v1.AckStatus
-	25, // 17: innerwall.v1.InventoryReport.facts:type_name -> innerwall.v1.HostFacts
-	32, // 18: innerwall.v1.InventoryReport.listening_services:type_name -> innerwall.v1.ListeningService
-	1,  // 19: innerwall.v1.Heartbeat.owned_table:type_name -> innerwall.v1.OwnedTableState
-	19, // 20: innerwall.v1.Directive.reconnect:type_name -> innerwall.v1.Reconnect
-	20, // 21: innerwall.v1.Directive.reenroll:type_name -> innerwall.v1.Reenroll
-	33, // 22: innerwall.v1.ReportFlowsRequest.window_start:type_name -> google.protobuf.Timestamp
-	33, // 23: innerwall.v1.ReportFlowsRequest.window_end:type_name -> google.protobuf.Timestamp
-	24, // 24: innerwall.v1.ReportFlowsRequest.records:type_name -> innerwall.v1.FlowRecord
-	22, // 25: innerwall.v1.ReportFlowsRequest.gaps:type_name -> innerwall.v1.EvidenceGap
-	33, // 26: innerwall.v1.ReportFlowsRequest.sent_at:type_name -> google.protobuf.Timestamp
-	2,  // 27: innerwall.v1.EvidenceGap.kind:type_name -> innerwall.v1.EvidenceGapKind
-	3,  // 28: innerwall.v1.EvidenceGap.source:type_name -> innerwall.v1.EvidenceSource
-	33, // 29: innerwall.v1.EvidenceGap.from:type_name -> google.protobuf.Timestamp
-	33, // 30: innerwall.v1.EvidenceGap.to:type_name -> google.protobuf.Timestamp
-	34, // 31: innerwall.v1.FlowRecord.protocol:type_name -> innerwall.v1.Protocol
-	35, // 32: innerwall.v1.FlowRecord.direction:type_name -> innerwall.v1.Direction
-	4,  // 33: innerwall.v1.FlowRecord.decision:type_name -> innerwall.v1.PolicyDecision
-	33, // 34: innerwall.v1.FlowRecord.first_seen:type_name -> google.protobuf.Timestamp
-	33, // 35: innerwall.v1.FlowRecord.last_seen:type_name -> google.protobuf.Timestamp
-	5,  // 36: innerwall.v1.EnrollmentService.Enroll:input_type -> innerwall.v1.EnrollRequest
-	9,  // 37: innerwall.v1.AgentService.Sync:input_type -> innerwall.v1.SyncRequest
-	21, // 38: innerwall.v1.AgentService.ReportFlows:input_type -> innerwall.v1.ReportFlowsRequest
-	7,  // 39: innerwall.v1.AgentService.RenewCredential:input_type -> innerwall.v1.RenewCredentialRequest
-	6,  // 40: innerwall.v1.EnrollmentService.Enroll:output_type -> innerwall.v1.EnrollResponse
-	10, // 41: innerwall.v1.AgentService.Sync:output_type -> innerwall.v1.SyncResponse
-	23, // 42: innerwall.v1.AgentService.ReportFlows:output_type -> innerwall.v1.ReportFlowsResponse
-	8,  // 43: innerwall.v1.AgentService.RenewCredential:output_type -> innerwall.v1.RenewCredentialResponse
-	40, // [40:44] is the sub-list for method output_type
-	36, // [36:40] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	22, // 0: innerwall.v1.EnrollRequest.facts:type_name -> innerwall.v1.HostFacts
+	23, // 1: innerwall.v1.EnrollResponse.assigned_labels:type_name -> innerwall.v1.Label
+	10, // 2: innerwall.v1.SyncRequest.hello:type_name -> innerwall.v1.Hello
+	13, // 3: innerwall.v1.SyncRequest.inventory:type_name -> innerwall.v1.InventoryReport
+	14, // 4: innerwall.v1.SyncRequest.heartbeat:type_name -> innerwall.v1.Heartbeat
+	24, // 5: innerwall.v1.SyncRequest.effective_state:type_name -> innerwall.v1.EffectiveState
+	11, // 6: innerwall.v1.SyncResponse.hello_ack:type_name -> innerwall.v1.HelloAck
+	15, // 7: innerwall.v1.SyncResponse.directive:type_name -> innerwall.v1.Directive
+	25, // 8: innerwall.v1.SyncResponse.desired_update:type_name -> innerwall.v1.DesiredUpdate
+	26, // 9: innerwall.v1.Hello.agent:type_name -> innerwall.v1.AgentInfo
+	22, // 10: innerwall.v1.Hello.facts:type_name -> innerwall.v1.HostFacts
+	12, // 11: innerwall.v1.HelloAck.config:type_name -> innerwall.v1.SyncConfig
+	22, // 12: innerwall.v1.InventoryReport.facts:type_name -> innerwall.v1.HostFacts
+	27, // 13: innerwall.v1.InventoryReport.listening_services:type_name -> innerwall.v1.ListeningService
+	0,  // 14: innerwall.v1.Heartbeat.owned_table:type_name -> innerwall.v1.OwnedTableState
+	16, // 15: innerwall.v1.Directive.reconnect:type_name -> innerwall.v1.Reconnect
+	17, // 16: innerwall.v1.Directive.reenroll:type_name -> innerwall.v1.Reenroll
+	28, // 17: innerwall.v1.ReportFlowsRequest.window_start:type_name -> google.protobuf.Timestamp
+	28, // 18: innerwall.v1.ReportFlowsRequest.window_end:type_name -> google.protobuf.Timestamp
+	21, // 19: innerwall.v1.ReportFlowsRequest.records:type_name -> innerwall.v1.FlowRecord
+	19, // 20: innerwall.v1.ReportFlowsRequest.gaps:type_name -> innerwall.v1.EvidenceGap
+	28, // 21: innerwall.v1.ReportFlowsRequest.sent_at:type_name -> google.protobuf.Timestamp
+	1,  // 22: innerwall.v1.EvidenceGap.kind:type_name -> innerwall.v1.EvidenceGapKind
+	2,  // 23: innerwall.v1.EvidenceGap.source:type_name -> innerwall.v1.EvidenceSource
+	28, // 24: innerwall.v1.EvidenceGap.from:type_name -> google.protobuf.Timestamp
+	28, // 25: innerwall.v1.EvidenceGap.to:type_name -> google.protobuf.Timestamp
+	29, // 26: innerwall.v1.FlowRecord.protocol:type_name -> innerwall.v1.Protocol
+	30, // 27: innerwall.v1.FlowRecord.direction:type_name -> innerwall.v1.Direction
+	3,  // 28: innerwall.v1.FlowRecord.decision:type_name -> innerwall.v1.PolicyDecision
+	28, // 29: innerwall.v1.FlowRecord.first_seen:type_name -> google.protobuf.Timestamp
+	28, // 30: innerwall.v1.FlowRecord.last_seen:type_name -> google.protobuf.Timestamp
+	4,  // 31: innerwall.v1.EnrollmentService.Enroll:input_type -> innerwall.v1.EnrollRequest
+	8,  // 32: innerwall.v1.AgentService.Sync:input_type -> innerwall.v1.SyncRequest
+	18, // 33: innerwall.v1.AgentService.ReportFlows:input_type -> innerwall.v1.ReportFlowsRequest
+	6,  // 34: innerwall.v1.AgentService.RenewCredential:input_type -> innerwall.v1.RenewCredentialRequest
+	5,  // 35: innerwall.v1.EnrollmentService.Enroll:output_type -> innerwall.v1.EnrollResponse
+	9,  // 36: innerwall.v1.AgentService.Sync:output_type -> innerwall.v1.SyncResponse
+	20, // 37: innerwall.v1.AgentService.ReportFlows:output_type -> innerwall.v1.ReportFlowsResponse
+	7,  // 38: innerwall.v1.AgentService.RenewCredential:output_type -> innerwall.v1.RenewCredentialResponse
+	35, // [35:39] is the sub-list for method output_type
+	31, // [31:35] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_innerwall_v1_agent_proto_init() }
@@ -2147,33 +1854,27 @@ func file_innerwall_v1_agent_proto_init() {
 	file_innerwall_v1_policy_proto_init()
 	file_innerwall_v1_agent_proto_msgTypes[4].OneofWrappers = []any{
 		(*SyncRequest_Hello)(nil),
-		(*SyncRequest_PolicyAck)(nil),
 		(*SyncRequest_Inventory)(nil),
 		(*SyncRequest_Heartbeat)(nil),
 		(*SyncRequest_EffectiveState)(nil),
 	}
 	file_innerwall_v1_agent_proto_msgTypes[5].OneofWrappers = []any{
 		(*SyncResponse_HelloAck)(nil),
-		(*SyncResponse_PolicyUpdate)(nil),
 		(*SyncResponse_Directive)(nil),
 		(*SyncResponse_DesiredUpdate)(nil),
 	}
-	file_innerwall_v1_agent_proto_msgTypes[9].OneofWrappers = []any{
-		(*PolicyUpdate_Snapshot)(nil),
-		(*PolicyUpdate_Delta)(nil),
-	}
-	file_innerwall_v1_agent_proto_msgTypes[13].OneofWrappers = []any{
+	file_innerwall_v1_agent_proto_msgTypes[11].OneofWrappers = []any{
 		(*Directive_Reconnect)(nil),
 		(*Directive_Reenroll)(nil),
 	}
-	file_innerwall_v1_agent_proto_msgTypes[17].OneofWrappers = []any{}
+	file_innerwall_v1_agent_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_innerwall_v1_agent_proto_rawDesc), len(file_innerwall_v1_agent_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   20,
+			NumEnums:      4,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

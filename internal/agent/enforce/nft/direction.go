@@ -14,8 +14,7 @@ import (
 // instant of that activation (ADR-0024 decision 6). It is written in the
 // same transaction as the activation it describes, so after a crash the
 // agent reads what the kernel enforces from the kernel, never from its
-// memory of what it meant to do. Only the desired-state path writes it;
-// the per-workload policy path neither writes nor reads it.
+// memory of what it meant to do.
 
 // DirectionMap is the map in the owned table that records each direction's
 // activation. Its key is the direction's number (innerwallv1.Direction) as
@@ -106,9 +105,8 @@ func parseDirectionsJSON(out []byte) (map[uint32]DirectionRecord, error) {
 // PlanActivation is Plan for the desired-state path: the one transaction
 // that moves the kernel to desired and records rec as direction's entry
 // in the direction map, in that same transaction. The map is declared in
-// the transaction when the table lacks it (a table built whole, or one the
-// per-workload policy path built), which leaves every other object as it
-// was.
+// the transaction when the table lacks it, which leaves every other object
+// as it was.
 //
 // The entry is written when the kernel's differs in revision or mode, or
 // is absent; rec.ActivatedAt is the instant written, and an entry already

@@ -69,7 +69,7 @@ func workloadFromRow(row *db.Workload, labels []registry.Label, addrs []netip.Ad
 		EnrolledAt:             row.EnrolledAt,
 		LastSeenAt:             row.LastSeenAt,
 		SyncState:              innerwallv1.SyncState(row.SyncState),
-		AppliedVersion:         uint64(row.AppliedPolicyVersion), //nolint:gosec // non-negative by construction
+		EffectiveRevision:      uint64(row.EffectiveRevision), //nolint:gosec // non-negative by construction
 		SyncError:              row.SyncError,
 		DroppedFlowRecords:     uint64(row.DroppedFlowRecords), //nolint:gosec // non-negative by construction
 		SourceOverruns:         uint64(row.SourceOverruns),     //nolint:gosec // non-negative by construction
@@ -302,14 +302,14 @@ func sameAddresses(old []string, current []netip.Addr) bool {
 }
 
 // RecordAgent implements registry.Store.
-func (s *Store) RecordAgent(ctx context.Context, id identity.WorkloadID, agent registry.AgentInfo, appliedVersion uint64, presented *registry.PresentedCredential, now time.Time) error {
+func (s *Store) RecordAgent(ctx context.Context, id identity.WorkloadID, agent registry.AgentInfo, presented *registry.PresentedCredential, now time.Time) error {
 	caps := agent.Capabilities
 	if caps == nil {
 		caps = []string{}
 	}
 	params := db.RecordWorkloadAgentParams{
 		ID: id.UUID(), AgentVersion: agent.Version, AgentCapabilities: caps,
-		AppliedPolicyVersion: int64(appliedVersion), LastSeenAt: &now, //nolint:gosec // versions are small
+		LastSeenAt: &now,
 	}
 	if presented != nil {
 		params.PresentedSerial, params.PresentedExpiresAt = &presented.Serial, &presented.ExpiresAt
@@ -440,26 +440,51 @@ func (s *Store) MarkStreamOffline(ctx context.Context, id identity.WorkloadID, s
 	return false, nil
 }
 
-// RecordApplied implements registry.Store.
-func (s *Store) RecordApplied(ctx context.Context, id identity.WorkloadID, version uint64, state innerwallv1.SyncState, now time.Time) error {
-	n, err := s.q.RecordWorkloadApplied(ctx, db.RecordWorkloadAppliedParams{ID: id.UUID(), AppliedPolicyVersion: int64(version), SyncState: int32(state), LastSeenAt: &now}) //nolint:gosec // versions are small
+// MarkStreamPending implements registry.Store.
+func (s *Store) MarkStreamPending(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, _ time.Time) (bool, error) {
+	n, err := s.q.MarkWorkloadStreamPending(ctx, db.MarkWorkloadStreamPendingParams{
+		ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_PENDING), SyncStreamID: stream,
+	})
 	if err != nil {
-		return fmt.Errorf("store: recording applied version: %w", err)
+		return false, fmt.Errorf("store: marking stream pending: %w", err)
 	}
-	if n == 0 {
-		return absent(ctx, s.q, id)
+	if n > 0 {
+		return true, nil
 	}
-	return nil
+	return false, skipped(ctx, s.q, id)
 }
 
-// RecordApplyFailed implements registry.Store.
-func (s *Store) RecordApplyFailed(ctx context.Context, id identity.WorkloadID, detail string, now time.Time) error {
-	n, err := s.q.RecordWorkloadApplyFailed(ctx, db.RecordWorkloadApplyFailedParams{ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_DEGRADED), SyncError: detail, LastSeenAt: &now})
+// RecordEffective implements registry.Store.
+func (s *Store) RecordEffective(ctx context.Context, id identity.WorkloadID, stream uuid.UUID, r registry.EffectiveReport, now time.Time) (bool, error) {
+	p, err := effectiveParams(r)
 	if err != nil {
-		return fmt.Errorf("store: recording failed apply: %w", err)
+		return false, err
 	}
-	if n == 0 {
-		return absent(ctx, s.q, id)
+	p.ID, p.StreamID, p.ReportedAt = id.UUID(), stream, now
+	n, err := s.q.RecordTargetEffectiveState(ctx, p)
+	if err != nil {
+		return false, fmt.Errorf("store: recording effective state: %w", err)
+	}
+	if n > 0 {
+		return true, nil
+	}
+	return false, skipped(ctx, s.q, id)
+}
+
+// skipped says why a write to id conditioned on the record naming one
+// stream found no row: the workload is unknown (ErrWorkloadUnknown), it
+// is retired (*RetiredError), or neither, in which case the record names
+// another stream and the write was skipped (nil).
+func skipped(ctx context.Context, q *db.Queries, id identity.WorkloadID) error {
+	at, err := q.GetWorkloadRetiredAt(ctx, id.UUID())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return registry.ErrWorkloadUnknown
+	}
+	if err != nil {
+		return fmt.Errorf("store: looking up workload: %w", err)
+	}
+	if at != nil {
+		return &registry.RetiredError{ID: id, RetiredAt: *at}
 	}
 	return nil
 }
@@ -472,23 +497,6 @@ func (s *Store) RecordContractRefused(ctx context.Context, id identity.WorkloadI
 	})
 	if err != nil {
 		return fmt.Errorf("store: recording contract version refusal: %w", err)
-	}
-	if n == 0 {
-		return absent(ctx, s.q, id)
-	}
-	return nil
-}
-
-// RecordPolicyIncompatible implements registry.Store.
-func (s *Store) RecordPolicyIncompatible(ctx context.Context, id identity.WorkloadID, features []string, detail string, now time.Time) error {
-	if features == nil {
-		features = []string{}
-	}
-	n, err := s.q.RecordWorkloadPolicyIncompatible(ctx, db.RecordWorkloadPolicyIncompatibleParams{
-		ID: id.UUID(), SyncState: int32(innerwallv1.SyncState_SYNC_STATE_DEGRADED), SyncError: detail, RefusedAt: &now, Features: features,
-	})
-	if err != nil {
-		return fmt.Errorf("store: recording incompatible policy: %w", err)
 	}
 	if n == 0 {
 		return absent(ctx, s.q, id)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
@@ -198,8 +199,8 @@ func TestRenderResolvesSelectorsPeersAndServices(t *testing.T) {
 	// Output is deterministic across renders.
 	again := compiler.Render(&compiler.Inputs{Workloads: []registry.Workload{db, web1, web2, api, noaddr}, Rulesets: rulesets, Services: []policy.Service{pg}, AddressGroups: []policy.AddressGroup{corp}})
 	for id := range out {
-		a, _ := rendered.Marshal(out[id])
-		b, _ := rendered.Marshal(again[id])
+		a, _ := proto.MarshalOptions{Deterministic: true}.Marshal(out[id])
+		b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(again[id])
 		if string(a) != string(b) {
 			t.Fatalf("render of %v is not deterministic", id)
 		}
@@ -221,76 +222,6 @@ func TestRenderUsesAddressesCurrentAtRenderTime(t *testing.T) {
 	}
 	if p := second[db.ID].GetInboundRules()[0].GetPeerCidrs(); len(p) != 1 || p[0] != "10.0.0.99/32" {
 		t.Fatalf("second peers = %v", p)
-	}
-	// And the delta between the two is exactly a peer swap.
-	changes := rendered.Diff(first[db.ID], second[db.ID])
-	if len(changes) != 2 || changes[0].GetAddPeers() == nil || changes[1].GetRemovePeers() == nil {
-		t.Fatalf("delta = %v", changes)
-	}
-}
-
-func TestPlanBumpsVersionsOnlyOnChange(t *testing.T) {
-	a := wl(t, map[string]string{"role": "a"}, "10.0.0.1")
-	b := wl(t, map[string]string{"role": "b"}, "10.0.0.2")
-	c := wl(t, map[string]string{"role": "c"}, "10.0.0.3")
-	rule := func(peer string) policy.Rule {
-		return policy.Rule{ID: uuid.MustParse("33333333-3333-7333-8333-333333333333"), Direction: innerwallv1.Direction_DIRECTION_INBOUND, Enabled: true,
-			Peers:   []policy.Peer{{Kind: policy.PeerCIDR, CIDR: peer}},
-			Entries: []policy.ServiceEntry{{Protocol: tcp, Ports: []policy.PortRange{{Start: 22, End: 22}}}}}
-	}
-	in := &compiler.Inputs{Workloads: []registry.Workload{a, b, c}, Rulesets: []policy.Ruleset{
-		{ID: uuid.New(), Name: "a", Enabled: true, Scope: policy.Selector{"role": {"a"}}, Rules: []policy.Rule{rule("10.1.0.0/16")}},
-		{ID: uuid.New(), Name: "b", Enabled: true, Scope: policy.Selector{"role": {"b"}}, Rules: []policy.Rule{rule("10.2.0.0/16")}},
-	}}
-
-	// First render: nothing persisted, every workload gets version 1, even
-	// c whose policy is empty: a snapshot must exist for every workload
-	// from its first render on, so absence of a row counts as a change.
-	outcomes := compiler.Plan(nil, compiler.Render(in))
-	byID := map[identity.WorkloadID]compiler.Outcome{}
-	for _, o := range outcomes {
-		byID[o.ID] = o
-	}
-	for _, id := range []identity.WorkloadID{a.ID, b.ID, c.ID} {
-		if !byID[id].Changed || byID[id].Policy.GetVersion() != 1 {
-			t.Fatalf("first plan = %+v", outcomes)
-		}
-	}
-	if len(byID[c.ID].Changes) != 0 {
-		t.Fatalf("empty policy has changes: %+v", byID[c.ID])
-	}
-
-	// Persist what the first plan produced, re-render unchanged inputs:
-	// empty diffs everywhere, no version moves.
-	persisted := map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{}
-	for _, o := range outcomes {
-		if o.Changed {
-			persisted[o.ID] = o.Policy
-		}
-	}
-	for _, o := range compiler.Plan(persisted, compiler.Render(in)) {
-		if o.Changed || len(o.Changes) != 0 || o.Policy.GetVersion() != persisted[o.ID].GetVersion() {
-			t.Fatalf("re-render of unchanged inputs changed %v: %+v", o.ID, o)
-		}
-	}
-
-	// Change only b's rule: a keeps version 1, b moves to 2, c stays 1.
-	in.Rulesets[1].Rules[0] = rule("10.9.0.0/16")
-	for _, o := range compiler.Plan(persisted, compiler.Render(in)) {
-		switch o.ID {
-		case a.ID:
-			if o.Changed || o.Policy.GetVersion() != 1 {
-				t.Fatalf("a moved: %+v", o)
-			}
-		case b.ID:
-			if !o.Changed || o.Policy.GetVersion() != 2 || len(o.Changes) != 2 {
-				t.Fatalf("b = %+v", o)
-			}
-		case c.ID:
-			if o.Changed || o.Policy.GetVersion() != 1 {
-				t.Fatalf("c moved: %+v", o)
-			}
-		}
 	}
 }
 

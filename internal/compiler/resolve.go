@@ -278,8 +278,9 @@ func barrierOf(e *Effective, segments []string) map[string]uint64 {
 	return out
 }
 
-// joiner turns desired state back into the WorkloadPolicy agents receive
-// today, resolving each set reference to its members. Workloads that hold
+// joiner turns desired state into the WorkloadPolicy the dry run and the
+// rendered-policy read describe, resolving each set reference to its
+// members. Workloads that hold
 // the same segment share its joined rules within one call.
 type joiner struct {
 	e    *Effective
@@ -329,8 +330,8 @@ func (j *joiner) rules(segment string) []*innerwallv1.ResolvedRule {
 	return out
 }
 
-// memberPrefix writes a member as the prefix the current wire contract
-// carries: an address as its host route.
+// memberPrefix writes a member as the prefix a WorkloadPolicy carries: an
+// address as its host route.
 func memberPrefix(el ElementType, m string) string {
 	if el == ElementAddress {
 		if a, err := netip.ParseAddr(m); err == nil {
@@ -345,4 +346,45 @@ func memberPrefix(el ElementType, m string) string {
 // resolved to the set's members.
 func Join(e *Effective, d *Desired) *innerwallv1.WorkloadPolicy {
 	return rendered.Canonical(newJoiner(e).policy(d))
+}
+
+// Target is one target's desired state with every segment it names and
+// every set those segments reference: what a stream is sent at open, and
+// what the rendered-policy read resolves.
+type Target struct {
+	Desired  *Desired
+	Segments map[string]*Segment
+	Sets     map[string]*PeerSet
+}
+
+// SetsOf returns the ids of the sets the segments reference, sorted and
+// deduplicated.
+func SetsOf(segments map[string]*Segment) []string {
+	seen := map[string]struct{}{}
+	for _, seg := range segments {
+		for _, rule := range seg.Rules {
+			for _, sid := range rule.Sets {
+				seen[sid] = struct{}{}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for sid := range seen {
+		out = append(out, sid)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// JoinAll returns the WorkloadPolicy of every target in e, each at a
+// version equal to its desired revision.
+func JoinAll(e *Effective) map[identity.WorkloadID]*innerwallv1.WorkloadPolicy {
+	j := newJoiner(e)
+	out := make(map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, len(e.Targets))
+	for id, d := range e.Targets {
+		p := rendered.Canonical(j.policy(d))
+		p.Version = d.Revision
+		out[id] = p
+	}
+	return out
 }

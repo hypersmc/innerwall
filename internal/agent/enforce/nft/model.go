@@ -18,8 +18,8 @@ import (
 // element updates and nothing else, and lets the kernel record which
 // generation of each set it holds.
 //
-// Today the model is produced from the rendered WorkloadPolicy by the
-// Adapter; nothing in this file or in the renderer knows that.
+// The desired-state path (agent/reconcile) builds the model from segments
+// and sets; nothing in this file or in the renderer knows the wire.
 
 // ElementType says what a set's members are, which decides the kind of
 // kernel set that holds them.

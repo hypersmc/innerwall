@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
 	"github.com/innerwall-dev/innerwall/internal/ca/fileca"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
@@ -110,7 +109,7 @@ func TestServeShutdownMarksStreamsOffline(t *testing.T) {
 		daemon := agentsync.New(agentsync.Config{
 			Server:      gateway,
 			Holder:      holder,
-			Store:       &enforce.MemoryStore{},
+			Desired:     testDesiredPath(t),
 			Facts:       func() *innerwallv1.HostFacts { return facts },
 			BackoffBase: 50 * time.Millisecond,
 			BackoffCap:  250 * time.Millisecond,

@@ -1,18 +1,12 @@
-// Package enforce holds the agent's installed-policy boundary. PolicyStore
-// is what the sync loop installs each complete rendered policy into, as
-// one kernel transaction, so a host runs the state before it or the state
-// after it and never a mixture (ADR-0003). The production implementation
-// is the nftables backend in enforce/nft, which persists each policy
-// durably here (PolicyFile, WriteDurable) before it changes the owned
-// table in place, builds that table whole only when it is absent or of
-// another layout, and never touches state outside it (ADR-0020,
-// ADR-0024). MemoryStore is the in-memory implementation the sync loop's
-// tests run against. The local kill switch drops the owned table without
-// control-plane involvement (ADR-0011).
-//
-// The agent has a second path into the same table, the desired-state path
-// of agent/reconcile (ADR-0024). Gate decides which of the two writes the
-// kernel: exactly one holds it, and it changes hands only at a start, to
-// the path whose state is persisted, and when a full snapshot of the
-// other path is accepted.
+// Package enforce holds what the agent's enforcement shares below the
+// desired-state path of agent/reconcile: the durable write every piece of
+// persisted state goes through (WriteDurable: a temporary file synced,
+// renamed, the directory synced), and the presence check that every
+// heartbeat carries, which reads whether the owned table is in the kernel
+// and records the interval it was gone (Presence). The nftables backend in
+// enforce/nft changes the owned table in place, builds it whole only when
+// it is absent or of another layout, and never touches state outside it
+// (ADR-0003 as amended, ADR-0024). The local kill switch drops the owned
+// table without control-plane involvement and leaves the persisted desired
+// state in place (ADR-0011).
 package enforce

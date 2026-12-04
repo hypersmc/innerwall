@@ -98,7 +98,7 @@ func TestStreamAuthorizationEndsWithItsCredential(t *testing.T) {
 	// The agent stays on the old connection: directed at the lead, ended
 	// at the expiry.
 	notAfter := expiringAt(t, agent, time.Now().Add(6*time.Second))
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	expectReconnect(t, agent, "the lead before expiry")
@@ -121,7 +121,7 @@ func TestStreamAuthorizationEndsWithItsCredential(t *testing.T) {
 	if time.Until(notAfter) <= 0 {
 		notAfter = expiringAt(t, agent, time.Now().Add(expiryLead+time.Second))
 	}
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	wantExpiryEnd(t, "a stream opened within the lead", endedAtExpiry(t, agent), notAfter)
@@ -143,7 +143,7 @@ func TestStreamAuthorizationEndsWithItsCredential(t *testing.T) {
 	if err := agent.cred.ReplaceCertificate(res.CertificatePEM, res.BundlePEM); err != nil {
 		t.Fatal(err)
 	}
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	agent.disconnect()
@@ -151,13 +151,13 @@ func TestStreamAuthorizationEndsWithItsCredential(t *testing.T) {
 	// The seamless path: renewed when directed, redialed on the fresh
 	// credential before the old one expired, and served past it.
 	notAfter = expiringAt(t, agent, time.Now().Add(5*time.Second))
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	expectReconnect(t, agent, "the lead before expiry, with renewal to follow")
 	renewCredential(t, agent)
 	agent.disconnect()
-	agent.connect(0, f)
+	agent.connect(f)
 	agent.expectHelloAck()
 	agent.expectSnapshot()
 	if !time.Now().Before(notAfter) {
@@ -193,8 +193,8 @@ func TestExpiryAndRetirementEndStreamsDifferently(t *testing.T) {
 	retiring := enrollAgent(t, h, tok, "retire-1", "10.12.0.2/24")
 
 	notAfter := expiringAt(t, lapsing, time.Now().Add(4*time.Second))
-	lapsing.connect(0, facts("lapse-1", "10.12.0.1/24"))
-	retiring.connect(0, facts("retire-1", "10.12.0.2/24"))
+	lapsing.connect(facts("lapse-1", "10.12.0.1/24"))
+	retiring.connect(facts("retire-1", "10.12.0.2/24"))
 	for _, a := range []*testAgent{lapsing, retiring} {
 		a.expectHelloAck()
 		a.expectSnapshot()

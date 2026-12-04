@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
 	"github.com/innerwall-dev/innerwall/internal/rendered"
@@ -48,11 +50,11 @@ type WorkloadDiff struct {
 }
 
 // DryRun diffs the freshly rendered policies (current) against the
-// persisted ones (previous), classifying the wire contract's delta of
-// each workload, computed by the one shared implementation (ADR-0018),
-// into added, removed, and changed rules and a mode change. A rendered
-// rule counts as changed when the delta upserts it over an existing one
-// or adds or removes its peers. Workloads are reported in id order.
+// persisted ones (previous), each the target's segments joined with its
+// sets, and classifies the difference of each workload into added,
+// removed and changed rules and a mode change. A rule present on both
+// sides counts as changed when its protocol, ports or peers differ.
+// Workloads are reported in id order.
 func DryRun(previous, current map[identity.WorkloadID]*innerwallv1.WorkloadPolicy) []WorkloadDiff {
 	out := make([]WorkloadDiff, 0)
 	for id, cur := range current {
@@ -60,40 +62,28 @@ func DryRun(previous, current map[identity.WorkloadID]*innerwallv1.WorkloadPolic
 		if !ok {
 			prev = rendered.Empty()
 		}
-		changes := rendered.Diff(prev, cur)
-		if len(changes) == 0 {
-			continue
-		}
 		prev, cur = rendered.Canonical(prev), rendered.Canonical(cur)
 		before, after := indexRules(prev), indexRules(cur)
 		d := WorkloadDiff{ID: id, Version: prev.GetVersion(), Added: []*innerwallv1.ResolvedRule{}, Removed: []*innerwallv1.ResolvedRule{}, Changed: []RuleChange{}}
-		changed := map[string]bool{}
-		for _, ch := range changes {
-			switch c := ch.GetChange().(type) {
-			case *innerwallv1.DeltaChange_UpsertRule:
-				rid := c.UpsertRule.GetRuleId()
-				if _, existed := before[rid]; existed {
-					changed[rid] = true
-				} else {
-					d.Added = append(d.Added, after[rid])
-				}
-			case *innerwallv1.DeltaChange_RemoveRuleId:
-				d.Removed = append(d.Removed, before[c.RemoveRuleId])
-			case *innerwallv1.DeltaChange_AddPeers:
-				changed[c.AddPeers.GetRuleId()] = true
-			case *innerwallv1.DeltaChange_RemovePeers:
-				changed[c.RemovePeers.GetRuleId()] = true
-			case *innerwallv1.DeltaChange_SetMode:
-				d.Mode = &ModeChange{From: prev.GetMode(), To: c.SetMode}
+		if prev.GetMode() != cur.GetMode() {
+			d.Mode = &ModeChange{From: prev.GetMode(), To: cur.GetMode()}
+		}
+		for _, r := range cur.GetInboundRules() {
+			old, existed := before[r.GetRuleId()]
+			switch {
+			case !existed:
+				d.Added = append(d.Added, r)
+			case !proto.Equal(old, r):
+				d.Changed = append(d.Changed, RuleChange{Before: old, After: r})
 			}
 		}
-		ids := make([]string, 0, len(changed))
-		for rid := range changed {
-			ids = append(ids, rid)
+		for _, r := range prev.GetInboundRules() {
+			if _, kept := after[r.GetRuleId()]; !kept {
+				d.Removed = append(d.Removed, r)
+			}
 		}
-		sort.Strings(ids)
-		for _, rid := range ids {
-			d.Changed = append(d.Changed, RuleChange{Before: before[rid], After: after[rid]})
+		if d.Mode == nil && len(d.Added)+len(d.Removed)+len(d.Changed) == 0 {
+			continue
 		}
 		out = append(out, d)
 	}

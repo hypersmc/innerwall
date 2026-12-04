@@ -278,6 +278,25 @@ type TargetDesiredState struct {
 	RenderedAt time.Time
 }
 
+type TargetEffectiveState struct {
+	WorkloadID               uuid.UUID
+	Target                   string
+	RegionID                 string
+	StreamID                 uuid.UUID
+	ReportedAt               time.Time
+	InboundRevision          int64
+	InboundMode              int32
+	InboundActivation        int32
+	InboundReason            string
+	InboundActivatedAt       *time.Time
+	InboundDesiredRevision   int64
+	InboundSetsBehindFloor   []byte
+	InboundMissingSegmentIds []string
+	InstalledSets            []byte
+	RefusedSetChanges        []byte
+	Refused                  []byte
+}
+
 type Workload struct {
 	ID                              uuid.UUID
 	RegionID                        string
@@ -293,7 +312,7 @@ type Workload struct {
 	AgentCapabilities               []string
 	LastSeenAt                      *time.Time
 	SyncState                       int32
-	AppliedPolicyVersion            int64
+	EffectiveRevision               int64
 	SyncError                       string
 	DroppedFlowRecords              int64
 	CredentialRenewalError          string
@@ -339,11 +358,4 @@ type WorkloadListeningService struct {
 	Port        int32
 	ProcessName string
 	ProcessPath string
-}
-
-type WorkloadPolicy struct {
-	WorkloadID uuid.UUID
-	Version    int64
-	Policy     []byte
-	RenderedAt time.Time
 }

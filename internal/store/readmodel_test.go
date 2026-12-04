@@ -38,10 +38,10 @@ func TestWorkloadPage(t *testing.T) {
 	if page[0].SyncRank != 0 || page[1].SyncRank != 1 || page[2].SyncRank != 3 {
 		t.Fatalf("ranks = %d %d %d", page[0].SyncRank, page[1].SyncRank, page[2].SyncRank)
 	}
-	if page[2].LatestVersion == 0 || page[2].LatestRenderedAt == nil || page[2].AppliedVersion != page[2].LatestVersion {
-		t.Fatalf("web-1 versions = applied %d latest %d rendered %v", page[2].AppliedVersion, page[2].LatestVersion, page[2].LatestRenderedAt)
+	if page[2].LatestVersion == 0 || page[2].LatestRenderedAt == nil || page[2].EffectiveRevision != page[2].LatestVersion {
+		t.Fatalf("web-1 versions = applied %d latest %d rendered %v", page[2].EffectiveRevision, page[2].LatestVersion, page[2].LatestRenderedAt)
 	}
-	if page[0].LatestVersion != f.DBVersion || page[0].AppliedVersion != 0 || len(page[0].ListeningServices) != 1 || page[0].ListeningServices[0].Port != 5432 {
+	if page[0].LatestVersion != f.DBVersion || page[0].EffectiveRevision != 0 || len(page[0].ListeningServices) != 1 || page[0].ListeningServices[0].Port != 5432 {
 		t.Fatalf("db-1 record = %+v", page[0])
 	}
 	if len(page[0].Labels) != 2 || len(page[0].Addresses) != 1 || page[0].Addresses[0] != f.DBAddr {

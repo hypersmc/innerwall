@@ -14,7 +14,8 @@ option go_package = "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v
 //     credential, never from request payloads (ADR-0004).
 //
 // Policy distribution follows ADR-0002: the server streams desired state to
-// connected agents; agents acknowledge what they have applied.
+// connected agents; agents acknowledge with effective state read back from
+// the kernel (ADR-0024).
 
 import "google/protobuf/timestamp.proto";
 import "innerwall/v1/desired.proto";
@@ -28,22 +29,25 @@ service EnrollmentService {
 }
 
 service AgentService {
-  // The desired-state sync stream. Lifecycle:
-  //   1. Agent connects and sends Hello (agent info, host facts, last
-  //      applied policy version — 0 if none, contract version).
+  // The desired-state sync stream (ADR-0024). Lifecycle:
+  //   1. Agent connects and sends Hello (agent info, host facts, contract
+  //      version).
   //   2. Server checks the contract version and ends the stream with a
   //      refusal naming both versions when it is not its own. Otherwise it
   //      replies HelloAck (sync configuration, contract version), then
-  //      unconditionally sends a PolicySnapshot. Deltas are only ever sent within a live
-  //      stream, after the snapshot; reconnection always restarts from a
-  //      snapshot. This trades a few kilobytes on reconnect for the
-  //      elimination of cross-session divergence as a failure class.
-  //   3. Server pipelines PolicyUpdates without waiting for acks. The agent
-  //      applies updates strictly in order and acks each one. Apply is
-  //      atomic: on failure the agent remains on its last good version and
-  //      acks FAILED, and the server's recovery move is a fresh snapshot,
-  //      never a retried delta. An update naming a feature the agent does
-  //      not know is acked INCOMPATIBLE and answered with nothing.
+  //      unconditionally sends a DesiredUpdate snapshot of each target: its
+  //      desired state, every segment it names and every set those segments
+  //      reference. Nothing sent on an earlier stream counts as held;
+  //      reconnection always restarts from a snapshot. This trades a few
+  //      kilobytes on reconnect for the elimination of cross-session
+  //      divergence as a failure class.
+  //   3. Server pipelines incremental pieces (segments, sets, set changes,
+  //      desired states) without waiting. The agent persists each piece
+  //      before acting on it, converges the kernel to what it holds, and
+  //      answers with EffectiveState read back from the kernel. A refused
+  //      set change is answered with the set whole; a desired state naming a
+  //      feature the agent does not know is refused and answered with
+  //      nothing.
   // Low-volume control traffic only. Flow telemetry is deliberately a
   // separate RPC so that reporting volume can never head-of-line-block a
   // policy update.
@@ -106,40 +110,44 @@ message RenewCredentialResponse {
 // ---------------------------------------------------------------------------
 
 message SyncRequest {
+  // Removed with the per-workload policy acknowledgement (ADR-0024
+  // decision 15).
+  reserved 2;
+  reserved "policy_ack";
+
   oneof msg {
     Hello hello = 1;
-    PolicyAck policy_ack = 2;
     InventoryReport inventory = 3;
     Heartbeat heartbeat = 4;
     // The effective state of one target, read back from the kernel: the
-    // acknowledgement of a stream that carries DesiredUpdate, sent after
-    // every convergence attempt and whenever the read-back changes. Never
-    // sent on a stream that carries PolicyUpdate (ADR-0024 decision 6).
+    // acknowledgement of desired state, sent after every convergence
+    // attempt and whenever the read-back changes (ADR-0024 decision 6).
     EffectiveState effective_state = 5;
   }
 }
 
 message SyncResponse {
+  // Removed with the per-workload policy update (ADR-0024 decision 15).
+  reserved 2;
+  reserved "policy_update";
+
   oneof msg {
     HelloAck hello_ack = 1;
-    PolicyUpdate policy_update = 2;
     Directive directive = 3;
     // One piece of a target's desired state: segments, sets and the
-    // desired state of each direction (ADR-0024). A stream carries either
-    // PolicyUpdate or DesiredUpdate, decided by the first snapshot the
-    // control plane sends on it, and every stream that carries DesiredUpdate
-    // begins with a snapshot of each target.
+    // desired state of each direction (ADR-0024). Every stream begins with
+    // a snapshot of each target.
     DesiredUpdate desired_update = 4;
   }
 }
 
 // First message on every stream, agent -> server.
 message Hello {
+  // Removed with the per-workload policy version (ADR-0024 decision 15).
+  reserved 2;
+  reserved "applied_policy_version";
+
   AgentInfo agent = 1;
-  // The policy version currently applied on the host; 0 if none. Informs
-  // server-side status only — the server always responds with a snapshot
-  // regardless of this value.
-  uint64 applied_policy_version = 2;
   HostFacts facts = 3;
   // The wire contract version this agent speaks. Zero, which is what an
   // agent that predates the field sends, is a version no release speaks.
@@ -166,45 +174,6 @@ message SyncConfig {
   uint32 inventory_report_interval_seconds = 2;
   uint32 flow_aggregation_window_seconds = 3;
   uint32 flow_batch_max_records = 4;
-}
-
-message PolicyUpdate {
-  oneof update {
-    PolicySnapshot snapshot = 1;
-    PolicyDelta delta = 2;
-  }
-  // The features the policy this update produces depends on, by name. An
-  // agent that does not know every one refuses the update before it changes
-  // anything durable or in the kernel, keeps what it holds, and acknowledges
-  // INCOMPATIBLE (ADR-0024 decision 14). Empty means the policy depends on
-  // nothing beyond the contract version.
-  repeated string required_features = 3;
-}
-
-enum AckStatus {
-  ACK_STATUS_UNSPECIFIED = 0;
-  // The update was applied atomically to the host firewall.
-  ACK_STATUS_APPLIED = 1;
-  // The apply failed as a unit; the agent remains on its previous version.
-  // Partial application is not representable by design: a version number is
-  // only meaningful if it describes the complete installed state.
-  ACK_STATUS_FAILED = 2;
-  // The update names a required feature the agent does not know. Nothing was
-  // changed, durable or in the kernel; the agent remains on its previous
-  // version. Unlike FAILED this is permanent for the update, so the control
-  // plane does not answer it with a snapshot, which would be refused again
-  // (ADR-0024 decision 14).
-  ACK_STATUS_INCOMPATIBLE = 3;
-}
-
-message PolicyAck {
-  // The to-version of the update being acknowledged.
-  uint64 version = 1;
-  AckStatus status = 2;
-  // Populated when status is FAILED, with the reason. When status is
-  // INCOMPATIBLE it is the unknown feature names, comma-separated and
-  // nothing else.
-  string error_detail = 3;
 }
 
 // Periodic inventory refresh, agent -> server.

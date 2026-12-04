@@ -105,14 +105,14 @@ func TestPresentedCredential(t *testing.T) {
 	}
 
 	// A Hello that knows of no credential leaves the stamp absent.
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, 0, nil, at); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	wantPresented("a Hello without a credential", nil)
 
 	// A Hello on a credential stamps it.
 	first := &registry.PresentedCredential{Serial: "1", ExpiresAt: at.Add(time.Hour)}
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, 0, first, at); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, first, at); err != nil {
 		t.Fatal(err)
 	}
 	wantPresented("a Hello on the enrolled credential", first)
@@ -132,14 +132,14 @@ func TestPresentedCredential(t *testing.T) {
 	if err := s.SetSyncState(ctx, id, innerwallv1.SyncState_SYNC_STATE_OFFLINE, "", renewed); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, 0, nil, renewed); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, nil, renewed); err != nil {
 		t.Fatal(err)
 	}
 	wantPresented("after the stream ended", first)
 
 	// The next stream, on the renewed credential, moves it.
 	second := &registry.PresentedCredential{Serial: "2", ExpiresAt: renewed.Add(time.Hour)}
-	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, 0, second, renewed.Add(time.Minute)); err != nil {
+	if err := s.RecordAgent(ctx, id, registry.AgentInfo{Version: "0.3.0"}, second, renewed.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	wantPresented("a Hello on the renewed credential", second)

@@ -6,7 +6,7 @@ The control plane holds no state of its own: everything durable is in Postgres, 
 
 An upgrade that keeps the database and the authority directory keeps everything:
 
-- workloads, their labels and modes, and their rendered policy versions;
+- workloads, their labels and modes, and their rendered desired state;
 - rulesets, services, and address groups;
 - provisioning tokens and operator tokens;
 - every agent's credential, which stays valid because the authority that issued it is unchanged;
@@ -57,4 +57,8 @@ sudo install -m 0755 innerwall-agent /usr/local/bin/innerwall-agent
 sudo systemctl start innerwall-agent
 ```
 
-The kernel rules stay in place while the daemon is stopped, and the restarted daemon re-applies its persisted policy before it dials, so the host is enforced throughout. The workload's Agent column shows the new version once it has reconnected. Running the daemon as a service is in [multi-host evaluation](../deploy/multi-host-evaluation.md#run-the-agent-as-a-service).
+The kernel rules stay in place while the daemon is stopped, and the restarted daemon restores its persisted desired state before it dials, so the host is enforced throughout. The workload's Agent column shows the new version once it has reconnected. Running the daemon as a service is in [multi-host evaluation](../deploy/multi-host-evaluation.md#run-the-agent-as-a-service).
+
+### Upgrading onto the earlier policy file
+
+This release changes the wire and what an agent persists (ADR-0024), so upgrade the control plane first and then the agents while it is reachable. An upgraded agent finds the earlier release's policy file, loads nothing from it, and leaves the kernel as it is: the table the earlier agent installed keeps enforcing until the agent's first synchronization, whose snapshot rebuilds the table once, in one transaction, keeping each rule's connection-mark value, and only then is the earlier file removed. A host rebooted between the agent's upgrade and its first synchronization comes up with no table and is unenforced until it synchronizes; its heartbeat reports enforcement absent, so the console shows it as such.

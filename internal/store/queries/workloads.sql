@@ -69,7 +69,7 @@ WHERE id = $1 AND retired_at IS NULL;
 -- name: RecordWorkloadAgent :execrows
 UPDATE workloads
 SET agent_version = sqlc.arg(agent_version), agent_capabilities = sqlc.arg(agent_capabilities),
-    applied_policy_version = sqlc.arg(applied_policy_version), last_seen_at = sqlc.arg(last_seen_at),
+    last_seen_at = sqlc.arg(last_seen_at),
     presented_credential_serial = coalesce(sqlc.narg(presented_serial)::text, presented_credential_serial),
     presented_credential_expires_at = coalesce(sqlc.narg(presented_expires_at)::timestamptz, presented_credential_expires_at)
 WHERE id = sqlc.arg(id) AND retired_at IS NULL;
@@ -169,7 +169,8 @@ WHERE id = $1;
 -- The open of a sync stream, once the serving replica has registered it:
 -- the stream's state and the random id the replica gave it (migration
 -- 00019), in one statement, so a stream registering replaces the id
--- atomically. Nothing else writes sync_stream_id. A stream opens only at a
+-- atomically. Only this and the offline mark, which releases the id,
+-- write sync_stream_id. A stream opens only at a
 -- matching contract version, so it resolves a contract version refusal
 -- (migration 00021); an incompatible policy stands until an APPLIED
 -- acknowledgement.
@@ -187,35 +188,83 @@ WHERE id = sqlc.arg(id);
 -- a newer stream has registered since, on this replica or another, and
 -- the mark would describe a stream the record no longer does. A NULL id
 -- names no stream, so nothing newer is known and the mark is written.
+-- The mark releases the id in the same statement: the stream has ended,
+-- and a write of its own still in flight when it ended (an effective
+-- state, a pending mark), conditioned on the record naming it, finds the
+-- record naming no stream and is not written, so it never lands on top
+-- of the mark and leaves the workload reading connected with no stream.
 -- No row means the mark was not written: the workload is unknown, or a
 -- newer stream holds the record.
 -- name: MarkWorkloadStreamOffline :execrows
 UPDATE workloads
-SET sync_state = sqlc.arg(sync_state), sync_error = '', last_seen_at = sqlc.arg(last_seen_at)
+SET sync_state = sqlc.arg(sync_state), sync_error = '', last_seen_at = sqlc.arg(last_seen_at),
+    sync_stream_id = NULL
 WHERE id = sqlc.arg(id)
   AND (sync_stream_id IS NULL OR sync_stream_id = sqlc.arg(sync_stream_id)::uuid);
 
--- An APPLIED acknowledgement: the version, the resulting state, and the
--- instant. Nothing else writes last_acked_at (migration 00007). An apply
--- that succeeded installed the owned table, so a table recorded absent is
--- present again (migration 00012), and the agent took a policy, so no
--- refusal stands (migration 00021).
--- name: RecordWorkloadApplied :execrows
+-- The pending mark after something is sent on a stream (ADR-0024
+-- decision 16): written only while the record names that stream, so a
+-- push on an older stream never moves a newer stream's state (issue
+-- #263), and only while the workload is active. No row means it was not
+-- written: the workload is unknown, retired, or a newer stream holds the
+-- record.
+-- name: MarkWorkloadStreamPending :execrows
 UPDATE workloads
-SET applied_policy_version = $2, sync_state = $3, sync_error = '', last_seen_at = $4, last_acked_at = $4,
-    owned_table_state = CASE WHEN owned_table_state = 2 THEN 1 ELSE owned_table_state END,
-    owned_table_absent_since = NULL,
-    sync_refusal = 0, sync_refused_at = NULL, sync_refused_agent_contract = NULL,
-    sync_refused_control_plane_contract = NULL, sync_refused_features = '{}'
-WHERE id = $1 AND retired_at IS NULL;
+SET sync_state = sqlc.arg(sync_state), sync_error = ''
+WHERE id = sqlc.arg(id) AND retired_at IS NULL
+  AND sync_stream_id = sqlc.arg(sync_stream_id)::uuid;
 
--- A FAILED acknowledgement: the degraded state, the agent's detail, and the
--- instant. The applied version is untouched; the agent is still on it.
--- Nothing else writes last_apply_failed_at (migration 00007).
--- name: RecordWorkloadApplyFailed :execrows
-UPDATE workloads
-SET sync_state = $2, sync_error = $3, last_seen_at = $4, last_apply_failed_at = $4
-WHERE id = $1 AND retired_at IS NULL;
+-- An effective state the agent reported on a stream (ADR-0024 decisions
+-- 6, 7, 16), with the sync state derived from it, in one statement: both
+-- are written only while the record names the stream that reported it
+-- and the workload is active, so an older stream's report never lands on
+-- a newer stream's (issue #263). Nothing else writes last_acked_at
+-- (migration 00007); a failed kernel apply stamps last_apply_failed_at.
+-- A committed activation installed the owned table, so a table recorded
+-- absent is present again (migration 00012). A report with no refusal
+-- resolves the incompatible refusal; one naming unknown features records
+-- it (migration 00021). No row means nothing was written.
+-- name: RecordTargetEffectiveState :execrows
+WITH w AS (
+    UPDATE workloads
+    SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error),
+        last_seen_at = sqlc.arg(reported_at), last_acked_at = sqlc.arg(reported_at),
+        last_apply_failed_at = CASE WHEN sqlc.arg(apply_failed)::boolean THEN sqlc.arg(reported_at) ELSE last_apply_failed_at END,
+        effective_revision = sqlc.arg(inbound_revision),
+        owned_table_state = CASE WHEN sqlc.arg(committed)::boolean AND owned_table_state = 2 THEN 1 ELSE owned_table_state END,
+        owned_table_absent_since = CASE WHEN sqlc.arg(committed)::boolean THEN NULL ELSE owned_table_absent_since END,
+        sync_refusal = CASE WHEN sqlc.arg(incompatible)::boolean THEN 2 WHEN sync_refusal = 2 THEN 0 ELSE sync_refusal END,
+        sync_refused_at = CASE WHEN sqlc.arg(incompatible)::boolean THEN coalesce(CASE WHEN sync_refusal = 2 THEN sync_refused_at END, sqlc.arg(reported_at))
+                               WHEN sync_refusal = 2 THEN NULL ELSE sync_refused_at END,
+        sync_refused_features = CASE WHEN sqlc.arg(incompatible)::boolean THEN sqlc.arg(refused_features)::text[]
+                                     WHEN sync_refusal = 2 THEN '{}' ELSE sync_refused_features END
+    WHERE id = sqlc.arg(id) AND retired_at IS NULL
+      AND sync_stream_id = sqlc.arg(stream_id)::uuid
+    RETURNING id
+)
+INSERT INTO target_effective_states (
+    workload_id, target, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation,
+    inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor,
+    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused)
+SELECT w.id, sqlc.arg(target)::text, sqlc.arg(stream_id)::uuid, sqlc.arg(reported_at), sqlc.arg(inbound_revision),
+       sqlc.arg(inbound_mode), sqlc.arg(inbound_activation), sqlc.arg(inbound_reason)::text,
+       sqlc.narg(inbound_activated_at)::timestamptz, sqlc.arg(inbound_desired_revision)::bigint,
+       sqlc.arg(inbound_sets_behind_floor)::jsonb, sqlc.arg(inbound_missing_segment_ids)::text[],
+       sqlc.arg(installed_sets)::jsonb, sqlc.arg(refused_set_changes)::jsonb, sqlc.narg(refused)::jsonb
+FROM w
+ON CONFLICT (workload_id, target) DO UPDATE
+SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
+    inbound_revision = EXCLUDED.inbound_revision, inbound_mode = EXCLUDED.inbound_mode,
+    inbound_activation = EXCLUDED.inbound_activation, inbound_reason = EXCLUDED.inbound_reason,
+    inbound_activated_at = EXCLUDED.inbound_activated_at, inbound_desired_revision = EXCLUDED.inbound_desired_revision,
+    inbound_sets_behind_floor = EXCLUDED.inbound_sets_behind_floor,
+    inbound_missing_segment_ids = EXCLUDED.inbound_missing_segment_ids,
+    installed_sets = EXCLUDED.installed_sets, refused_set_changes = EXCLUDED.refused_set_changes,
+    refused = EXCLUDED.refused;
+
+-- name: GetTargetEffectiveState :one
+SELECT * FROM target_effective_states
+WHERE workload_id = $1 AND target = $2;
 
 -- A stream refused for its contract version (migration 00021): the
 -- degraded state, the refusal's detail, both versions, and the instant.
@@ -228,27 +277,19 @@ SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error), last_s
     sync_refused_features = '{}'
 WHERE id = sqlc.arg(id) AND retired_at IS NULL;
 
--- An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
--- the detail, the feature names the agent does not know, and the instant.
--- It is not a failed apply and leaves last_apply_failed_at as it was.
--- name: RecordWorkloadPolicyIncompatible :execrows
-UPDATE workloads
-SET sync_state = sqlc.arg(sync_state), sync_error = sqlc.arg(sync_error), last_seen_at = sqlc.arg(refused_at),
-    sync_refusal = 2, sync_refused_at = sqlc.arg(refused_at),
-    sync_refused_agent_contract = NULL, sync_refused_control_plane_contract = NULL,
-    sync_refused_features = sqlc.arg(features)::text[]
-WHERE id = sqlc.arg(id) AND retired_at IS NULL;
-
 -- name: RecordWorkloadHeartbeatSeen :execrows
 UPDATE workloads
 SET last_seen_at = $2
 WHERE id = $1 AND retired_at IS NULL;
 
 -- Stamped by the sync path whenever it sends the workload a snapshot,
--- whatever caused it; nothing else writes it (ADR-0018 as amended).
+-- whatever caused it; nothing else writes it (ADR-0018 as amended). The
+-- instant is the one the snapshot went onto the stream, and the stamp
+-- only moves forward, so a late write from a stream that has ended never
+-- moves it behind a newer stream's own (issue #263).
 -- name: RecordWorkloadSnapshotSent :execrows
 UPDATE workloads
-SET last_snapshot_sent_at = $2
+SET last_snapshot_sent_at = GREATEST(last_snapshot_sent_at, $2)
 WHERE id = $1;
 
 -- --- operator read model (ADR-0007 as amended) -------------------------------
@@ -261,8 +302,8 @@ WHERE id = $1;
 -- stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 -- first page passes a rank below every row. A workload never seen sorts
 -- as if seen at the epoch. An empty id array means every workload; a zero
--- mode or sync state means any. The latest rendered version rides along
--- from workload_policies so sync drift is one read.
+-- mode or sync state means any. The inbound desired revision rides along
+-- from target_desired_states so sync drift is one read.
 --
 -- A retired workload is outside the attention ordering (ADR-0023): the
 -- lifecycle argument selects active workloads (1) or retired ones (2),
@@ -273,7 +314,7 @@ WHERE id = $1;
 SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.credential_serial, w.credential_expires_at, w.last_renewed_at,
        w.mode, w.facts, w.agent_version, w.agent_capabilities, w.last_seen_at,
-       w.sync_state, w.applied_policy_version, w.sync_error, w.dropped_flow_records,
+       w.sync_state, w.effective_revision, w.sync_error, w.dropped_flow_records,
        w.credential_renewal_error, w.last_snapshot_sent_at, w.last_acked_at, w.last_apply_failed_at,
        w.source_overruns, w.clock_skew_offset_ms, w.clock_skew_observed_at, w.clock_skew_current,
        w.owned_table_state, w.owned_table_absent_since, w.last_flow_report_at,
@@ -282,7 +323,7 @@ SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract,
        w.sync_refused_control_plane_contract, w.sync_refused_features,
        w.sync_rank::integer AS sync_rank, w.seen_key::timestamptz AS seen_key,
-       p.version AS latest_version, p.rendered_at AS latest_rendered_at
+       d.revision AS latest_version, d.rendered_at AS latest_rendered_at
 FROM (
     SELECT workloads.*,
            CASE WHEN workloads.retired_at IS NOT NULL THEN 5
@@ -292,7 +333,7 @@ FROM (
            coalesce(workloads.retired_at, workloads.last_seen_at, '1970-01-01 00:00:00+00'::timestamptz) AS seen_key
     FROM workloads
 ) AS w
-LEFT JOIN workload_policies p ON p.workload_id = w.id
+LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE (cardinality(sqlc.arg(workload_ids)::uuid[]) = 0 OR w.id = ANY(sqlc.arg(workload_ids)::uuid[]))
   AND (sqlc.arg(mode)::integer = 0 OR w.mode = sqlc.arg(mode)::integer)
   AND (sqlc.arg(sync_state)::integer = 0 OR w.sync_state = sqlc.arg(sync_state)::integer)
@@ -304,11 +345,11 @@ WHERE (cardinality(sqlc.arg(workload_ids)::uuid[]) = 0 OR w.id = ANY(sqlc.arg(wo
 ORDER BY w.sync_rank, w.seen_key DESC, w.id
 LIMIT sqlc.arg(row_limit);
 
--- One workload with its latest rendered version, for the detail read.
+-- One workload with its inbound desired revision, for the detail read.
 -- name: GetWorkloadWithPolicy :one
-SELECT sqlc.embed(w), p.version AS latest_version, p.rendered_at AS latest_rendered_at
+SELECT sqlc.embed(w), d.revision AS latest_version, d.rendered_at AS latest_rendered_at
 FROM workloads w
-LEFT JOIN workload_policies p ON p.workload_id = w.id
+LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE w.id = $1;
 
 -- The children of the workloads on one page, fetched once per page.

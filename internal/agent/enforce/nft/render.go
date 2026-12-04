@@ -4,10 +4,8 @@
 //
 // The applier works on its own model of that state (Inbound): rules that
 // reference sets by id, and sets that carry their members and a
-// generation. The Adapter produces the model from the per-workload
-// rendered policy; the desired-state path (agent/reconcile) builds it
-// straight from segments and sets. Nothing else here knows the wire's
-// shape.
+// generation. The desired-state path (agent/reconcile) builds it straight
+// from segments and sets; nothing here knows the wire's shape.
 //
 // The table holds a layout marker in its comment, a generation map, the
 // sets, and one base chain on the input hook. Each model set is one kernel
@@ -48,9 +46,7 @@
 // The desired-state path also records, in a second map, DirectionMap,
 // each direction's activated revision, mode and activation instant,
 // written by PlanActivation in the activation's own transaction and read
-// back by Inspect, so effective state is read from the kernel. A
-// GatedRunner lets one of the agent's two paths write the kernel at a
-// time (enforce.Gate).
+// back by Inspect, so effective state is read from the kernel.
 //
 // Visibility mode installs no sets and no verdict: beside the layout
 // marker and an empty generation map, the table holds one base chain on
@@ -135,7 +131,7 @@ func RuleIndex(mark uint32) uint32 { return (mark & MarkMask) >> MarkShift }
 var ErrTooManyRules = errors.New("nft: policy has more rules than the connection-mark region can number")
 
 // ErrUnallocatedRule is returned for a rule the mark allocation gives no
-// value. The store allocates every rule before modeling it, so it is a
+// value. The reconciler allocates every rule before modeling it, so it is a
 // defect, refused before the kernel sees it.
 var ErrUnallocatedRule = errors.New("nft: rule has no allocated connection-mark value")
 

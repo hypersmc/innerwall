@@ -2479,13 +2479,16 @@ components:
               $ref: "#/components/schemas/SyncState"
             applied_version:
               type: integer
+              description: The inbound effective revision, the revision the agent last reported its kernel enforcing; 0 before any report.
             latest_version:
               type: integer
+              description: The inbound desired revision; 0 when no desired state has been rendered.
             latest_rendered_at:
               type: [string, "null"]
               format: date-time
             error:
               type: string
+              description: Why the inbound direction is not activated, or why desired state was refused; empty when nothing stands.
             last_snapshot_sent_at:
               type: [string, "null"]
               format: date-time

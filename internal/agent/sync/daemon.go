@@ -7,8 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
-	"slices"
-	"strings"
 	stdsync "sync"
 	"time"
 
@@ -16,10 +14,8 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	"github.com/innerwall-dev/innerwall/internal/contract"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
-	"github.com/innerwall-dev/innerwall/internal/rendered"
 )
 
 // ErrReenrollRequired is returned by Run when the control plane directs
@@ -48,17 +44,16 @@ type Config struct {
 	Server string
 	// Holder presents the workload credential.
 	Holder *credential.Holder
-	// Store receives each complete policy.
-	Store enforce.PolicyStore
+	// Desired is the desired-state path (ADR-0024): every piece of desired
+	// state the stream carries is handed to it, and what it returns is sent
+	// back as effective state. reconcile.Host implements it. The required
+	// features the agent implements are the path's: it refuses a desired
+	// state naming another before anything changes.
+	Desired DesiredPath
 	// AgentVersion and Capabilities are reported in Hello. Capabilities
 	// are informational and gate nothing (ADR-0024 decision 14).
 	AgentVersion string
 	Capabilities []string
-	// Features are the required features this agent implements, by name.
-	// A policy update naming one outside them is refused before anything
-	// durable or in the kernel changes (ADR-0024 decision 14). No feature
-	// exists in this release, so the agent leaves it empty.
-	Features []string
 	// Facts and ListeningServices are collected for Hello and for every
 	// inventory report. Either may be nil.
 	Facts             func() *innerwallv1.HostFacts
@@ -101,23 +96,6 @@ type Config struct {
 	// OnReconnect reports reconnect attempts and their scheduled wait; nil
 	// when unused.
 	OnReconnect func(attempt int, wait time.Duration)
-	// Desired is the desired-state path (ADR-0024). A stream on which the
-	// control plane's first snapshot is a DesiredUpdate is handed to it;
-	// nil refuses desired state, and only policy updates are handled.
-	Desired DesiredPath
-	// Gate decides which path writes the kernel. The agent's runners ask
-	// it before every transaction, and the daemon hands it over only when
-	// a full snapshot of the other path is accepted. A private gate when
-	// nil.
-	Gate *enforce.Gate
-	// ReleasePolicy is called when the desired-state path takes the kernel
-	// from the policy path: it removes the persisted policy, so a restart
-	// restores desired state. Nothing when nil.
-	ReleasePolicy func() error
-	// TakePolicy is called when the policy path takes the kernel from the
-	// desired-state path, before the snapshot is applied: it reloads what
-	// the policy path persisted. Nothing when nil.
-	TakePolicy func() error
 }
 
 // Daemon is the agent's sync loop.
@@ -126,10 +104,6 @@ type Daemon struct {
 	log     *slog.Logger
 	rng     *rand.Rand
 	started time.Time
-	// releaseDesired says the policy path took the kernel and the
-	// persisted desired state is to be removed once a policy snapshot is
-	// installed (routePolicy).
-	releaseDesired bool
 }
 
 // New builds a daemon.
@@ -148,9 +122,6 @@ func New(cfg Config) *Daemon {
 	}
 	if cfg.Dial == nil {
 		cfg.Dial = DialGRPC
-	}
-	if cfg.Gate == nil {
-		cfg.Gate = &enforce.Gate{}
 	}
 	return &Daemon{
 		cfg:     cfg,
@@ -261,19 +232,14 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 	}
 	out := &sender{stream: stream}
 
-	applied := uint64(0)
-	if cur := d.cfg.Store.Current(); cur != nil {
-		applied = cur.GetVersion()
-	}
 	var facts *innerwallv1.HostFacts
 	if d.cfg.Facts != nil {
 		facts = d.cfg.Facts()
 	}
 	if err := out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Hello{Hello: &innerwallv1.Hello{
-		Agent:                &innerwallv1.AgentInfo{Version: d.cfg.AgentVersion, Capabilities: d.cfg.Capabilities},
-		AppliedPolicyVersion: applied,
-		Facts:                facts,
-		ContractVersion:      contract.Version,
+		Agent:           &innerwallv1.AgentInfo{Version: d.cfg.AgentVersion, Capabilities: d.cfg.Capabilities},
+		Facts:           facts,
+		ContractVersion: contract.Version,
 	}}}); err != nil {
 		return fmt.Errorf("sync: sending hello: %w", err)
 	}
@@ -313,7 +279,7 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 		if got := ack.GetContractVersion(); got != contract.Version {
 			// Returned before the stream counts as established, so the
 			// backoff that follows is not reset.
-			d.log.Error("sync: the control plane speaks another contract version; applying nothing from this stream, keeping the enforced policy, and redialing with backoff",
+			d.log.Error("sync: the control plane speaks another contract version; applying nothing from this stream, keeping the effective state, and redialing with backoff",
 				"control_plane_contract_version", got, "agent_contract_version", contract.Version)
 			return fmt.Errorf("%w: it announced version %d and this agent speaks version %d", ErrContractVersion, got, contract.Version)
 		}
@@ -328,9 +294,7 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 		d.cfg.OnSyncConfig(cfg)
 	}
 	sess := &session{}
-	if d.cfg.Desired != nil {
-		d.cfg.Desired.BeginStream()
-	}
+	d.cfg.Desired.BeginStream()
 
 	heartbeat := newTicker(cfg.GetHeartbeatIntervalSeconds())
 	defer heartbeat.Stop()
@@ -432,15 +396,6 @@ func newTicker(seconds uint32) *time.Ticker {
 // handle processes one server message.
 func (d *Daemon) handle(ctx context.Context, out *sender, sess *session, msg *innerwallv1.SyncResponse) error {
 	switch m := msg.GetMsg().(type) {
-	case *innerwallv1.SyncResponse_PolicyUpdate:
-		if err := d.routePolicy(sess, m.PolicyUpdate); err != nil {
-			return err
-		}
-		if err := d.applyUpdate(ctx, out, m.PolicyUpdate); err != nil {
-			return err
-		}
-		d.afterPolicy(m.PolicyUpdate)
-		return nil
 	case *innerwallv1.SyncResponse_DesiredUpdate:
 		return d.handleDesired(ctx, out, sess, m.DesiredUpdate)
 	case *innerwallv1.SyncResponse_Directive:
@@ -461,78 +416,4 @@ func (d *Daemon) handle(ctx context.Context, out *sender, sess *session, msg *in
 		d.log.Warn("ignoring empty sync message")
 		return nil
 	}
-}
-
-// applyUpdate turns an update into the next complete policy, installs it
-// atomically, and acknowledges. An update naming a required feature this
-// agent does not know is acknowledged INCOMPATIBLE with the names, before
-// the store is asked for anything, so nothing durable or in the kernel
-// changes. A delta that does not apply to the current version, or a store
-// that refuses the policy, is acknowledged FAILED with the reason. Either
-// way the installed policy is untouched.
-func (d *Daemon) applyUpdate(ctx context.Context, out *sender, update *innerwallv1.PolicyUpdate) error {
-	current := d.cfg.Store.Current()
-	if current == nil {
-		current = rendered.Empty()
-	}
-	var (
-		next    *innerwallv1.WorkloadPolicy
-		version uint64
-		kind    string
-		err     error
-	)
-	switch u := update.GetUpdate().(type) {
-	case *innerwallv1.PolicyUpdate_Snapshot:
-		kind = "snapshot"
-		version = u.Snapshot.GetPolicy().GetVersion()
-	case *innerwallv1.PolicyUpdate_Delta:
-		kind = "delta"
-		version = u.Delta.GetToVersion()
-	default:
-		return errors.New("sync: policy update carries neither snapshot nor delta")
-	}
-	if unknown := d.unknownFeatures(update.GetRequiredFeatures()); len(unknown) > 0 {
-		d.log.Error("policy update refused as incompatible: it requires features this agent does not know; nothing changed, staying on the installed version",
-			"kind", kind, "version", version, "current_version", current.GetVersion(), "unknown_features", unknown)
-		return out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_PolicyAck{PolicyAck: &innerwallv1.PolicyAck{
-			Version: version, Status: innerwallv1.AckStatus_ACK_STATUS_INCOMPATIBLE, ErrorDetail: strings.Join(unknown, ","),
-		}}})
-	}
-	switch u := update.GetUpdate().(type) {
-	case *innerwallv1.PolicyUpdate_Snapshot:
-		next = rendered.Canonical(u.Snapshot.GetPolicy())
-	case *innerwallv1.PolicyUpdate_Delta:
-		next, err = rendered.Apply(current, u.Delta)
-	}
-	if err == nil {
-		err = d.cfg.Store.Apply(ctx, next)
-	}
-	if err != nil {
-		d.log.Error("policy apply failed; staying on last good version", "kind", kind, "version", version, "current_version", current.GetVersion(), "error", err)
-		return out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_PolicyAck{PolicyAck: &innerwallv1.PolicyAck{
-			Version: version, Status: innerwallv1.AckStatus_ACK_STATUS_FAILED, ErrorDetail: err.Error(),
-		}}})
-	}
-	// Every applied change is logged, for a snapshot as the difference
-	// from what was installed before it.
-	changes := rendered.Diff(current, next)
-	for _, ch := range changes {
-		d.log.Info("policy change applied", "version", version, "change", rendered.Describe(ch))
-	}
-	d.log.Info("policy applied", "kind", kind, "from_version", current.GetVersion(), "version", version, "changes", len(changes), "rules", len(next.GetInboundRules()), "mode", next.GetMode())
-	return out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_PolicyAck{PolicyAck: &innerwallv1.PolicyAck{
-		Version: version, Status: innerwallv1.AckStatus_ACK_STATUS_APPLIED,
-	}}})
-}
-
-// unknownFeatures returns the names in required that this agent does not
-// implement, each once, in the order the update names them.
-func (d *Daemon) unknownFeatures(required []string) []string {
-	var unknown []string
-	for _, f := range required {
-		if !slices.Contains(d.cfg.Features, f) && !slices.Contains(unknown, f) {
-			unknown = append(unknown, f)
-		}
-	}
-	return unknown
 }

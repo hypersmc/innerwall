@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
-	"github.com/innerwall-dev/innerwall/internal/agent/enforce"
 	agentsync "github.com/innerwall-dev/innerwall/internal/agent/sync"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
 	"github.com/innerwall-dev/innerwall/internal/gateway"
@@ -35,8 +34,8 @@ func snapshotAfter(prev *time.Time) func(*registry.Workload) bool {
 
 // TestSnapshotInstantOnEverySendingPath checks that the sync path stamps
 // the snapshot instant each time it sends a snapshot, whatever caused it:
-// a stream opening, the recovery snapshot answering a failed apply, a
-// reconnect, and the repair of a workload with no persisted policy. A
+// a stream opening, a reconnect, and the repair of a workload with no
+// persisted desired state. A failed activation is not answered with one. A
 // Reconnect directive alone stamps nothing; only the snapshot the new
 // stream begins with does.
 func TestSnapshotInstantOnEverySendingPath(t *testing.T) {
@@ -54,17 +53,17 @@ func TestSnapshotInstantOnEverySendingPath(t *testing.T) {
 	}
 
 	// Connect.
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	a.expectSnapshot()
 	w := waitFor(t, st, a.id, "instant on connect", snapshotAfter(nil))
 	connected := *w.LastSnapshotSentAt
 
-	// Recovery snapshot after a failed apply.
-	a.ack(1, innerwallv1.AckStatus_ACK_STATUS_FAILED, "simulated")
-	a.expectSnapshot()
-	w = waitFor(t, st, a.id, "instant on recovery", snapshotAfter(&connected))
-	recovered := *w.LastSnapshotSentAt
+	// A failed activation is never answered with a snapshot, and moves
+	// nothing (ADR-0024 decision 8).
+	a.failed("simulated")
+	a.expectNothing(300 * time.Millisecond)
+	recovered := connected
 
 	// A Reconnect directive reaches the stream; it is not a snapshot and
 	// moves nothing.
@@ -81,7 +80,7 @@ func TestSnapshotInstantOnEverySendingPath(t *testing.T) {
 	// Reconnect, as the directive asked.
 	a.disconnect()
 	waitFor(t, st, a.id, "offline", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_OFFLINE })
-	a.connect(1, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	a.expectSnapshot()
 	w = waitFor(t, st, a.id, "instant on reconnect", snapshotAfter(&recovered))
@@ -95,7 +94,7 @@ func TestSnapshotInstantOnEverySendingPath(t *testing.T) {
 	if p, err := st.GetWorkloadPolicy(ctx, a.id); err != nil || p != nil {
 		t.Fatalf("policy after drop = %v err = %v", p, err)
 	}
-	a.connect(0, nil)
+	a.connect(nil)
 	a.expectHelloAck()
 	if snap := a.expectSnapshot(); snap.GetVersion() != 1 {
 		t.Fatalf("repair snapshot = %v", snap)
@@ -105,7 +104,8 @@ func TestSnapshotInstantOnEverySendingPath(t *testing.T) {
 }
 
 // dropPersistedPolicy leaves a workload as only a render failed at
-// enrollment can: registered, with no persisted policy. It is a fixture
+// enrollment can: registered, with no persisted desired state and nothing
+// of it in the render's basis. It is a fixture
 // statement against the test database, not a production query.
 func dropPersistedPolicy(t *testing.T, a *testAgent) {
 	t.Helper()
@@ -115,8 +115,10 @@ func dropPersistedPolicy(t *testing.T, a *testAgent) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	if _, err := conn.Exec(ctx, "DELETE FROM workload_policies WHERE workload_id = $1", a.id.UUID()); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{"DELETE FROM target_desired_states WHERE workload_id = $1", "DELETE FROM render_basis_workloads WHERE workload_id = $1"} {
+		if _, err := conn.Exec(ctx, q, a.id.UUID()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -144,9 +146,8 @@ func TestDirectedReconnectFullLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dials atomic.Int32
-	installed := &enforce.MemoryStore{}
 	daemon := agentsync.New(agentsync.Config{
-		Server: h.addr, Holder: holder, Store: installed, AgentVersion: "test",
+		Server: h.addr, Holder: holder, AgentVersion: "test", Desired: desiredPath(t),
 		BackoffBase: 10 * time.Millisecond, BackoffCap: 50 * time.Millisecond,
 		Dial: func(ctx context.Context, server string, holder *credential.Holder) (innerwallv1.AgentServiceClient, io.Closer, error) {
 			dials.Add(1)
@@ -158,7 +159,7 @@ func TestDirectedReconnectFullLoop(t *testing.T) {
 	go func() { done <- daemon.Run(dctx) }()
 
 	w := waitFor(t, st, a.id, "synced with an instant", func(w *registry.Workload) bool {
-		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.AppliedVersion == 1 && w.LastSnapshotSentAt != nil
+		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.EffectiveRevision == 1 && w.LastSnapshotSentAt != nil
 	})
 	first := *w.LastSnapshotSentAt
 	if n := dials.Load(); n != 1 {
@@ -186,10 +187,11 @@ func TestDirectedReconnectFullLoop(t *testing.T) {
 		t.Fatalf("read model instant = %+v err = %v", wl, err)
 	}
 	waitFor(t, st, a.id, "synced after the reconnect", func(w *registry.Workload) bool {
-		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.AppliedVersion == 1
+		return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED && w.EffectiveRevision == 1
 	})
-	if cur := installed.Current(); cur == nil || cur.GetVersion() != 1 {
-		t.Fatalf("installed policy = %v", cur)
+	if eff, err := st.GetEffectiveState(ctx, a.id, "host"); err != nil || eff == nil || eff.Effective.GetInbound().GetRevision() != 1 ||
+		eff.Effective.GetInbound().GetActivation() != innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED {
+		t.Fatalf("stored effective state = %+v err = %v", eff, err)
 	}
 
 	// The agent stops: its stream closes, the workload is recorded
@@ -259,38 +261,38 @@ func TestDirectedReconnectAfterTwoStreams(t *testing.T) {
 		open func(t *testing.T, older, newer *testAgent) *testAgent
 	}{
 		{"older closed after newer opened", func(t *testing.T, older, newer *testAgent) *testAgent {
-			older.connect(0, nil)
+			older.connect(nil)
 			older.expectHelloAck()
 			older.expectSnapshot()
-			newer.connect(0, nil)
+			newer.connect(nil)
 			newer.expectHelloAck()
 			newer.expectSnapshot()
 			older.disconnect()
 			return newer
 		}},
 		{"older closed before newer opened", func(t *testing.T, older, newer *testAgent) *testAgent {
-			older.connect(0, nil)
+			older.connect(nil)
 			older.expectHelloAck()
 			older.expectSnapshot()
 			older.disconnect()
-			newer.connect(0, nil)
+			newer.connect(nil)
 			newer.expectHelloAck()
 			newer.expectSnapshot()
 			return newer
 		}},
 		{"older superseded and left open", func(t *testing.T, older, newer *testAgent) *testAgent {
-			older.connect(0, nil)
+			older.connect(nil)
 			older.expectHelloAck()
 			older.expectSnapshot()
-			newer.connect(0, nil)
+			newer.connect(nil)
 			newer.expectHelloAck()
 			newer.expectSnapshot()
 			superseded(t, older)
 			return newer
 		}},
 		{"older closed before its snapshot", func(t *testing.T, older, newer *testAgent) *testAgent {
-			older.connect(0, nil)
-			newer.connect(0, nil)
+			older.connect(nil)
+			newer.connect(nil)
 			older.disconnect()
 			newer.expectHelloAck()
 			newer.expectSnapshot()
@@ -299,8 +301,8 @@ func TestDirectedReconnectAfterTwoStreams(t *testing.T) {
 		{"hellos together", func(t *testing.T, older, newer *testAgent) *testAgent {
 			// Whichever Hello the gateway answers last holds the
 			// registry; the other stream is superseded.
-			older.connect(0, nil)
-			newer.connect(0, nil)
+			older.connect(nil)
+			newer.connect(nil)
 			select {
 			case err := <-older.errs:
 				wantCode(t, err, codes.Aborted)
@@ -334,7 +336,7 @@ func TestDirectedReconnectAfterTwoStreams(t *testing.T) {
 			// The agent restarts: a fresh stream.
 			live.disconnect()
 			fresh := older.twin()
-			fresh.connect(1, nil)
+			fresh.connect(nil)
 			fresh.expectHelloAck()
 			fresh.expectSnapshot()
 			if err := st.DirectReconnect(ctx, fresh.id); err != nil {
@@ -346,7 +348,7 @@ func TestDirectedReconnectAfterTwoStreams(t *testing.T) {
 			renewCredential(t, fresh)
 			fresh.disconnect()
 			renewed := older.twin()
-			renewed.connect(1, nil)
+			renewed.connect(nil)
 			renewed.expectHelloAck()
 			renewed.expectSnapshot()
 			if err := st.DirectReconnect(ctx, renewed.id); err != nil {
@@ -406,7 +408,7 @@ func TestDirectedReconnectAcrossDeployTurnover(t *testing.T) {
 			t.Fatal(err)
 		}
 		daemon := agentsync.New(agentsync.Config{
-			Server: h.addr, Holder: holder, Store: &enforce.MemoryStore{}, AgentVersion: version,
+			Server: h.addr, Holder: holder, AgentVersion: version, Desired: desiredPath(t),
 			BackoffBase: 10 * time.Millisecond, BackoffCap: 50 * time.Millisecond,
 		})
 		dctx, dcancel := context.WithCancel(ctx)
@@ -500,10 +502,10 @@ func TestOfflineMarkNeverOverwritesNewerStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	older := enrollAgent(t, h, token, "h-1", "10.0.0.10/24")
-	older.connect(0, nil)
+	older.connect(nil)
 	older.expectHelloAck()
 	older.expectSnapshot()
-	older.ack(1, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	older.applied()
 	waitFor(t, st, older.id, "synced", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED })
 
 	older.disconnect()
@@ -513,10 +515,10 @@ func TestOfflineMarkNeverOverwritesNewerStream(t *testing.T) {
 		t.Fatal("the closed stream was not marked offline")
 	}
 	newer := older.twin()
-	newer.connect(1, nil)
+	newer.connect(nil)
 	newer.expectHelloAck()
 	newer.expectSnapshot()
-	newer.ack(1, innerwallv1.AckStatus_ACK_STATUS_APPLIED, "")
+	newer.applied()
 	waitFor(t, st, newer.id, "synced on the newer stream", func(w *registry.Workload) bool { return w.SyncState == innerwallv1.SyncState_SYNC_STATE_SYNCED })
 
 	// Past the offline mark's delay, the newer stream's state stands.

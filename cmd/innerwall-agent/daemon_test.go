@@ -152,7 +152,7 @@ func TestDaemonStartsWithExpiredCredential(t *testing.T) {
 	defer srv.Stop()
 
 	// An enrolled workload whose stored credential has since expired, and
-	// the policy it last acknowledged, persisted.
+	// the desired state it last held, persisted.
 	plain, _, err := svc.MintToken(ctx, "outage", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -170,10 +170,7 @@ func TestDaemonStartsWithExpiredCredential(t *testing.T) {
 	if err := store.Save(key, expiredCredential(t, caDir, &key.PublicKey, res.WorkloadID), bundle); err != nil {
 		t.Fatal(err)
 	}
-	persisted := &innerwallv1.WorkloadPolicy{Version: 3, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION}
-	if err := nft.New(nft.Config{Runner: &recordingRunner{}, StateDir: stateDir, Log: quiet}).Apply(ctx, persisted); err != nil {
-		t.Fatal(err)
-	}
+	persistDesired(t, stateDir)
 
 	runner := &recordingRunner{}
 	dctx, stop := context.WithCancel(ctx)
@@ -214,11 +211,12 @@ func TestDaemonStartsWithExpiredCredential(t *testing.T) {
 	if w.LateRenewal == nil {
 		t.Fatal("the late renewal was not recorded on the workload")
 	}
-	// Fail static held: the persisted policy went back into the kernel,
-	// as one full rendering of the owned table, before anything else.
+	// Fail static held: the persisted desired state went back into the
+	// kernel, as one full rendering of the owned table, before anything
+	// else.
 	scripts := runner.applied()
 	if len(scripts) == 0 || !strings.Contains(scripts[0], "table inet "+nft.DefaultTable) {
-		t.Fatalf("persisted policy not re-applied at start; scripts = %q", scripts)
+		t.Fatalf("persisted desired state not restored at start; scripts = %q", scripts)
 	}
 
 	select {

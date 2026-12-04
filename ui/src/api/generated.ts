@@ -1242,7 +1242,9 @@ export interface components {
             retired_at: string | null;
             /** @description Convergence with the rendered policy; `latest_version` ahead of `applied_version` is drift in flight. */
             sync: {
+                /** @description The inbound effective revision, the revision the agent last reported its kernel enforcing; 0 before any report. */
                 applied_version: number;
+                /** @description Why the inbound direction is not activated, or why desired state was refused; empty when nothing stands. */
                 error: string;
                 /**
                  * Format: date-time
@@ -1261,6 +1263,7 @@ export interface components {
                 last_snapshot_sent_at: string | null;
                 /** Format: date-time */
                 latest_rendered_at: string | null;
+                /** @description The inbound desired revision; 0 when no desired state has been rendered. */
                 latest_version: number;
                 /** @description The refusal that stands between the workload and its policy; null when none does. Both are permanent until one end changes, so the control plane does not answer either by sending again, and each is recorded with `state` degraded and a detail in `error`. contract-version — the agent announced a wire contract version other than the control plane's (0 is an agent that announces none), and its stream was refused before any policy was sent; the agent keeps enforcing what it holds and keeps redialing, and the refusal is resolved when a stream opens at a matching version. incompatible-policy — the agent refused a policy update because it names required features the agent does not know, and changed nothing; it is not a failed apply and does not move `last_apply_failed_at`; nothing more is sent on that stream, the next stream is sent its snapshot once, and an applied acknowledgement resolves it. */
                 refusal: {

@@ -134,22 +134,25 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AgentServiceClient interface {
-	// The desired-state sync stream. Lifecycle:
-	//  1. Agent connects and sends Hello (agent info, host facts, last
-	//     applied policy version — 0 if none, contract version).
+	// The desired-state sync stream (ADR-0024). Lifecycle:
+	//  1. Agent connects and sends Hello (agent info, host facts, contract
+	//     version).
 	//  2. Server checks the contract version and ends the stream with a
 	//     refusal naming both versions when it is not its own. Otherwise it
 	//     replies HelloAck (sync configuration, contract version), then
-	//     unconditionally sends a PolicySnapshot. Deltas are only ever sent within a live
-	//     stream, after the snapshot; reconnection always restarts from a
-	//     snapshot. This trades a few kilobytes on reconnect for the
-	//     elimination of cross-session divergence as a failure class.
-	//  3. Server pipelines PolicyUpdates without waiting for acks. The agent
-	//     applies updates strictly in order and acks each one. Apply is
-	//     atomic: on failure the agent remains on its last good version and
-	//     acks FAILED, and the server's recovery move is a fresh snapshot,
-	//     never a retried delta. An update naming a feature the agent does
-	//     not know is acked INCOMPATIBLE and answered with nothing.
+	//     unconditionally sends a DesiredUpdate snapshot of each target: its
+	//     desired state, every segment it names and every set those segments
+	//     reference. Nothing sent on an earlier stream counts as held;
+	//     reconnection always restarts from a snapshot. This trades a few
+	//     kilobytes on reconnect for the elimination of cross-session
+	//     divergence as a failure class.
+	//  3. Server pipelines incremental pieces (segments, sets, set changes,
+	//     desired states) without waiting. The agent persists each piece
+	//     before acting on it, converges the kernel to what it holds, and
+	//     answers with EffectiveState read back from the kernel. A refused
+	//     set change is answered with the set whole; a desired state naming a
+	//     feature the agent does not know is refused and answered with
+	//     nothing.
 	//
 	// Low-volume control traffic only. Flow telemetry is deliberately a
 	// separate RPC so that reporting volume can never head-of-line-block a
@@ -212,22 +215,25 @@ func (c *agentServiceClient) RenewCredential(ctx context.Context, in *RenewCrede
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
 type AgentServiceServer interface {
-	// The desired-state sync stream. Lifecycle:
-	//  1. Agent connects and sends Hello (agent info, host facts, last
-	//     applied policy version — 0 if none, contract version).
+	// The desired-state sync stream (ADR-0024). Lifecycle:
+	//  1. Agent connects and sends Hello (agent info, host facts, contract
+	//     version).
 	//  2. Server checks the contract version and ends the stream with a
 	//     refusal naming both versions when it is not its own. Otherwise it
 	//     replies HelloAck (sync configuration, contract version), then
-	//     unconditionally sends a PolicySnapshot. Deltas are only ever sent within a live
-	//     stream, after the snapshot; reconnection always restarts from a
-	//     snapshot. This trades a few kilobytes on reconnect for the
-	//     elimination of cross-session divergence as a failure class.
-	//  3. Server pipelines PolicyUpdates without waiting for acks. The agent
-	//     applies updates strictly in order and acks each one. Apply is
-	//     atomic: on failure the agent remains on its last good version and
-	//     acks FAILED, and the server's recovery move is a fresh snapshot,
-	//     never a retried delta. An update naming a feature the agent does
-	//     not know is acked INCOMPATIBLE and answered with nothing.
+	//     unconditionally sends a DesiredUpdate snapshot of each target: its
+	//     desired state, every segment it names and every set those segments
+	//     reference. Nothing sent on an earlier stream counts as held;
+	//     reconnection always restarts from a snapshot. This trades a few
+	//     kilobytes on reconnect for the elimination of cross-session
+	//     divergence as a failure class.
+	//  3. Server pipelines incremental pieces (segments, sets, set changes,
+	//     desired states) without waiting. The agent persists each piece
+	//     before acting on it, converges the kernel to what it holds, and
+	//     answers with EffectiveState read back from the kernel. A refused
+	//     set change is answered with the set whole; a desired state naming a
+	//     feature the agent does not know is refused and answered with
+	//     nothing.
 	//
 	// Low-volume control traffic only. Flow telemetry is deliberately a
 	// separate RPC so that reporting volume can never head-of-line-block a

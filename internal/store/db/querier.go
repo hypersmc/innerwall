@@ -12,11 +12,11 @@ import (
 )
 
 type Querier interface {
-	// Rendered per-workload policy and its version (ADR-0018). The render
-	// transaction holds an advisory lock so that two renders never interleave
-	// their version bumps, and it notifies listeners of every changed workload
-	// on commit so that the replica holding the workload's stream pushes the
-	// change without anything polling (ADR-0002).
+	// The render lock and the notification channel (ADR-0017, ADR-0024
+	// decision 7). The render transaction holds an advisory lock so that two
+	// renders never interleave, and it notifies listeners of every set and
+	// target it changed on commit, so that the replicas holding streams that
+	// reference them send the change without anything polling (ADR-0002).
 	AcquireRenderLock(ctx context.Context, key int64) error
 	AddAddressGroupCIDR(ctx context.Context, arg AddAddressGroupCIDRParams) error
 	AddModeChangeWorkload(ctx context.Context, arg AddModeChangeWorkloadParams) error
@@ -104,15 +104,21 @@ type Querier interface {
 	GetProvisioningTokenByHash(ctx context.Context, tokenHash []byte) (ProvisioningToken, error)
 	GetRuleset(ctx context.Context, id uuid.UUID) (Ruleset, error)
 	GetService(ctx context.Context, id uuid.UUID) (Service, error)
+	// What a sync stream sends, read by the replica serving it: one
+	// target's desired state, and the segments and sets it names, each read
+	// by id. The desired state is read before the sets, so every set read
+	// after it is at or above the floor its barrier names (generations only
+	// advance).
+	GetTargetDesiredState(ctx context.Context, arg GetTargetDesiredStateParams) (GetTargetDesiredStateRow, error)
+	GetTargetEffectiveState(ctx context.Context, arg GetTargetEffectiveStateParams) (TargetEffectiveState, error)
 	GetWorkload(ctx context.Context, id uuid.UUID) (Workload, error)
 	// The modes of a resolved set before it is flipped, and the flip itself,
 	// by explicit id: the set was resolved once, in this transaction, and a
 	// label change committed meanwhile does not move it.
 	GetWorkloadModes(ctx context.Context, workloadIds []uuid.UUID) ([]GetWorkloadModesRow, error)
-	GetWorkloadPolicy(ctx context.Context, workloadID uuid.UUID) (WorkloadPolicy, error)
 	// Why a conditioned write found no row: absent, or retired since when.
 	GetWorkloadRetiredAt(ctx context.Context, id uuid.UUID) (*time.Time, error)
-	// One workload with its latest rendered version, for the detail read.
+	// One workload with its inbound desired revision, for the detail read.
 	GetWorkloadWithPolicy(ctx context.Context, id uuid.UUID) (GetWorkloadWithPolicyRow, error)
 	// --- evidence gaps -------------------------------------------------------------
 	//
@@ -157,10 +163,12 @@ type Querier interface {
 	ListModeChangeWorkloads(ctx context.Context, modeChangeID uuid.UUID) ([]ModeChangeWorkload, error)
 	ListOperatorTokens(ctx context.Context) ([]OperatorToken, error)
 	ListPeerSetMembers(ctx context.Context) ([]PeerSetMember, error)
+	ListPeerSetMembersByID(ctx context.Context, ids []string) ([]PeerSetMember, error)
 	// The effective-state structure the render maintains (ADR-0024 decisions
 	// 2, 3, 4, 10). The render reads it whole and writes back exactly the rows
 	// that changed, inside the transaction that holds the render lock.
 	ListPeerSets(ctx context.Context) ([]ListPeerSetsRow, error)
+	ListPeerSetsByID(ctx context.Context, ids []string) ([]ListPeerSetsByIDRow, error)
 	ListProvisioningTokenLabels(ctx context.Context, tokenID uuid.UUID) ([]ProvisioningTokenLabel, error)
 	ListProvisioningTokens(ctx context.Context) ([]ProvisioningToken, error)
 	ListRenderBasisAuthored(ctx context.Context) ([]RenderBasisAuthored, error)
@@ -168,6 +176,7 @@ type Querier interface {
 	ListRenderCounters(ctx context.Context) ([]int64, error)
 	ListRulesets(ctx context.Context) ([]Ruleset, error)
 	ListSegments(ctx context.Context) ([]ListSegmentsRow, error)
+	ListSegmentsByID(ctx context.Context, ids []string) ([]ListSegmentsByIDRow, error)
 	ListServiceEntries(ctx context.Context, serviceID uuid.UUID) ([]ServiceEntry, error)
 	ListServices(ctx context.Context) ([]Service, error)
 	ListTargetDesiredStates(ctx context.Context) ([]ListTargetDesiredStatesRow, error)
@@ -187,8 +196,8 @@ type Querier interface {
 	// stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 	// first page passes a rank below every row. A workload never seen sorts
 	// as if seen at the epoch. An empty id array means every workload; a zero
-	// mode or sync state means any. The latest rendered version rides along
-	// from workload_policies so sync drift is one read.
+	// mode or sync state means any. The inbound desired revision rides along
+	// from target_desired_states so sync drift is one read.
 	//
 	// A retired workload is outside the attention ordering (ADR-0023): the
 	// lifecycle argument selects active workloads (1) or retired ones (2),
@@ -196,12 +205,6 @@ type Querier interface {
 	// other with its retirement instant as the sort key, so the retired list
 	// runs most recently retired first through the same cursor.
 	ListWorkloadPage(ctx context.Context, arg ListWorkloadPageParams) ([]ListWorkloadPageRow, error)
-	ListWorkloadPolicies(ctx context.Context) ([]WorkloadPolicy, error)
-	ListWorkloadPoliciesOf(ctx context.Context, ids []uuid.UUID) ([]WorkloadPolicy, error)
-	// The adapter's reads of the per-workload rendered policy: the version of
-	// every persisted policy, and the policies of the workloads a render can
-	// have changed.
-	ListWorkloadPolicyVersions(ctx context.Context) ([]ListWorkloadPolicyVersionsRow, error)
 	// --- inventory and status (ADR-0018) ------------------------------------------
 	ListWorkloads(ctx context.Context) ([]Workload, error)
 	// --- retirement (ADR-0023) ----------------------------------------------------
@@ -215,9 +218,21 @@ type Querier interface {
 	// a newer stream has registered since, on this replica or another, and
 	// the mark would describe a stream the record no longer does. A NULL id
 	// names no stream, so nothing newer is known and the mark is written.
+	// The mark releases the id in the same statement: the stream has ended,
+	// and a write of its own still in flight when it ended (an effective
+	// state, a pending mark), conditioned on the record naming it, finds the
+	// record naming no stream and is not written, so it never lands on top
+	// of the mark and leaves the workload reading connected with no stream.
 	// No row means the mark was not written: the workload is unknown, or a
 	// newer stream holds the record.
 	MarkWorkloadStreamOffline(ctx context.Context, arg MarkWorkloadStreamOfflineParams) (int64, error)
+	// The pending mark after something is sent on a stream (ADR-0024
+	// decision 16): written only while the record names that stream, so a
+	// push on an older stream never moves a newer stream's state (issue
+	// #263), and only while the workload is active. No row means it was not
+	// written: the workload is unknown, retired, or a newer stream holds the
+	// record.
+	MarkWorkloadStreamPending(ctx context.Context, arg MarkWorkloadStreamPendingParams) (int64, error)
 	// A directive for the stream of one workload rides the same channel as
 	// render announcements, keyed by the workload; the replica holding that
 	// stream, if any, sends it (ADR-0018 as amended). It is sent outside any
@@ -232,20 +247,21 @@ type Querier interface {
 	Ping(ctx context.Context) (int32, error)
 	RecordOperatorTokenUse(ctx context.Context, arg RecordOperatorTokenUseParams) error
 	RecordProvisioningTokenUse(ctx context.Context, arg RecordProvisioningTokenUseParams) error
+	// An effective state the agent reported on a stream (ADR-0024 decisions
+	// 6, 7, 16), with the sync state derived from it, in one statement: both
+	// are written only while the record names the stream that reported it
+	// and the workload is active, so an older stream's report never lands on
+	// a newer stream's (issue #263). Nothing else writes last_acked_at
+	// (migration 00007); a failed kernel apply stamps last_apply_failed_at.
+	// A committed activation installed the owned table, so a table recorded
+	// absent is present again (migration 00012). A report with no refusal
+	// resolves the incompatible refusal; one naming unknown features records
+	// it (migration 00021). No row means nothing was written.
+	RecordTargetEffectiveState(ctx context.Context, arg RecordTargetEffectiveStateParams) (int64, error)
 	// The Hello also stamps the credential the stream opened on (migration
 	// 00018); a caller that knows of none passes both NULL and leaves the
 	// stamp as it was, so the pair is never half-written or made up.
 	RecordWorkloadAgent(ctx context.Context, arg RecordWorkloadAgentParams) (int64, error)
-	// An APPLIED acknowledgement: the version, the resulting state, and the
-	// instant. Nothing else writes last_acked_at (migration 00007). An apply
-	// that succeeded installed the owned table, so a table recorded absent is
-	// present again (migration 00012), and the agent took a policy, so no
-	// refusal stands (migration 00021).
-	RecordWorkloadApplied(ctx context.Context, arg RecordWorkloadAppliedParams) (int64, error)
-	// A FAILED acknowledgement: the degraded state, the agent's detail, and the
-	// instant. The applied version is untouched; the agent is still on it.
-	// Nothing else writes last_apply_failed_at (migration 00007).
-	RecordWorkloadApplyFailed(ctx context.Context, arg RecordWorkloadApplyFailedParams) (int64, error)
 	// One flow report's reading of the agent's clock (migration 00010). A
 	// skewed reading records its offset and instant and marks the skew current;
 	// a reading within tolerance only clears the mark, and writes nothing when
@@ -278,10 +294,6 @@ type Querier interface {
 	// being retired: no row means it is unknown or retired, and the stream of a
 	// retired workload ends at the next one (ADR-0023).
 	RecordWorkloadInventory(ctx context.Context, arg RecordWorkloadInventoryParams) (int64, error)
-	// An INCOMPATIBLE acknowledgement (migration 00021): the degraded state,
-	// the detail, the feature names the agent does not know, and the instant.
-	// It is not a failed apply and leaves last_apply_failed_at as it was.
-	RecordWorkloadPolicyIncompatible(ctx context.Context, arg RecordWorkloadPolicyIncompatibleParams) (int64, error)
 	// A late renewal (one made with an already-expired credential, within the
 	// grace) also replaces the workload's late-renewal record; an on-time one
 	// leaves it (ADR-0016 as amended).
@@ -290,12 +302,16 @@ type Querier interface {
 	// refuses it here.
 	RecordWorkloadRenewal(ctx context.Context, arg RecordWorkloadRenewalParams) (int64, error)
 	// Stamped by the sync path whenever it sends the workload a snapshot,
-	// whatever caused it; nothing else writes it (ADR-0018 as amended).
+	// whatever caused it; nothing else writes it (ADR-0018 as amended). The
+	// instant is the one the snapshot went onto the stream, and the stamp
+	// only moves forward, so a late write from a stream that has ended never
+	// moves it behind a newer stream's own (issue #263).
 	RecordWorkloadSnapshotSent(ctx context.Context, arg RecordWorkloadSnapshotSentParams) (int64, error)
 	// The open of a sync stream, once the serving replica has registered it:
 	// the stream's state and the random id the replica gave it (migration
 	// 00019), in one statement, so a stream registering replaces the id
-	// atomically. Nothing else writes sync_stream_id. A stream opens only at a
+	// atomically. Only this and the offline mark, which releases the id,
+	// write sync_stream_id. A stream opens only at a
 	// matching contract version, so it resolves a contract version refusal
 	// (migration 00021); an incompatible policy stands until an APPLIED
 	// acknowledgement.
@@ -374,7 +390,6 @@ type Querier interface {
 	UpsertRenderBasisAuthored(ctx context.Context, arg UpsertRenderBasisAuthoredParams) error
 	UpsertRenderBasisWorkload(ctx context.Context, arg UpsertRenderBasisWorkloadParams) error
 	UpsertTargetDesiredState(ctx context.Context, arg UpsertTargetDesiredStateParams) error
-	UpsertWorkloadPolicy(ctx context.Context, arg UpsertWorkloadPolicyParams) error
 }
 
 var _ Querier = (*Queries)(nil)
