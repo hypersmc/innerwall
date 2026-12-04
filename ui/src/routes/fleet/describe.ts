@@ -1,20 +1,23 @@
 import type { Workload } from "@/api/schema";
+import {
+	effective,
+	effectiveRevision,
+	revision,
+	stateDetail,
+	unreported,
+} from "@/lib/effective";
 import { ago, relative, since, span, stamp } from "@/lib/format";
 
 // The fleet table's words for a workload's sync and credential, from the
 // workload object alone. Each note states only what a field holds: the
-// surface records when a version was rendered, not when it reached the
-// agent, and when the agent last acknowledged an apply or reported a
-// failed one.
-
-// version prints a policy version; zero means none has been applied.
-export function version(v: number): string {
-	return v === 0 ? "—" : `v${v}`;
-}
+// desired revision against the effective state the agent last reported,
+// and when the agent last reported or last failed an activation. The
+// effective-state words are src/lib/effective.ts's, shared with the
+// workload detail and the promote dialog.
 
 // enforcementRemoved says the agent's owned firewall table is gone from
 // the host's kernel, as its heartbeats report: the local kill switch, or
-// another tool, removed it. The version the agent acknowledged still
+// another tool, removed it. The revision the agent last reported still
 // stands, so the sync state alone would keep saying the host runs it;
 // nothing on the host is enforced or observed until the table is back
 // (issue #64).
@@ -54,20 +57,17 @@ export function syncNote(w: Workload, now = Date.now()): string {
 	const s = w.sync;
 	if (enforcementRemoved(w)) {
 		const since = w.health.owned_table.absent_since;
-		return since
-			? `${version(s.applied_version)} not installed · ${ago(since, now)}`
-			: `${version(s.applied_version)} not installed`;
+		const what = `${revision(effectiveRevision(w))} not installed`;
+		return since ? `${what} · ${ago(since, now)}` : what;
 	}
 	switch (s.state) {
-		case "degraded":
-			if (s.latest_version > s.applied_version) {
-				return s.applied_version === 0
-					? `v${s.latest_version} failed`
-					: `v${s.applied_version} · v${s.latest_version} failed`;
-			}
-			return s.last_apply_failed_at
-				? `apply failed ${ago(s.last_apply_failed_at, now)}`
-				: "apply failed";
+		case "degraded": {
+			const detail = stateDetail(w);
+			return s.last_apply_failed_at &&
+				effective(w)?.activation === "not-activated"
+				? `${detail} · failed ${ago(s.last_apply_failed_at, now)}`
+				: detail;
+		}
 		case "offline": {
 			if (reconnecting(w))
 				return "control channel down · flow reports arriving";
@@ -78,16 +78,14 @@ export function syncNote(w: Workload, now = Date.now()): string {
 				? `no contact for ${since(contact, now)}`
 				: "never connected";
 		}
+		case "pending":
+			return stateDetail(w);
 		default:
-			// A newer version than the one applied is drift in flight, whatever
-			// state the stream last reported: after a mode change the list
-			// shows it here until the agent applies it.
-			if (s.latest_version > s.applied_version) {
-				return s.latest_rendered_at
-					? `v${s.latest_version} rendered ${ago(s.latest_rendered_at, now)}`
-					: `v${s.latest_version} not yet applied`;
-			}
-			return "";
+			// A desired revision the agent has not reported effective is
+			// drift in flight, whatever state the stream last recorded:
+			// after a mode change the list shows it here until the agent
+			// reports it.
+			return unreported(w) ? stateDetail(w) : "";
 	}
 }
 

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { EvidenceGap, Workload } from "@/api/schema";
 import { between } from "@/lib/gaps";
-import { minutesAgo, workload } from "@/test/fixtures";
+import {
+	inbound,
+	minutesAgo,
+	notActivated,
+	waitingSet,
+	workload,
+} from "@/test/fixtures";
 import { addressGroup, peer, row as srcDst, wref } from "@/test/map";
 import { gap, peerService, ps, rollups } from "@/test/review";
 import {
@@ -250,7 +256,7 @@ function ready(n = 3): Workload[] {
 		workload({
 			hostname: `checkout-0${i + 1}`,
 			mode: "simulation",
-			sync: { state: "synced", applied_version: 4, latest_version: 4 },
+			sync: { state: "synced", inbound: inbound(4, 4) },
 		}),
 	);
 }
@@ -365,14 +371,13 @@ describe("the verdict", () => {
 			w[0].sync = {
 				...w[0].sync,
 				state: "synced",
-				applied_version: 3,
-				latest_version: 4,
+				inbound: inbound(3, 4),
 			};
 			const v = verdictOf(w, rollups({}));
 			expect(v.failing.map((c) => c.id)).toEqual(["no-traffic", "pending"]);
 			expect(v.caveats).toEqual([
 				noTraffic,
-				"checkout-01 has not applied its latest policy (applied v3, rendered v4)",
+				"checkout-01 is pending (revision 4 sent, not yet reported)",
 			]);
 			expect(v.sub).toBe(
 				"Nothing was observed in simulation in this range, and not every workload in scope is simulating on its latest policy.",
@@ -495,11 +500,10 @@ describe("the verdict", () => {
 				w[0].sync = {
 					...w[0].sync,
 					state: "degraded",
-					applied_version: 41,
-					latest_version: 42,
+					inbound: notActivated(41, 42),
 				};
 			},
-			"checkout-prod-07 is degraded (applied v41, rendered v42) — its flows were evaluated against stale policy",
+			"checkout-prod-07 is degraded (revision 42 not activated) — its flows were evaluated against stale policy",
 		],
 		[
 			"offline",
@@ -515,11 +519,10 @@ describe("the verdict", () => {
 				w[0].sync = {
 					...w[0].sync,
 					state: "synced",
-					applied_version: 3,
-					latest_version: 4,
+					inbound: inbound(3, 4),
 				};
 			},
-			"checkout-01 has not applied its latest policy (applied v3, rendered v4)",
+			"checkout-01 is pending (revision 4 sent, not yet reported)",
 		],
 		[
 			"visibility",
@@ -530,6 +533,24 @@ describe("the verdict", () => {
 			"2 workloads in scope are still in visibility mode and produced no verdict",
 		],
 	];
+	it("names a pending workload waiting for a set in the shared words", () => {
+		const w = ready();
+		w[0].sync = {
+			...w[0].sync,
+			state: "pending",
+			inbound: inbound(3, 4, {
+				activation: "not-activated",
+				reason: "waiting for 1 set below its floor",
+				held_revision: 4,
+				sets_behind_floor: [waitingSet("a1", 9, 8)],
+			}),
+		};
+		const v = verdictOf(w);
+		expect(v.failing.map((c) => c.id)).toEqual(["pending"]);
+		expect(v.caveats[0]).toBe(
+			"checkout-01 is pending (revision 4 waiting for 1 set)",
+		);
+	});
 	for (const [id, breakIt, line] of broken) {
 		it(`fails on its own when a workload is ${id}, with its own line`, () => {
 			const w = ready();
@@ -550,8 +571,7 @@ describe("the verdict", () => {
 		w[0].sync = {
 			...w[0].sync,
 			state: "degraded",
-			applied_version: 1,
-			latest_version: 2,
+			inbound: inbound(1, 2),
 		};
 		w[1].mode = "visibility";
 		w[2].sync = { ...w[2].sync, state: "offline" };
@@ -915,7 +935,7 @@ describe("promotion", () => {
 	const degraded = workload({
 		hostname: "checkout-prod-07",
 		mode: "simulation",
-		sync: { state: "degraded", applied_version: 41, latest_version: 42 },
+		sync: { state: "degraded", inbound: notActivated(41, 42) },
 	});
 	const done = workload({ hostname: "checkout-99", mode: "enforced" });
 	const refs = [...w, vis, degraded, done].map((x) => ({

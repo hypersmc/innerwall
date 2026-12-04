@@ -10,6 +10,52 @@ export const hoursFromNow = (h: number) =>
 
 let serial = 0;
 
+type Inbound = Workload["sync"]["inbound"];
+type Effective = NonNullable<Inbound["effective"]>;
+
+// inbound is the inbound direction of a workload's sync object: the
+// kernel enforcing revision effective, committed, against desired. A
+// desired revision ahead of the effective one is sent and not yet
+// reported unless the options say the agent holds it; zero effective is a
+// kernel that enforces no revision. Options override any field of the
+// effective state, and a null effective option means none reported.
+export function inbound(
+	effective: number,
+	desired: number,
+	options: Partial<Effective> & {
+		renderedAt?: string;
+		desiredMode?: Workload["mode"];
+		reported?: false;
+	} = {},
+): Inbound {
+	const { renderedAt, desiredMode, reported, ...rest } = options;
+	return {
+		desired:
+			desired === 0
+				? null
+				: {
+						revision: desired,
+						mode: desiredMode ?? "simulation",
+						rendered_at: renderedAt ?? minutesAgo(60),
+					},
+		effective:
+			reported === false
+				? null
+				: {
+						reported_at: minutesAgo(1),
+						revision: effective,
+						mode: effective === 0 ? null : "simulation",
+						activated_at: effective === 0 ? null : minutesAgo(90),
+						activation: "committed",
+						reason: "",
+						held_revision: effective,
+						sets_behind_floor: [],
+						missing_segment_ids: [],
+						...rest,
+					},
+	};
+}
+
 export function workload(
 	overrides: Partial<Omit<Workload, "sync" | "health">> & {
 		sync?: Partial<Workload["sync"]>;
@@ -41,10 +87,8 @@ export function workload(
 		...rest,
 		sync: {
 			state: "synced",
-			applied_version: 4,
-			latest_version: 4,
-			latest_rendered_at: minutesAgo(60),
 			error: "",
+			inbound: inbound(4, 4),
 			last_snapshot_sent_at: minutesAgo(60),
 			last_acked_at: null,
 			last_apply_failed_at: null,
@@ -72,6 +116,41 @@ export function workload(
 				last_presented: null,
 				...health?.credential,
 			},
+		},
+	};
+}
+
+// notActivated is the inbound direction of an agent that holds desired
+// and could not activate it on the kernel, which keeps enforcing
+// effective: the degraded workload's.
+export function notActivated(
+	effective: number,
+	desired: number,
+	reason = "kernel transaction failed",
+): Inbound {
+	return inbound(effective, desired, {
+		activation: "not-activated",
+		reason,
+		held_revision: desired,
+	});
+}
+
+// waitingSet is a set a direction waits for, standing for the workloads
+// labelled role=db; held is the generation the agent holds.
+export function waitingSet(
+	id: string,
+	floor: number,
+	held: number,
+): Effective["sets_behind_floor"][number] {
+	return {
+		set_id: id.padEnd(64, "0"),
+		floor,
+		held_generation: held,
+		peers: {
+			kind: "selector",
+			selector: { role: ["db"] },
+			address_group: null,
+			prefixes: [],
 		},
 	};
 }

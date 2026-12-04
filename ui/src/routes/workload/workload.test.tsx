@@ -2,7 +2,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { EvidenceGap, Flow, RenderedPolicy, Workload } from "@/api/schema";
-import { hoursFromNow, minutesAgo, workload } from "@/test/fixtures";
+import {
+	hoursFromNow,
+	inbound,
+	minutesAgo,
+	waitingSet,
+	workload,
+} from "@/test/fixtures";
 import {
 	chip,
 	gapsOf,
@@ -40,9 +46,13 @@ const db = workload({
 	],
 	sync: {
 		state: "degraded",
-		applied_version: 41,
-		latest_version: 42,
-		latest_rendered_at: minutesAgo(4),
+		inbound: inbound(41, 42, {
+			renderedAt: minutesAgo(4),
+			activation: "not-activated",
+			reason:
+				"nft: Error: Could not process rule: set innerwall_peers_r7 exceeds element limit (4096)",
+			held_revision: 42,
+		}),
 		last_acked_at: minutesAgo(90),
 		last_apply_failed_at: minutesAgo(4),
 		error:
@@ -79,6 +89,18 @@ const policy: RenderedPolicy = {
 			protocol: "tcp",
 			ports: [{ start: 5432, end: 5432 }],
 			peer_cidrs: ["10.0.0.10/32", "10.0.0.11/32"],
+			sets: [
+				{
+					id: "a4c9e0f1b2d3a4c9e0f1b2d3a4c9e0f1b2d3a4c9e0f1b2d3a4c9e0f1b2d3a4c9",
+					generation: 7,
+					peers: {
+						kind: "selector",
+						selector: { role: ["web"] },
+						address_group: null,
+						prefixes: [],
+					},
+				},
+			],
 			verdict: "allowed",
 		},
 		{
@@ -91,6 +113,7 @@ const policy: RenderedPolicy = {
 			protocol: "tcp",
 			ports: [],
 			peer_cidrs: ["10.40.0.0/16"],
+			sets: [],
 			verdict: "allowed",
 		},
 	],
@@ -407,18 +430,25 @@ describe("workload detail", () => {
 		renderApp(`/workloads/${db.id}`);
 		const card = await screen.findByTestId("status-card");
 		// The alert card says the state; the card keeps the facts only.
-		expect(card).not.toHaveTextContent("Degraded — last apply failed");
-		expect(card).toHaveTextContent("appliedv41");
-		expect(card).toHaveTextContent("renderedv42 (not applied)");
-		expect(card).toHaveTextContent("last ack4m ago · FAILED");
-		expect(card).toHaveTextContent("rendered at4m ago");
+		expect(card).not.toHaveTextContent("Degraded — revision 42 not activated");
+		expect(screen.getByTestId("desired-state")).toHaveTextContent(
+			"revision 42 · simulationrendered 4m ago",
+		);
+		expect(screen.getByTestId("effective-state")).toHaveTextContent(
+			"revision 41 · simulationactivated 1h ago",
+		);
+		// The reason is the error shown below once, not again here.
+		expect(screen.getByTestId("activation")).toHaveTextContent(
+			/^not activatedthe agent holds revision 42$/,
+		);
+		expect(card).toHaveTextContent("last report4m ago · FAILED");
 		expect(card).toHaveTextContent("last snapshotnone recorded");
 		expect(card).toHaveTextContent(
 			"set innerwall_peers_r7 exceeds element limit (4096)",
 		);
 		// What the state means is its alert card's, above the status card.
 		expect(screen.getByTestId("alert-degraded")).toHaveTextContent(
-			"Host stays on v41 (its last good policy). The control plane resends a full snapshot on the next attempt.",
+			"revision 42 not activated. The host keeps enforcing revision 41, the last complete state it activated. The agent retries a transient kernel failure itself; the control plane never answers a failure with a fresh snapshot, which would loop.",
 		);
 		expect(
 			within(screen.getByTestId("state-chips")).getByRole("button", {
@@ -461,8 +491,7 @@ describe("workload detail", () => {
 				sync: {
 					...db.sync,
 					state: "synced",
-					applied_version: 41,
-					latest_version: 41,
+					inbound: inbound(41, 41),
 					error: "",
 				},
 				health: {
@@ -484,7 +513,7 @@ describe("workload detail", () => {
 				"enforcement-removed",
 			),
 		).toHaveTextContent(
-			"The agent reports its firewall table gone from the host since 6m ago, so nothing here is enforced or observed, and the blind interval is recorded as an evidence gap. v41 stays acknowledged",
+			"The agent reports its firewall table gone from the host since 6m ago, so nothing here is enforced or observed, and the blind interval is recorded as an evidence gap. Its desired state stays on the host's disk",
 		);
 		const cell = await screen.findByTestId("evidence-gaps");
 		expect(cell).toHaveTextContent(
@@ -541,14 +570,62 @@ describe("workload detail", () => {
 		expect(card).not.toHaveTextContent("Offline");
 	});
 
+	it("names the sets a pending direction waits for, by what they hold", async () => {
+		const waiting = {
+			...db,
+			sync: {
+				...db.sync,
+				state: "pending" as const,
+				error: "",
+				last_apply_failed_at: null,
+				inbound: inbound(41, 42, {
+					activation: "not-activated",
+					reason: "waiting for 2 sets below their floor",
+					held_revision: 42,
+					sets_behind_floor: [
+						waitingSet("a4c9e0f1b2d3", 7, 6),
+						{
+							set_id: "0b7d6e5f4a3b".padEnd(64, "0"),
+							floor: 4,
+							held_generation: 0,
+							peers: {
+								kind: "address-group" as const,
+								selector: null,
+								address_group: {
+									id: "6f1c2c7e-3a51-4c58-9a57-1d6f0c1e2b40",
+									name: "office",
+								},
+								prefixes: [],
+							},
+						},
+					],
+				}),
+			},
+		};
+		surface({ workload: () => waiting });
+		renderApp(`/workloads/${db.id}`);
+		expect(await screen.findByTestId("status-card")).toHaveTextContent(
+			/^PolicyPending — revision 42 waiting for 2 sets/,
+		);
+		expect(screen.getByTestId("activation")).toHaveTextContent(
+			"not activatedwaiting for 2 sets below their floorthe agent holds revision 42",
+		);
+		const waits = screen.getByTestId("waiting-for");
+		expect(waits).toHaveTextContent(
+			"workloads role=dbset a4c9e0f1b2d3 · needs generation 7, holds 6",
+		);
+		expect(waits).toHaveTextContent(
+			"address group officeset 0b7d6e5f4a3b · needs generation 4, holds 0",
+		);
+	});
+
 	it("says each alarm once: the status line only without an alert card, the credential plain beside its card", async () => {
 		const synced = {
 			...db,
 			sync: {
 				...db.sync,
 				state: "synced" as const,
-				applied_version: 42,
-				latest_version: 42,
+				inbound: inbound(42, 42),
 				error: "",
 			},
 			health: {
@@ -564,7 +641,7 @@ describe("workload detail", () => {
 		const { unmount } = renderApp(`/workloads/${db.id}`);
 		// The status line leads the first status card, under its title.
 		expect(await screen.findByTestId("status-card")).toHaveTextContent(
-			/^PolicySynced — v42 applied/,
+			/^PolicySynced — revision 42 committed/,
 		);
 		unmount();
 
@@ -895,7 +972,9 @@ describe("workload detail", () => {
 		surface();
 		renderApp(`/workloads/${db.id}/policy`);
 		expect(
-			await screen.findByText("rendered 4m ago, not applied — host is on v41"),
+			await screen.findByText(
+				"rendered 4m ago, not yet enforced — the host enforces revision 41",
+			),
 		).toBeInTheDocument();
 		const card = screen.getByRole("article", { name: "postgres from web" });
 		expect(within(card).getByText("aa5b70e7/tcp")).toBeInTheDocument();
@@ -907,6 +986,10 @@ describe("workload detail", () => {
 		expect(within(card).getByTestId("rule-instants")).toHaveTextContent(
 			"changed 2h ago · added 3d ago",
 		);
+		// Each rule names the sets its peers are held in, with generations.
+		expect(within(card).getByTestId("rule-sets")).toHaveTextContent(
+			"workloads role=web (set a4c9e0f1b2d3, generation 7)",
+		);
 		const gone = screen.getByRole("article", { name: "0d9c11aa/tcp" });
 		expect(
 			within(gone).getByText("authored rule since removed"),
@@ -917,8 +1000,8 @@ describe("workload detail", () => {
 		);
 		await waitFor(() =>
 			expect(
-				screen.getByRole("tab", { name: /Applied policy/ }),
-			).toHaveTextContent("Applied policy2"),
+				screen.getByRole("tab", { name: /Desired policy/ }),
+			).toHaveTextContent("Desired policy2"),
 		);
 	});
 
@@ -1057,8 +1140,7 @@ describe("mode change from the detail", () => {
 				sync: {
 					...db.sync,
 					state: "synced",
-					applied_version: 42,
-					latest_version: 42,
+					inbound: inbound(42, 42),
 					error: "",
 				},
 			}),
@@ -1109,8 +1191,7 @@ describe("mode change from the detail", () => {
 				sync: {
 					...db.sync,
 					state: "synced",
-					applied_version: 42,
-					latest_version: 42,
+					inbound: inbound(42, 42),
 					error: "",
 				},
 			}),

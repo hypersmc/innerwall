@@ -3,17 +3,23 @@ import type { RenderedPolicy, RenderedRule, Workload } from "@/api/schema";
 import { verdicts } from "@/components/fleet/status";
 import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { SeverityNote } from "@/components/StatusGlyph";
+import {
+	effectiveRevision,
+	revision,
+	setPeersText,
+	shortId,
+} from "@/lib/effective";
 import { ago } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
 import { cn } from "@/lib/utils";
-import { version } from "../fleet/describe";
 import { peersText, portsText, ruleId } from "./rules";
 
-// PolicyTab is the workload's persisted rendered policy: the resolved
-// rules its agent is sent, each traced to the authored rule and ruleset
-// it came from, with that rule's own instants. The surface persists the
-// latest render only, so when the host has not applied it the header
-// says which version the host is on and the rules shown are the latest.
+// PolicyTab is the workload's persisted desired state read as rules: the
+// resolved rules its agent is sent, each traced to the authored rule and
+// ruleset it came from, with that rule's own instants and the sets its
+// peers are held in. The surface persists the desired state only, so when
+// the host does not yet enforce it the header says which revision the
+// host enforces and the rules shown are the desired ones.
 export function PolicyTab({
 	w,
 	policy,
@@ -26,8 +32,8 @@ export function PolicyTab({
 		return <ProblemNotice what="the rendered policy" error={policy.error} />;
 	}
 	const p = policy.data;
-	const applied = w.sync.applied_version;
-	const behind = p.version > applied;
+	const enforced = effectiveRevision(w);
+	const behind = p.version > enforced;
 
 	if (p.version === 0) {
 		return (
@@ -41,18 +47,18 @@ export function PolicyTab({
 		<div>
 			<div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
 				<span className="type-dense text-secondary">
-					{behind ? "Rendered policy" : "Rendered policy applied on host"}
+					{behind ? "Desired policy" : "Desired policy, enforced on host"}
 				</span>
 				<span className="inline-flex h-[22px] items-center rounded-full border border-overlay px-2 type-mono-sm text-primary">
-					v{p.version}
+					{revision(p.version)}
 				</span>
 				{behind ? (
 					<SeverityNote level="alert" className="type-dense">
-						rendered{p.rendered_at ? ` ${ago(p.rendered_at)}` : ""}, not applied
-						—{" "}
-						{applied === 0
-							? "host has applied none"
-							: `host is on ${version(applied)}`}
+						rendered{p.rendered_at ? ` ${ago(p.rendered_at)}` : ""}, not yet
+						enforced —{" "}
+						{enforced === 0
+							? "the host enforces no revision"
+							: `the host enforces ${revision(enforced)}`}
 					</SeverityNote>
 				) : null}
 			</div>
@@ -68,9 +74,10 @@ export function PolicyTab({
 				</div>
 			)}
 			<p className="mt-4 max-w-[720px] type-caption text-tertiary">
-				Agents receive fully resolved rules (concrete peer addresses); selectors
-				are resolved by the control plane. Rule ids carry the authored rule for
-				provenance. Traffic no rule admits is{" "}
+				Agents receive resolved rules whose peers are held in sets of concrete
+				addresses; selectors are resolved by the control plane, and each set's
+				generation advances when its members change. Rule ids carry the authored
+				rule for provenance. Traffic no rule admits is{" "}
 				<span
 					className={cn(
 						"inline-flex items-center gap-1 align-top type-control",
@@ -116,6 +123,19 @@ function RuleCard({ r }: { r: RenderedRule }) {
 			</div>
 			<div
 				className="col-span-2 mt-1 type-mono-xs text-tertiary"
+				data-testid="rule-sets"
+			>
+				{r.sets.length === 0
+					? "no sets"
+					: r.sets
+							.map(
+								(set) =>
+									`${setPeersText(set.peers)} (set ${shortId(set.id)}, generation ${set.generation ?? "new"})`,
+							)
+							.join(" · ")}
+			</div>
+			<div
+				className="col-span-2 type-mono-xs text-tertiary"
 				data-testid="rule-instants"
 			>
 				{instants(r)}
