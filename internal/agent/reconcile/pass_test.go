@@ -206,6 +206,16 @@ func TestClassify(t *testing.T) {
 		{"no local endpoint", conn(6, "10.0.0.2", "10.0.0.3", 80, 0), passFull, skipAmbiguous},
 		{"unmodeled protocol", conn(47, "10.0.0.2", local, 0, 0), passFull, skipAmbiguous},
 		{"the target originated it", conn(6, local, "10.0.0.2", 443, 0), passFull, keep},
+		{"translated, not admitted as named", func() conntrack.Conn {
+			c := conn(6, "10.0.0.2", local, 80, nft.RuleMark(1))
+			c.Translated = true
+			return c
+		}(), passFull, skipAmbiguous},
+		{"expected by another connection", func() conntrack.Conn {
+			c := conn(6, "10.0.0.2", local, 2021, 0)
+			c.Related = true
+			return c
+		}(), passFull, skipAmbiguous},
 		{"invalid address", conntrack.Conn{Proto: 6, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Dst: netip.MustParseAddr(local)}, passFull, skipAmbiguous},
 	} {
 		if got := classify(c.conn, isLocal, j, c.kind); got != c.want {

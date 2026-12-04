@@ -43,6 +43,16 @@ type Conn struct {
 	ICMPID   uint16
 	ICMPType uint8
 	ICMPCode uint8
+	// Translated says the kernel rewrites the connection's addresses or
+	// ports: its reply direction is not the mirror of its original one.
+	// The chain sees such a connection's packets after the rewrite, or not
+	// at all when they are forwarded to another namespace, so the
+	// original direction does not say what a rule matched.
+	Translated bool
+	// Related says the entry was expected by another connection (it has a
+	// master): the chain accepts it as related traffic, whatever its own
+	// addresses and ports.
+	Related bool
 }
 
 // Protocol numbers as the kernel reports them.

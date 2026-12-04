@@ -424,3 +424,49 @@ func TestRevokedCountedByTheLogPath(t *testing.T) {
 		t.Fatalf("the dump counted a revoked connection: %+v", got)
 	}
 }
+
+// TestConnFromNamesTranslationAndExpectation covers what the pass skips
+// on: an entry whose reply direction is not the mirror of its original
+// one is translated, by address or by port alone; one with a master was
+// expected by another connection; an entry reported without a reply
+// direction is neither.
+func TestConnFromNamesTranslationAndExpectation(t *testing.T) {
+	mirror := func(f *ct.Flow) {
+		f.TupleReply.IP.SourceAddress = f.TupleOrig.IP.DestinationAddress
+		f.TupleReply.IP.DestinationAddress = f.TupleOrig.IP.SourceAddress
+		f.TupleReply.Proto.Protocol = f.TupleOrig.Proto.Protocol
+		f.TupleReply.Proto.SourcePort = f.TupleOrig.Proto.DestinationPort
+		f.TupleReply.Proto.DestinationPort = f.TupleOrig.Proto.SourcePort
+	}
+	plain := flow("10.0.0.2", "10.0.0.10", 6, 80, 0, 0, 0)
+	if c := ConnFrom(plain); c.Translated || c.Related {
+		t.Fatalf("no reply direction: %+v", c)
+	}
+	mirror(plain)
+	if c := ConnFrom(plain); c.Translated || c.Related {
+		t.Fatalf("mirrored reply: %+v", c)
+	}
+	forwarded := flow("10.0.0.2", "10.0.0.10", 6, 8080, 0, 0, 0)
+	mirror(forwarded)
+	forwarded.TupleReply.IP.SourceAddress = netip.MustParseAddr("172.17.0.2")
+	if c := ConnFrom(forwarded); !c.Translated {
+		t.Fatal("a rewritten destination address is not named translated")
+	}
+	redirected := flow("10.0.0.2", "10.0.0.10", 17, 53, 0, 0, 0)
+	mirror(redirected)
+	redirected.TupleReply.Proto.SourcePort = 5353
+	if c := ConnFrom(redirected); !c.Translated {
+		t.Fatal("a rewritten destination port is not named translated")
+	}
+	ping := flow("fd00::2", "fd00::10", 58, 0, 0, 0, 0)
+	mirror(ping)
+	if c := ConnFrom(ping); c.Translated {
+		t.Fatal("an ICMP entry with mirrored addresses is named translated")
+	}
+	expected := flow("10.0.0.2", "10.0.0.10", 6, 2021, 0, 0, 0)
+	mirror(expected)
+	expected.TupleMaster.IP.SourceAddress = netip.MustParseAddr("10.0.0.2")
+	if c := ConnFrom(expected); !c.Related || c.Translated {
+		t.Fatalf("an entry with a master: %+v", c)
+	}
+}

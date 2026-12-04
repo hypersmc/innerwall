@@ -443,7 +443,26 @@ func ConnFrom(f *ct.Flow) Conn {
 		Src: f.TupleOrig.IP.SourceAddress.Unmap(), Dst: f.TupleOrig.IP.DestinationAddress.Unmap(),
 		SrcPort: f.TupleOrig.Proto.SourcePort, DstPort: f.TupleOrig.Proto.DestinationPort,
 		ICMPID: f.TupleOrig.Proto.ICMPID, ICMPType: f.TupleOrig.Proto.ICMPType, ICMPCode: f.TupleOrig.Proto.ICMPCode,
+		Translated: translated(f), Related: f.TupleMaster.IP.SourceAddress.IsValid(),
 	}
+}
+
+// translated reports whether f's reply direction is anything but the
+// mirror of its original one: the addresses swapped and, for TCP and UDP,
+// the ports swapped. An entry reported without a reply direction is not
+// taken as translated.
+func translated(f *ct.Flow) bool {
+	o, r := f.TupleOrig, f.TupleReply
+	if !r.IP.SourceAddress.IsValid() || !r.IP.DestinationAddress.IsValid() {
+		return false
+	}
+	if r.IP.SourceAddress.Unmap() != o.IP.DestinationAddress.Unmap() || r.IP.DestinationAddress.Unmap() != o.IP.SourceAddress.Unmap() {
+		return true
+	}
+	if o.Proto.Protocol == protoTCP || o.Proto.Protocol == protoUDP {
+		return r.Proto.SourcePort != o.Proto.DestinationPort || r.Proto.DestinationPort != o.Proto.SourcePort
+	}
+	return false
 }
 
 // inbound maps a flow to an observation without counters, or nothing

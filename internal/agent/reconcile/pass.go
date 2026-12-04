@@ -40,8 +40,9 @@ import (
 // judged afresh.
 //
 // The pass never touches a connection carrying the management and system
-// value, loopback, a connection with no local endpoint or with both, or
-// one whose protocol it does not model, and counts each. A connection the
+// value, loopback, a connection with no local endpoint or with both, one
+// whose addresses or ports the kernel rewrites, one another connection
+// expected, or one whose protocol it does not model, and counts each. A connection the
 // target originated is outside what the inbound direction judges and is
 // left as it is: that is also what keeps the agent's own stream to the
 // control plane out of reach.
@@ -387,6 +388,14 @@ func classify(c conntrack.Conn, isLocal func(netip.Addr) bool, j *judge, kind pa
 		return skipSystem
 	}
 	if !c.Src.IsValid() || !c.Dst.IsValid() || c.Loopback() {
+		return skipAmbiguous
+	}
+	if c.Translated || c.Related {
+		// A connection the kernel rewrites reaches the chain with other
+		// addresses or ports than its original direction names, or is
+		// forwarded past it; one another connection expected is accepted
+		// as related. Neither can be judged from what the entry says, and
+		// revoking on a guess would cut a session policy admits.
 		return skipAmbiguous
 	}
 	srcLocal, dstLocal := isLocal(c.Src), isLocal(c.Dst)
