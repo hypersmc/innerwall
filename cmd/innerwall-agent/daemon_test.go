@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/innerwall-dev/innerwall/internal/agent/collect"
+	"github.com/innerwall-dev/innerwall/internal/agent/collect/conntrack"
 	"github.com/innerwall-dev/innerwall/internal/agent/credential"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
 	"github.com/innerwall-dev/innerwall/internal/ca"
@@ -69,6 +70,15 @@ func (idleSource) Run(ctx context.Context, _ func(collect.Observation)) error {
 	<-ctx.Done()
 	return nil
 }
+
+// noConnections is a connection-tracking table holding nothing, so a
+// reconciliation pass the daemon runs touches nothing on the host.
+type noConnections struct{}
+
+func (noConnections) List(context.Context, uint32, uint32) ([]conntrack.Conn, error) { return nil, nil }
+func (noConnections) SetMark(context.Context, conntrack.Conn, uint32, uint32) error  { return nil }
+func (noConnections) Delete(context.Context, conntrack.Conn) error                   { return nil }
+func (noConnections) Close() error                                                   { return nil }
 
 // expiredCredential signs a credential for key and id with the root in
 // caDir that expired a minute ago: what a daemon finds on disk after a
@@ -179,7 +189,7 @@ func TestDaemonStartsWithExpiredCredential(t *testing.T) {
 	go func() {
 		done <- daemon(dctx, daemonOptions{
 			server: lis.Addr().String(), stateDir: stateDir, bufferRecords: 100, windowKeys: 100, dumpMax: 100,
-			table: nft.DefaultTable, nflogGroup: nft.DefaultNflogGroup, log: quiet, runner: runner, sources: idleSource{},
+			table: nft.DefaultTable, nflogGroup: nft.DefaultNflogGroup, log: quiet, runner: runner, sources: idleSource{}, connections: noConnections{},
 		})
 	}()
 

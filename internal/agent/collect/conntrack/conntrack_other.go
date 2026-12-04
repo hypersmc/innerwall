@@ -31,3 +31,20 @@ var _ collect.Source = (*Source)(nil)
 func (s *Source) Run(context.Context, func(collect.Observation)) error {
 	return errors.New("conntrack: flow observation is supported on Linux only")
 }
+
+// Table is the connection-tracking table; unsupported on this host.
+type Table struct{}
+
+var errUnsupported = errors.New("conntrack: connection tracking is supported on Linux only")
+
+// List is unsupported on this host.
+func (*Table) List(context.Context, uint32, uint32) ([]Conn, error) { return nil, errUnsupported }
+
+// SetMark is unsupported on this host.
+func (*Table) SetMark(context.Context, Conn, uint32, uint32) error { return errUnsupported }
+
+// Delete is unsupported on this host.
+func (*Table) Delete(context.Context, Conn) error { return errUnsupported }
+
+// Close does nothing on this host.
+func (*Table) Close() error { return nil }

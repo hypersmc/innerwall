@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/innerwall-dev/innerwall/internal/agent/collect/conntrack"
 	"github.com/innerwall-dev/innerwall/internal/agent/enforce/nft"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 )
@@ -55,6 +57,28 @@ type Config struct {
 	// held before. Nothing when nil.
 	OnApplied func(at time.Time)
 	Log       *slog.Logger
+
+	// Connections is the target's connection-tracking table, which the
+	// reconciliation pass reads and writes (ADR-0024 decision 11); no pass
+	// is recorded or run when nil.
+	Connections Connections
+	// PendingPath is where pending reconciliation work is recorded,
+	// durably, before the restrictive change it follows is applied, so a
+	// restart resumes it (PendingPath). Recorded in memory only when
+	// empty.
+	PendingPath string
+	// Pool bounds the targets running a pass at once; a pool of one of
+	// its own when nil.
+	Pool *Pool
+	// LocalAddresses returns the target's own addresses, which tell a
+	// connection's local endpoint; conntrack.InterfaceAddresses when nil.
+	LocalAddresses func() []netip.Addr
+	// PassBatch and PassLimit bound a pass: connections judged per batch,
+	// and per scan; DefaultPassBatch and DefaultPassLimit when zero.
+	PassBatch, PassLimit int
+	// BeforeBatch is called before each batch of a pass, before the check
+	// for a newer installed state. Nothing when nil.
+	BeforeBatch func(ctx context.Context)
 }
 
 // Reconciler converges one target's owned table to the target's persisted
@@ -102,6 +126,11 @@ type Reconciler struct {
 	kind nft.ApplyKind
 	// last is the effective state last returned, without its refusals.
 	last *innerwallv1.EffectiveState
+	// pass is the reconciliation pass's bookkeeping, and wake rouses its
+	// worker; pool bounds the workers.
+	pass passState
+	wake chan struct{}
+	pool *Pool
 }
 
 // New returns a reconciler holding nothing. Restore loads the persisted
@@ -127,12 +156,27 @@ func New(cfg Config) *Reconciler {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.LocalAddresses == nil {
+		cfg.LocalAddresses = conntrack.InterfaceAddresses
+	}
+	if cfg.PassBatch <= 0 {
+		cfg.PassBatch = DefaultPassBatch
+	}
+	if cfg.PassLimit <= 0 {
+		cfg.PassLimit = DefaultPassLimit
+	}
+	pool := cfg.Pool
+	if pool == nil {
+		pool = NewPool(1)
+	}
 	return &Reconciler{
 		cfg:   cfg,
 		opts:  nft.Options{Table: cfg.Table, NflogGroup: cfg.NflogGroup},
 		log:   cfg.Log.With("target", cfg.Target),
 		alloc: nft.NewAllocator(),
 		base:  map[string]bool{},
+		wake:  make(chan struct{}, 1),
+		pool:  pool,
 	}
 }
 
@@ -180,6 +224,17 @@ func (r *Reconciler) Restore(ctx context.Context) error {
 // rebuilds it (ADR-0024 decision 17).
 func (r *Reconciler) Load() (bool, error) {
 	r.loadMarks()
+	if r.cfg.Connections != nil {
+		if kind := r.loadPending(); kind != passNone {
+			// An interrupted pass resumes once a convergence has said what
+			// the kernel holds (ADR-0024 decision 11).
+			r.mu.Lock()
+			r.pass.pending = max(r.pass.pending, kind)
+			r.pass.pendingGen++
+			r.mu.Unlock()
+			r.log.Info("a reconciliation pass is pending from before the restart; it resumes", "kind", kind)
+		}
+	}
 	earlier := r.cfg.Earlier != "" && (File{Path: r.cfg.Earlier}).Exists()
 	r.mu.Lock()
 	r.earlier = earlier
@@ -221,7 +276,10 @@ func (r *Reconciler) Load() (bool, error) {
 
 func (r *Reconciler) loadMarks() {
 	alloc, err := nft.LoadAllocator(r.cfg.MarksPath)
-	if err != nil {
+	switch {
+	case errors.Is(err, nft.ErrReservedMark):
+		r.log.Error("mark allocation refused: it gives a rule a reserved value; starting a new one, and connections marked before may be misattributed", "error", err)
+	case err != nil:
 		r.log.Error("mark allocation unreadable; starting a new one, and connections marked before may be misattributed", "error", err)
 	}
 	if alloc == nil {
@@ -479,6 +537,11 @@ func (r *Reconciler) Converge(ctx context.Context) *innerwallv1.EffectiveState {
 func (r *Reconciler) Observe(ctx context.Context) (*innerwallv1.EffectiveState, bool) {
 	r.mu.Lock()
 	retry := r.transient && r.held != nil
+	if r.pass.pending != passNone && r.pass.snap != nil && !r.pass.running {
+		// A pass that failed to read the table is tried again on this
+		// schedule.
+		r.signal()
+	}
 	r.mu.Unlock()
 	if retry {
 		return r.Converge(ctx), true
@@ -578,6 +641,7 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	if err != nil {
 		return errPermanent{err}
 	}
+	installedModel := prev
 	if prev == nil && hasRec && rec.Revision == target.Revision && rec.Mode == target.Mode {
 		// A start onto a kernel whose direction map records
 		// this very revision: the chain the kernel holds is this revision's,
@@ -595,6 +659,13 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 		return errPermanent{err}
 	}
 	if script != "" {
+		// The pass this change needs is recorded durably before the kernel
+		// sees the change, so a restart in between resumes it.
+		if err := r.recordPass(passNeeded(installedModel, model, inst)); err != nil {
+			return fmt.Errorf("recording the pending reconciliation pass; nothing was applied: %w", err)
+		}
+	}
+	if script != "" {
 		if marks != nil {
 			if err := alloc.Save(r.cfg.MarksPath); err != nil {
 				return fmt.Errorf("persisting the mark allocation; nothing was applied: %w", err)
@@ -610,6 +681,7 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 			r.cfg.OnApplied(r.cfg.Now())
 		}
 	}
+	r.installed(model, target.Revision, script != "")
 	r.mu.Lock()
 	r.prev = model
 	r.kind = kind
@@ -650,6 +722,26 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 	return nil
 }
 
+// passNeeded says what reconciliation pass a transaction installing model
+// needs, from installed, the model this process last installed. At the
+// first transaction of a process what the kernel enforced is not known
+// member for member: a transaction then onto a table of this layout is a
+// change the process found pending (a revision to activate, a set whose
+// generation the kernel does not record), and enforcing its result is
+// followed by a full pass. A table absent or of another layout is a
+// start: after a reboot, or the upgrade's one rebuild, no pass runs
+// (ADR-0024 decisions 11, 17).
+func passNeeded(installed, model *nft.Inbound, inst nft.Installed) passKind {
+	switch {
+	case installed != nil:
+		return passFor(installed, model)
+	case !inst.Current():
+		return passNone
+	default:
+		return passFor(nil, model)
+	}
+}
+
 // DirectionStamp is the direction map entry an activation of d at now
 // writes.
 func DirectionStamp(d *Direction, now time.Time) nft.DirectionRecord {
@@ -669,7 +761,7 @@ func (r *Reconciler) compose(ctx context.Context) *innerwallv1.EffectiveState {
 	inst, readErr := r.cfg.Runner.Inspect(ctx, r.opts.Table)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	in := &innerwallv1.DirectionEffective{Direction: innerwallv1.Direction_DIRECTION_INBOUND}
+	in := &innerwallv1.DirectionEffective{Direction: innerwallv1.Direction_DIRECTION_INBOUND, Reconciliation: r.reconciliation()}
 	eff := &innerwallv1.EffectiveState{Target: r.cfg.Target, Inbound: in}
 	if r.refusedDesired != nil {
 		eff.Refused = proto.Clone(r.refusedDesired).(*innerwallv1.RefusedDesired) //nolint:forcetypeassert // Clone returns its argument's type
@@ -753,14 +845,22 @@ func (r *Reconciler) keyNames() map[string]string {
 // resolving it through the stable allocation, never through the installed
 // rules' order: a rule's value is ALLOWED by that rule, whichever revision
 // installed it, the earlier release's included; the would-block value is
-// WOULD_BLOCK; anything else was not evaluated (visibility mode, or a
+// WOULD_BLOCK; the revoked value is BLOCKED, since the chain drops what it
+// carries; anything else was not evaluated (visibility mode, or a
 // connection older than any ruleset) and is OBSERVED. A connection whose
 // rule has since been removed is ALLOWED by the removed rule, named by its
 // own id: a freed value is not reused until the region is exhausted.
 func (r *Reconciler) Classify(mark uint32) (innerwallv1.PolicyDecision, string) {
 	index := nft.RuleIndex(mark)
-	if index == nft.WouldBlockIndex {
+	switch index {
+	case nft.WouldBlockIndex:
 		return innerwallv1.PolicyDecision_POLICY_DECISION_WOULD_BLOCK, ""
+	case nft.RevokedIndex:
+		// Revoked by the reconciliation pass: the chain drops its packets,
+		// and the log path counts each as a blocked attempt.
+		return innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED, ""
+	case nft.SystemIndex:
+		return innerwallv1.PolicyDecision_POLICY_DECISION_OBSERVED, ""
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

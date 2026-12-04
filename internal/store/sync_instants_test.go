@@ -127,7 +127,7 @@ func TestReconciliationStored(t *testing.T) {
 		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE, Revision: 4,
 		StartedAt: timestamppb.New(at.Add(-1500 * time.Millisecond)), FinishedAt: timestamppb.New(at.Add(-250 * time.Millisecond)),
 		Reason: "the scan was cut short", Examined: 120, Retained: 100, SkippedSystem: 2, SkippedAmbiguous: 3, Revoked: 11,
-		DeletionsAttempted: 4, DeletionsSucceeded: 3, DeletionsFailed: 1,
+		DeletionsAttempted: 4, DeletionsSucceeded: 3, DeletionsFailed: 1, RevocationsFailed: 2,
 	}
 	stream, err := storetest.Report(ctx, s, id, r, at)
 	if err != nil {

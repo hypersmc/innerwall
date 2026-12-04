@@ -311,9 +311,11 @@ message Reconciliation {
   google.protobuf.Timestamp finished_at = 4;
   // Why the pass is incomplete; empty otherwise.
   string reason = 5;
-  // Tracked connections the pass read and judged.
+  // Tracked connections the pass read and judged. Every one is counted
+  // in exactly one of the counts below, so examined is their sum.
   uint64 examined = 6;
-  // Connections policy still admits, left as they are.
+  // Connections left as they are: policy still admits them, or the
+  // target originated them, which the inbound direction does not judge.
   uint64 retained = 7;
   // Connections carrying the management and system mark value, never
   // touched.
@@ -322,14 +324,19 @@ message Reconciliation {
   // (loopback and connections with no local endpoint on the target
   // included), never touched.
   uint64 skipped_ambiguous = 9;
-  // Connections the peer originated that policy no longer admits, marked
-  // revoked and left in place: the chain refuses their packets.
+  // Connections a peer originated that policy no longer admits, carrying
+  // the revoked mark value when the pass ended: marked by this pass, or
+  // already. They stay tracked, and the chain refuses their packets.
   uint64 revoked = 10;
-  // Deletions by connection id: connections the pass targets that are not
-  // revoked by mark, and revoked entries policy admits again.
+  // Deletions by connection id: revoked connections policy admits again,
+  // and every revoked connection once the direction leaves enforced mode,
+  // so the session's next packet is judged afresh.
   uint64 deletions_attempted = 11;
   uint64 deletions_succeeded = 12;
   uint64 deletions_failed = 13;
+  // Revoked-mark writes that failed, almost always because the connection
+  // ended between the pass's read and its write.
+  uint64 revocations_failed = 14;
 }
 
 // The generation of one set as the kernel holds it.

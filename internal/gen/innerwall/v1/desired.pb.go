@@ -1187,9 +1187,11 @@ type Reconciliation struct {
 	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
 	// Why the pass is incomplete; empty otherwise.
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Tracked connections the pass read and judged.
+	// Tracked connections the pass read and judged. Every one is counted
+	// in exactly one of the counts below, so examined is their sum.
 	Examined uint64 `protobuf:"varint,6,opt,name=examined,proto3" json:"examined,omitempty"`
-	// Connections policy still admits, left as they are.
+	// Connections left as they are: policy still admits them, or the
+	// target originated them, which the inbound direction does not judge.
 	Retained uint64 `protobuf:"varint,7,opt,name=retained,proto3" json:"retained,omitempty"`
 	// Connections carrying the management and system mark value, never
 	// touched.
@@ -1198,16 +1200,21 @@ type Reconciliation struct {
 	// (loopback and connections with no local endpoint on the target
 	// included), never touched.
 	SkippedAmbiguous uint64 `protobuf:"varint,9,opt,name=skipped_ambiguous,json=skippedAmbiguous,proto3" json:"skipped_ambiguous,omitempty"`
-	// Connections the peer originated that policy no longer admits, marked
-	// revoked and left in place: the chain refuses their packets.
+	// Connections a peer originated that policy no longer admits, carrying
+	// the revoked mark value when the pass ended: marked by this pass, or
+	// already. They stay tracked, and the chain refuses their packets.
 	Revoked uint64 `protobuf:"varint,10,opt,name=revoked,proto3" json:"revoked,omitempty"`
-	// Deletions by connection id: connections the pass targets that are not
-	// revoked by mark, and revoked entries policy admits again.
+	// Deletions by connection id: revoked connections policy admits again,
+	// and every revoked connection once the direction leaves enforced mode,
+	// so the session's next packet is judged afresh.
 	DeletionsAttempted uint64 `protobuf:"varint,11,opt,name=deletions_attempted,json=deletionsAttempted,proto3" json:"deletions_attempted,omitempty"`
 	DeletionsSucceeded uint64 `protobuf:"varint,12,opt,name=deletions_succeeded,json=deletionsSucceeded,proto3" json:"deletions_succeeded,omitempty"`
 	DeletionsFailed    uint64 `protobuf:"varint,13,opt,name=deletions_failed,json=deletionsFailed,proto3" json:"deletions_failed,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Revoked-mark writes that failed, almost always because the connection
+	// ended between the pass's read and its write.
+	RevocationsFailed uint64 `protobuf:"varint,14,opt,name=revocations_failed,json=revocationsFailed,proto3" json:"revocations_failed,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Reconciliation) Reset() {
@@ -1327,6 +1334,13 @@ func (x *Reconciliation) GetDeletionsSucceeded() uint64 {
 func (x *Reconciliation) GetDeletionsFailed() uint64 {
 	if x != nil {
 		return x.DeletionsFailed
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetRevocationsFailed() uint64 {
+	if x != nil {
+		return x.RevocationsFailed
 	}
 	return 0
 }
@@ -1688,7 +1702,7 @@ const file_innerwall_v1_desired_proto_rawDesc = "" +
 	"\x11sets_behind_floor\x18\b \x03(\v2\x1c.innerwall.v1.SetBehindFloorR\x0fsetsBehindFloor\x12.\n" +
 	"\x13missing_segment_ids\x18\t \x03(\tR\x11missingSegmentIds\x12D\n" +
 	"\x0ereconciliation\x18\n" +
-	" \x01(\v2\x1c.innerwall.v1.ReconciliationR\x0ereconciliation\"\xa8\x04\n" +
+	" \x01(\v2\x1c.innerwall.v1.ReconciliationR\x0ereconciliation\"\xd7\x04\n" +
 	"\x0eReconciliation\x127\n" +
 	"\x05state\x18\x01 \x01(\x0e2!.innerwall.v1.ReconciliationStateR\x05state\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x04R\brevision\x129\n" +
@@ -1705,7 +1719,8 @@ const file_innerwall_v1_desired_proto_rawDesc = "" +
 	" \x01(\x04R\arevoked\x12/\n" +
 	"\x13deletions_attempted\x18\v \x01(\x04R\x12deletionsAttempted\x12/\n" +
 	"\x13deletions_succeeded\x18\f \x01(\x04R\x12deletionsSucceeded\x12)\n" +
-	"\x10deletions_failed\x18\r \x01(\x04R\x0fdeletionsFailed\"E\n" +
+	"\x10deletions_failed\x18\r \x01(\x04R\x0fdeletionsFailed\x12-\n" +
+	"\x12revocations_failed\x18\x0e \x01(\x04R\x11revocationsFailed\"E\n" +
 	"\fInstalledSet\x12\x15\n" +
 	"\x06set_id\x18\x01 \x01(\tR\x05setId\x12\x1e\n" +
 	"\n" +

@@ -6,9 +6,9 @@
 --     JSON object: its state, the revision it ran against, when it started
 --     and finished, why it is incomplete, and its counts of connections
 --     examined, retained, skipped as system, skipped as ambiguous and
---     revoked, and of deletions attempted, succeeded and failed. NULL when
---     the report carried none: the agent has run no pass and has none
---     pending since it started. It is written by the same statement as
+--     revoked, of revocations that failed, and of deletions attempted,
+--     succeeded and failed. NULL when the report carried none: the agent
+--     has run no pass and has none pending since it started. It is written by the same statement as
 --     the rest of the effective state, so it is never newer or older than
 --     the activation it is reported beside.
 

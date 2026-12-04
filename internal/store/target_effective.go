@@ -62,6 +62,7 @@ type reconciliationJSON struct {
 	DeletionsAttempted uint64     `json:"deletions_attempted"`
 	DeletionsSucceeded uint64     `json:"deletions_succeeded"`
 	DeletionsFailed    uint64     `json:"deletions_failed"`
+	RevocationsFailed  uint64     `json:"revocations_failed"`
 }
 
 func reconciliationRecord(rc *innerwallv1.Reconciliation) reconciliationJSON {
@@ -70,6 +71,7 @@ func reconciliationRecord(rc *innerwallv1.Reconciliation) reconciliationJSON {
 		Examined: rc.GetExamined(), Retained: rc.GetRetained(), SkippedSystem: rc.GetSkippedSystem(),
 		SkippedAmbiguous: rc.GetSkippedAmbiguous(), Revoked: rc.GetRevoked(),
 		DeletionsAttempted: rc.GetDeletionsAttempted(), DeletionsSucceeded: rc.GetDeletionsSucceeded(), DeletionsFailed: rc.GetDeletionsFailed(),
+		RevocationsFailed: rc.GetRevocationsFailed(),
 	}
 	if rc.GetStartedAt() != nil {
 		at := rc.GetStartedAt().AsTime()
@@ -88,6 +90,7 @@ func (j reconciliationJSON) proto() *innerwallv1.Reconciliation {
 		Examined: j.Examined, Retained: j.Retained, SkippedSystem: j.SkippedSystem,
 		SkippedAmbiguous: j.SkippedAmbiguous, Revoked: j.Revoked,
 		DeletionsAttempted: j.DeletionsAttempted, DeletionsSucceeded: j.DeletionsSucceeded, DeletionsFailed: j.DeletionsFailed,
+		RevocationsFailed: j.RevocationsFailed,
 	}
 	if j.StartedAt != nil {
 		rc.StartedAt = timestamppb.New(*j.StartedAt)
