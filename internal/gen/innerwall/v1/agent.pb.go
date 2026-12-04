@@ -595,6 +595,7 @@ type SyncRequest struct {
 	//	*SyncRequest_PolicyAck
 	//	*SyncRequest_Inventory
 	//	*SyncRequest_Heartbeat
+	//	*SyncRequest_EffectiveState
 	Msg           isSyncRequest_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -673,6 +674,15 @@ func (x *SyncRequest) GetHeartbeat() *Heartbeat {
 	return nil
 }
 
+func (x *SyncRequest) GetEffectiveState() *EffectiveState {
+	if x != nil {
+		if x, ok := x.Msg.(*SyncRequest_EffectiveState); ok {
+			return x.EffectiveState
+		}
+	}
+	return nil
+}
+
 type isSyncRequest_Msg interface {
 	isSyncRequest_Msg()
 }
@@ -693,6 +703,14 @@ type SyncRequest_Heartbeat struct {
 	Heartbeat *Heartbeat `protobuf:"bytes,4,opt,name=heartbeat,proto3,oneof"`
 }
 
+type SyncRequest_EffectiveState struct {
+	// The effective state of one target, read back from the kernel: the
+	// acknowledgement of a stream that carries DesiredUpdate, sent after
+	// every convergence attempt and whenever the read-back changes. Never
+	// sent on a stream that carries PolicyUpdate (ADR-0024 decision 6).
+	EffectiveState *EffectiveState `protobuf:"bytes,5,opt,name=effective_state,json=effectiveState,proto3,oneof"`
+}
+
 func (*SyncRequest_Hello) isSyncRequest_Msg() {}
 
 func (*SyncRequest_PolicyAck) isSyncRequest_Msg() {}
@@ -701,6 +719,8 @@ func (*SyncRequest_Inventory) isSyncRequest_Msg() {}
 
 func (*SyncRequest_Heartbeat) isSyncRequest_Msg() {}
 
+func (*SyncRequest_EffectiveState) isSyncRequest_Msg() {}
+
 type SyncResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
@@ -708,6 +728,7 @@ type SyncResponse struct {
 	//	*SyncResponse_HelloAck
 	//	*SyncResponse_PolicyUpdate
 	//	*SyncResponse_Directive
+	//	*SyncResponse_DesiredUpdate
 	Msg           isSyncResponse_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -777,6 +798,15 @@ func (x *SyncResponse) GetDirective() *Directive {
 	return nil
 }
 
+func (x *SyncResponse) GetDesiredUpdate() *DesiredUpdate {
+	if x != nil {
+		if x, ok := x.Msg.(*SyncResponse_DesiredUpdate); ok {
+			return x.DesiredUpdate
+		}
+	}
+	return nil
+}
+
 type isSyncResponse_Msg interface {
 	isSyncResponse_Msg()
 }
@@ -793,11 +823,22 @@ type SyncResponse_Directive struct {
 	Directive *Directive `protobuf:"bytes,3,opt,name=directive,proto3,oneof"`
 }
 
+type SyncResponse_DesiredUpdate struct {
+	// One piece of a target's desired state: segments, sets and the
+	// desired state of each direction (ADR-0024). A stream carries either
+	// PolicyUpdate or DesiredUpdate, decided by the first snapshot the
+	// control plane sends on it, and every stream that carries DesiredUpdate
+	// begins with a snapshot of each target.
+	DesiredUpdate *DesiredUpdate `protobuf:"bytes,4,opt,name=desired_update,json=desiredUpdate,proto3,oneof"`
+}
+
 func (*SyncResponse_HelloAck) isSyncResponse_Msg() {}
 
 func (*SyncResponse_PolicyUpdate) isSyncResponse_Msg() {}
 
 func (*SyncResponse_Directive) isSyncResponse_Msg() {}
+
+func (*SyncResponse_DesiredUpdate) isSyncResponse_Msg() {}
 
 // First message on every stream, agent -> server.
 type Hello struct {
@@ -1851,7 +1892,7 @@ var File_innerwall_v1_agent_proto protoreflect.FileDescriptor
 
 const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x18innerwall/v1/agent.proto\x12\finnerwall.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1cinnerwall/v1/inventory.proto\x1a\x19innerwall/v1/policy.proto\"\x86\x01\n" +
+	"\x18innerwall/v1/agent.proto\x12\finnerwall.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1ainnerwall/v1/desired.proto\x1a\x1cinnerwall/v1/inventory.proto\x1a\x19innerwall/v1/policy.proto\"\x86\x01\n" +
 	"\rEnrollRequest\x12-\n" +
 	"\x12provisioning_token\x18\x01 \x01(\tR\x11provisioningToken\x12\x17\n" +
 	"\acsr_pem\x18\x02 \x01(\fR\x06csrPem\x12-\n" +
@@ -1866,18 +1907,20 @@ const file_innerwall_v1_agent_proto_rawDesc = "" +
 	"\acsr_pem\x18\x01 \x01(\fR\x06csrPem\"f\n" +
 	"\x17RenewCredentialResponse\x12'\n" +
 	"\x0fcertificate_pem\x18\x01 \x01(\fR\x0ecertificatePem\x12\"\n" +
-	"\rca_bundle_pem\x18\x02 \x01(\fR\vcaBundlePem\"\xf3\x01\n" +
+	"\rca_bundle_pem\x18\x02 \x01(\fR\vcaBundlePem\"\xbc\x02\n" +
 	"\vSyncRequest\x12+\n" +
 	"\x05hello\x18\x01 \x01(\v2\x13.innerwall.v1.HelloH\x00R\x05hello\x128\n" +
 	"\n" +
 	"policy_ack\x18\x02 \x01(\v2\x17.innerwall.v1.PolicyAckH\x00R\tpolicyAck\x12=\n" +
 	"\tinventory\x18\x03 \x01(\v2\x1d.innerwall.v1.InventoryReportH\x00R\tinventory\x127\n" +
-	"\theartbeat\x18\x04 \x01(\v2\x17.innerwall.v1.HeartbeatH\x00R\theartbeatB\x05\n" +
-	"\x03msg\"\xc8\x01\n" +
+	"\theartbeat\x18\x04 \x01(\v2\x17.innerwall.v1.HeartbeatH\x00R\theartbeat\x12G\n" +
+	"\x0feffective_state\x18\x05 \x01(\v2\x1c.innerwall.v1.EffectiveStateH\x00R\x0eeffectiveStateB\x05\n" +
+	"\x03msg\"\x8e\x02\n" +
 	"\fSyncResponse\x125\n" +
 	"\thello_ack\x18\x01 \x01(\v2\x16.innerwall.v1.HelloAckH\x00R\bhelloAck\x12A\n" +
 	"\rpolicy_update\x18\x02 \x01(\v2\x1a.innerwall.v1.PolicyUpdateH\x00R\fpolicyUpdate\x127\n" +
-	"\tdirective\x18\x03 \x01(\v2\x17.innerwall.v1.DirectiveH\x00R\tdirectiveB\x05\n" +
+	"\tdirective\x18\x03 \x01(\v2\x17.innerwall.v1.DirectiveH\x00R\tdirective\x12D\n" +
+	"\x0edesired_update\x18\x04 \x01(\v2\x1b.innerwall.v1.DesiredUpdateH\x00R\rdesiredUpdateB\x05\n" +
 	"\x03msg\"\xc6\x01\n" +
 	"\x05Hello\x12-\n" +
 	"\x05agent\x18\x01 \x01(\v2\x17.innerwall.v1.AgentInfoR\x05agent\x124\n" +
@@ -2032,13 +2075,15 @@ var file_innerwall_v1_agent_proto_goTypes = []any{
 	(*FlowRecord)(nil),              // 24: innerwall.v1.FlowRecord
 	(*HostFacts)(nil),               // 25: innerwall.v1.HostFacts
 	(*Label)(nil),                   // 26: innerwall.v1.Label
-	(*AgentInfo)(nil),               // 27: innerwall.v1.AgentInfo
-	(*PolicySnapshot)(nil),          // 28: innerwall.v1.PolicySnapshot
-	(*PolicyDelta)(nil),             // 29: innerwall.v1.PolicyDelta
-	(*ListeningService)(nil),        // 30: innerwall.v1.ListeningService
-	(*timestamppb.Timestamp)(nil),   // 31: google.protobuf.Timestamp
-	(Protocol)(0),                   // 32: innerwall.v1.Protocol
-	(Direction)(0),                  // 33: innerwall.v1.Direction
+	(*EffectiveState)(nil),          // 27: innerwall.v1.EffectiveState
+	(*DesiredUpdate)(nil),           // 28: innerwall.v1.DesiredUpdate
+	(*AgentInfo)(nil),               // 29: innerwall.v1.AgentInfo
+	(*PolicySnapshot)(nil),          // 30: innerwall.v1.PolicySnapshot
+	(*PolicyDelta)(nil),             // 31: innerwall.v1.PolicyDelta
+	(*ListeningService)(nil),        // 32: innerwall.v1.ListeningService
+	(*timestamppb.Timestamp)(nil),   // 33: google.protobuf.Timestamp
+	(Protocol)(0),                   // 34: innerwall.v1.Protocol
+	(Direction)(0),                  // 35: innerwall.v1.Direction
 }
 var file_innerwall_v1_agent_proto_depIdxs = []int32{
 	25, // 0: innerwall.v1.EnrollRequest.facts:type_name -> innerwall.v1.HostFacts
@@ -2047,47 +2092,49 @@ var file_innerwall_v1_agent_proto_depIdxs = []int32{
 	15, // 3: innerwall.v1.SyncRequest.policy_ack:type_name -> innerwall.v1.PolicyAck
 	16, // 4: innerwall.v1.SyncRequest.inventory:type_name -> innerwall.v1.InventoryReport
 	17, // 5: innerwall.v1.SyncRequest.heartbeat:type_name -> innerwall.v1.Heartbeat
-	12, // 6: innerwall.v1.SyncResponse.hello_ack:type_name -> innerwall.v1.HelloAck
-	14, // 7: innerwall.v1.SyncResponse.policy_update:type_name -> innerwall.v1.PolicyUpdate
-	18, // 8: innerwall.v1.SyncResponse.directive:type_name -> innerwall.v1.Directive
-	27, // 9: innerwall.v1.Hello.agent:type_name -> innerwall.v1.AgentInfo
-	25, // 10: innerwall.v1.Hello.facts:type_name -> innerwall.v1.HostFacts
-	13, // 11: innerwall.v1.HelloAck.config:type_name -> innerwall.v1.SyncConfig
-	28, // 12: innerwall.v1.PolicyUpdate.snapshot:type_name -> innerwall.v1.PolicySnapshot
-	29, // 13: innerwall.v1.PolicyUpdate.delta:type_name -> innerwall.v1.PolicyDelta
-	0,  // 14: innerwall.v1.PolicyAck.status:type_name -> innerwall.v1.AckStatus
-	25, // 15: innerwall.v1.InventoryReport.facts:type_name -> innerwall.v1.HostFacts
-	30, // 16: innerwall.v1.InventoryReport.listening_services:type_name -> innerwall.v1.ListeningService
-	1,  // 17: innerwall.v1.Heartbeat.owned_table:type_name -> innerwall.v1.OwnedTableState
-	19, // 18: innerwall.v1.Directive.reconnect:type_name -> innerwall.v1.Reconnect
-	20, // 19: innerwall.v1.Directive.reenroll:type_name -> innerwall.v1.Reenroll
-	31, // 20: innerwall.v1.ReportFlowsRequest.window_start:type_name -> google.protobuf.Timestamp
-	31, // 21: innerwall.v1.ReportFlowsRequest.window_end:type_name -> google.protobuf.Timestamp
-	24, // 22: innerwall.v1.ReportFlowsRequest.records:type_name -> innerwall.v1.FlowRecord
-	22, // 23: innerwall.v1.ReportFlowsRequest.gaps:type_name -> innerwall.v1.EvidenceGap
-	31, // 24: innerwall.v1.ReportFlowsRequest.sent_at:type_name -> google.protobuf.Timestamp
-	2,  // 25: innerwall.v1.EvidenceGap.kind:type_name -> innerwall.v1.EvidenceGapKind
-	3,  // 26: innerwall.v1.EvidenceGap.source:type_name -> innerwall.v1.EvidenceSource
-	31, // 27: innerwall.v1.EvidenceGap.from:type_name -> google.protobuf.Timestamp
-	31, // 28: innerwall.v1.EvidenceGap.to:type_name -> google.protobuf.Timestamp
-	32, // 29: innerwall.v1.FlowRecord.protocol:type_name -> innerwall.v1.Protocol
-	33, // 30: innerwall.v1.FlowRecord.direction:type_name -> innerwall.v1.Direction
-	4,  // 31: innerwall.v1.FlowRecord.decision:type_name -> innerwall.v1.PolicyDecision
-	31, // 32: innerwall.v1.FlowRecord.first_seen:type_name -> google.protobuf.Timestamp
-	31, // 33: innerwall.v1.FlowRecord.last_seen:type_name -> google.protobuf.Timestamp
-	5,  // 34: innerwall.v1.EnrollmentService.Enroll:input_type -> innerwall.v1.EnrollRequest
-	9,  // 35: innerwall.v1.AgentService.Sync:input_type -> innerwall.v1.SyncRequest
-	21, // 36: innerwall.v1.AgentService.ReportFlows:input_type -> innerwall.v1.ReportFlowsRequest
-	7,  // 37: innerwall.v1.AgentService.RenewCredential:input_type -> innerwall.v1.RenewCredentialRequest
-	6,  // 38: innerwall.v1.EnrollmentService.Enroll:output_type -> innerwall.v1.EnrollResponse
-	10, // 39: innerwall.v1.AgentService.Sync:output_type -> innerwall.v1.SyncResponse
-	23, // 40: innerwall.v1.AgentService.ReportFlows:output_type -> innerwall.v1.ReportFlowsResponse
-	8,  // 41: innerwall.v1.AgentService.RenewCredential:output_type -> innerwall.v1.RenewCredentialResponse
-	38, // [38:42] is the sub-list for method output_type
-	34, // [34:38] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	27, // 6: innerwall.v1.SyncRequest.effective_state:type_name -> innerwall.v1.EffectiveState
+	12, // 7: innerwall.v1.SyncResponse.hello_ack:type_name -> innerwall.v1.HelloAck
+	14, // 8: innerwall.v1.SyncResponse.policy_update:type_name -> innerwall.v1.PolicyUpdate
+	18, // 9: innerwall.v1.SyncResponse.directive:type_name -> innerwall.v1.Directive
+	28, // 10: innerwall.v1.SyncResponse.desired_update:type_name -> innerwall.v1.DesiredUpdate
+	29, // 11: innerwall.v1.Hello.agent:type_name -> innerwall.v1.AgentInfo
+	25, // 12: innerwall.v1.Hello.facts:type_name -> innerwall.v1.HostFacts
+	13, // 13: innerwall.v1.HelloAck.config:type_name -> innerwall.v1.SyncConfig
+	30, // 14: innerwall.v1.PolicyUpdate.snapshot:type_name -> innerwall.v1.PolicySnapshot
+	31, // 15: innerwall.v1.PolicyUpdate.delta:type_name -> innerwall.v1.PolicyDelta
+	0,  // 16: innerwall.v1.PolicyAck.status:type_name -> innerwall.v1.AckStatus
+	25, // 17: innerwall.v1.InventoryReport.facts:type_name -> innerwall.v1.HostFacts
+	32, // 18: innerwall.v1.InventoryReport.listening_services:type_name -> innerwall.v1.ListeningService
+	1,  // 19: innerwall.v1.Heartbeat.owned_table:type_name -> innerwall.v1.OwnedTableState
+	19, // 20: innerwall.v1.Directive.reconnect:type_name -> innerwall.v1.Reconnect
+	20, // 21: innerwall.v1.Directive.reenroll:type_name -> innerwall.v1.Reenroll
+	33, // 22: innerwall.v1.ReportFlowsRequest.window_start:type_name -> google.protobuf.Timestamp
+	33, // 23: innerwall.v1.ReportFlowsRequest.window_end:type_name -> google.protobuf.Timestamp
+	24, // 24: innerwall.v1.ReportFlowsRequest.records:type_name -> innerwall.v1.FlowRecord
+	22, // 25: innerwall.v1.ReportFlowsRequest.gaps:type_name -> innerwall.v1.EvidenceGap
+	33, // 26: innerwall.v1.ReportFlowsRequest.sent_at:type_name -> google.protobuf.Timestamp
+	2,  // 27: innerwall.v1.EvidenceGap.kind:type_name -> innerwall.v1.EvidenceGapKind
+	3,  // 28: innerwall.v1.EvidenceGap.source:type_name -> innerwall.v1.EvidenceSource
+	33, // 29: innerwall.v1.EvidenceGap.from:type_name -> google.protobuf.Timestamp
+	33, // 30: innerwall.v1.EvidenceGap.to:type_name -> google.protobuf.Timestamp
+	34, // 31: innerwall.v1.FlowRecord.protocol:type_name -> innerwall.v1.Protocol
+	35, // 32: innerwall.v1.FlowRecord.direction:type_name -> innerwall.v1.Direction
+	4,  // 33: innerwall.v1.FlowRecord.decision:type_name -> innerwall.v1.PolicyDecision
+	33, // 34: innerwall.v1.FlowRecord.first_seen:type_name -> google.protobuf.Timestamp
+	33, // 35: innerwall.v1.FlowRecord.last_seen:type_name -> google.protobuf.Timestamp
+	5,  // 36: innerwall.v1.EnrollmentService.Enroll:input_type -> innerwall.v1.EnrollRequest
+	9,  // 37: innerwall.v1.AgentService.Sync:input_type -> innerwall.v1.SyncRequest
+	21, // 38: innerwall.v1.AgentService.ReportFlows:input_type -> innerwall.v1.ReportFlowsRequest
+	7,  // 39: innerwall.v1.AgentService.RenewCredential:input_type -> innerwall.v1.RenewCredentialRequest
+	6,  // 40: innerwall.v1.EnrollmentService.Enroll:output_type -> innerwall.v1.EnrollResponse
+	10, // 41: innerwall.v1.AgentService.Sync:output_type -> innerwall.v1.SyncResponse
+	23, // 42: innerwall.v1.AgentService.ReportFlows:output_type -> innerwall.v1.ReportFlowsResponse
+	8,  // 43: innerwall.v1.AgentService.RenewCredential:output_type -> innerwall.v1.RenewCredentialResponse
+	40, // [40:44] is the sub-list for method output_type
+	36, // [36:40] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_innerwall_v1_agent_proto_init() }
@@ -2095,6 +2142,7 @@ func file_innerwall_v1_agent_proto_init() {
 	if File_innerwall_v1_agent_proto != nil {
 		return
 	}
+	file_innerwall_v1_desired_proto_init()
 	file_innerwall_v1_inventory_proto_init()
 	file_innerwall_v1_policy_proto_init()
 	file_innerwall_v1_agent_proto_msgTypes[4].OneofWrappers = []any{
@@ -2102,11 +2150,13 @@ func file_innerwall_v1_agent_proto_init() {
 		(*SyncRequest_PolicyAck)(nil),
 		(*SyncRequest_Inventory)(nil),
 		(*SyncRequest_Heartbeat)(nil),
+		(*SyncRequest_EffectiveState)(nil),
 	}
 	file_innerwall_v1_agent_proto_msgTypes[5].OneofWrappers = []any{
 		(*SyncResponse_HelloAck)(nil),
 		(*SyncResponse_PolicyUpdate)(nil),
 		(*SyncResponse_Directive)(nil),
+		(*SyncResponse_DesiredUpdate)(nil),
 	}
 	file_innerwall_v1_agent_proto_msgTypes[9].OneofWrappers = []any{
 		(*PolicyUpdate_Snapshot)(nil),
