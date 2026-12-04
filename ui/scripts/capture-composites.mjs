@@ -268,7 +268,7 @@ const scenes = [
 		name: "11-workload-detail-applied-policy",
 		cp: "seeded",
 		path: async (api) => `/workloads/${await workloadId(api, "db-1")}/policy`,
-		ready: "text=Rendered policy",
+		ready: '[data-testid="rule-sets"]',
 	},
 	// The fleet's cache-1 is offline: a directed resend is refused with
 	// when its agent was last heard from, and nothing is sent.

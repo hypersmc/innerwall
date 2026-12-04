@@ -611,7 +611,7 @@ describe("simulation review", () => {
 			within(drawer).getByRole("button", { name: "Enable metrics-scrape" }),
 		);
 		expect(await within(drawer).findByRole("status")).toHaveTextContent(
-			"Enabled metrics-scrape. It takes effect as each workload in scope applies its next version",
+			"Enabled metrics-scrape. It takes effect as each workload in scope activates its next desired revision",
 		);
 		const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
 		if (!put) throw new Error("no PUT was made");

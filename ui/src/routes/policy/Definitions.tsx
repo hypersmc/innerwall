@@ -177,7 +177,7 @@ function savedText(
 	const n = referencesTo(data.rulesets, kind, saved.id).length;
 	return n === 0
 		? `Saved ${saved.name} (${what}) at version ${saved.version}. No rule references it, so no workload's policy changes.`
-		: `Saved ${saved.name} (${what}) at version ${saved.version}. The ${n === 1 ? "rule" : `${n} rules`} referencing it change at once; each workload they reach takes the change as its agent applies its next version.`;
+		: `Saved ${saved.name} (${what}) at version ${saved.version}. The ${n === 1 ? "rule" : `${n} rules`} referencing it change at once; each workload they reach takes the change as its agent activates its next desired revision.`;
 }
 
 function DefinitionRow({

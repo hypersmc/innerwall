@@ -172,7 +172,7 @@ export function PromoteDialog({
 				<DialogHeader title="Switch scope to enforced">
 					<p className="type-dense text-secondary">
 						Denied inbound traffic on these workloads will be dropped, starting
-						with the next policy version each agent applies.
+						when each host activates its next desired revision.
 					</p>
 				</DialogHeader>
 				<DialogBody className="gap-4">

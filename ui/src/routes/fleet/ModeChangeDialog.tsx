@@ -143,8 +143,8 @@ export function ModeChangeDialog({
 						{workloads.length === 1
 							? "this workload"
 							: `these ${workloads.length} workloads`}
-						. Each agent takes it with the next policy version it applies; the
-						sync column shows when it has.
+						. Each host takes it when it activates its next desired revision;
+						the sync and effective columns show when it has.
 					</p>
 				</DialogHeader>
 				<DialogBody>
