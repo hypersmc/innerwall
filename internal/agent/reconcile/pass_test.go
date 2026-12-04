@@ -510,3 +510,22 @@ func TestPoolBoundsWorkers(t *testing.T) {
 		}
 	}
 }
+
+// TestReinstallAfterKillSwitchRunsAPass removes the owned table under a
+// running reconciler, as the local kill switch does: nothing was enforced
+// while it was gone, so the convergence that reinstalls it is followed by
+// a full pass.
+func TestReinstallAfterKillSwitchRunsAPass(t *testing.T) {
+	g := newPassRig(t, tcpIn(1, "10.0.0.1", 0), tcpIn(2, "10.0.0.9", 0))
+	g.enforce("10.0.0.1")
+	g.r.RunPending(context.Background())
+	g.conns.conns[1].Mark = 0 // opened while the table was gone
+	g.k.Drop()
+	g.r.Converge(context.Background())
+	if g.r.LastApply() != nft.ApplyFull || !g.pendingOnDisk() {
+		t.Fatalf("reinstall = %s, pending %v", g.r.LastApply(), g.pendingOnDisk())
+	}
+	if rc := g.r.RunPending(context.Background()); rc.GetRevoked() != 1 || g.conns.mark(2) != nft.RevokedMark || g.conns.mark(1) != 0 {
+		t.Fatalf("the pass after the reinstall = %v", rc)
+	}
+}

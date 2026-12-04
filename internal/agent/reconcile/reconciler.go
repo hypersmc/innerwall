@@ -745,9 +745,13 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 // process found pending (a revision to activate, a set whose generation
 // the kernel does not record), and onto an absent table with nothing
 // restored it is the first desired state the host enforces. Enforcing
-// either is followed by a full pass.
+// either is followed by a full pass. So is the reinstall of a table the
+// local kill switch removed under a running process: nothing was enforced
+// while it was gone.
 func passNeeded(installed, model *nft.Inbound, inst nft.Installed, restored bool) passKind {
 	switch {
+	case installed != nil && !inst.Present:
+		return passFor(nil, model)
 	case installed != nil:
 		return passFor(installed, model)
 	case restored && !inst.Current():
