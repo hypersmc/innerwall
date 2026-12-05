@@ -1784,10 +1784,14 @@ components:
       description: "Where a direction's desired revision stands against the revision its kernel enforces, as the agent read it back. committed — the kernel holds the desired revision the agent holds; not-activated — the agent holds a desired revision the kernel does not, and `reason` says why (a set or segment not yet held, a set below its floor, a kernel failure), while the revision installed before it keeps enforcing; unknown — the agent cannot say what its kernel holds, and `reason` says why."
       type: string
       enum: [committed, not-activated, unknown]
+    ReconciliationState:
+      description: "Where a direction's reconciliation pass over tracked connections stands, as the agent last reported it. pending — a restrictive change was applied on an enforced direction and its pass has not started; running — a pass is reviewing tracked connections; complete — the last pass reviewed every tracked connection it was handed; incomplete — the last pass ended before it had, and `reason` says why (the scan was cut short at its limit, a newer installed state superseded it and a pass against that one follows, or the connections could not be read); unknown — the report names no state this release knows."
+      type: string
+      enum: [pending, running, complete, incomplete, unknown]
     DirectionSync:
-      description: One direction's desired state against the effective state the agent last reported for it.
+      description: "One direction's desired state against the effective state the agent last reported for it, and the reconciliation pass reported with that effective state. The reconciliation pass is a field of its own: the sync state never reads it, so a workload whose effective state equals its desired state is synced while its pass is pending, running, incomplete or unknown."
       type: object
-      required: [desired, effective]
+      required: [desired, effective, reconciliation]
       properties:
         desired:
           type: [object, "null"]
@@ -1851,6 +1855,41 @@ components:
               description: The segments the held revision names that the agent does not hold.
               items:
                 type: string
+        reconciliation:
+          type: [object, "null"]
+          description: "The reconciliation pass over tracked connections that follows a restrictive change (a set member removed, a rule removed or narrowed, a move to enforced) while the direction is enforced, as the agent last reported it; null when the agent has run no pass and has none pending since it started. Rules applied (`effective.activation`) and reconciliation complete are reported apart. A pass is best effort: it says that restrictive rules are installed and that matching connections were targeted, subject to the completeness of its scan; it never says that every affected session has ended. Sessions end by timeout, not reset, and between the rule change and the pass existing sessions continue."
+          required: [state, revision, started_at, finished_at, duration_ms, reason, counts]
+          properties:
+            state:
+              $ref: "#/components/schemas/ReconciliationState"
+            revision:
+              type: integer
+              description: The installed revision the pass judged connections against, or, while pending, the one it will judge against. A change of membership alone does not advance it, so two passes may name the same revision; `started_at` tells them apart.
+            started_at:
+              type: [string, "null"]
+              format: date-time
+              description: When the pass started; null while it is pending.
+            finished_at:
+              type: [string, "null"]
+              format: date-time
+              description: When the pass ended; null while it is pending or running.
+            duration_ms:
+              type: [integer, "null"]
+              description: How long the pass ran, `finished_at` less `started_at`, in whole milliseconds; null until it has finished.
+            reason:
+              type: string
+              description: Why the pass is incomplete, in the agent's words; empty otherwise.
+            counts:
+              type: array
+              description: "The pass's counts as the agent reported them, in a fixed order: examined (tracked connections read and judged; every one is counted in exactly one of the others, so examined is their sum), retained (left as they are), skipped_system (carrying the management and system mark value), skipped_ambiguous (direction or peer not established, loopback and connections with no local endpoint on the target included), revoked (carrying the revoked mark value when the pass ended), revocations_failed (revoked-mark writes that failed, almost always because the connection had ended), deletions_attempted, deletions_succeeded and deletions_failed (deletions by connection id of revoked connections policy admits again, or of every revoked connection once the direction leaves enforced mode). Zero while the pass is pending or running. Read counts by name: a count the agent stops reporting is left out."
+              items:
+                type: object
+                required: [name, value]
+                properties:
+                  name:
+                    type: string
+                  value:
+                    type: integer
     SetPeers:
       description: "What a set holds, by its identity: the workloads a selector matches (selector), an address group's prefixes (address-group), or literal prefixes (prefixes). Only the field its kind names is filled."
       type: object

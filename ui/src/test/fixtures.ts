@@ -26,10 +26,13 @@ export function inbound(
 		renderedAt?: string;
 		desiredMode?: Workload["mode"];
 		reported?: false;
+		reconciliation?: Inbound["reconciliation"];
 	} = {},
 ): Inbound {
-	const { renderedAt, desiredMode, reported, ...rest } = options;
+	const { renderedAt, desiredMode, reported, reconciliation, ...rest } =
+		options;
 	return {
+		reconciliation: reconciliation ?? null,
 		desired:
 			desired === 0
 				? null
