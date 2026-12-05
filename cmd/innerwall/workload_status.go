@@ -110,6 +110,7 @@ func printDirection(out io.Writer, name string, d *readmodel.DirectionSync, now 
 	} else {
 		p("%sdesired    none rendered\n", label)
 	}
+	printEstimate(out, pad, d.PromotionEstimate, now)
 	e := d.Effective
 	if e == nil {
 		p("%seffective  none reported\n", pad)
@@ -133,6 +134,26 @@ func printDirection(out io.Writer, name string, d *readmodel.DirectionSync, now 
 	for _, seg := range e.MissingSegmentIDs {
 		p("%swaiting for segment %s\n", pad, shortID(seg))
 	}
+}
+
+// printEstimate writes a simulated direction's promotion estimate
+// (ADR-0024 decision 12), when its agent reported one: live sessions that
+// promotion would interrupt, as counted, never a guarantee.
+func printEstimate(out io.Writer, pad string, pe *readmodel.PromotionEstimate, now time.Time) {
+	if pe == nil {
+		return
+	}
+	incomplete := ""
+	if pe.Incomplete {
+		incomplete = "; the scan was cut short, so there may be more"
+	}
+	sessions := "sessions"
+	if pe.Revocations == 1 {
+		sessions = "session"
+	}
+	at := pe.CountedAt
+	_, _ = fmt.Fprintf(out, "%sestimate   enforcing would interrupt about %d open %s, counted %s against revision %d%s\n",
+		pad, pe.Revocations, sessions, ago(&at, now), pe.Revision, incomplete)
 }
 
 // shortID is a set or segment id as the console shows it: its first 12

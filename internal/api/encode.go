@@ -302,8 +302,18 @@ type syncJSON struct {
 // facts the agent adds to its effective state later are fields beside
 // these two.
 type directionSyncJSON struct {
-	Desired   *desiredDirectionJSON   `json:"desired"`
-	Effective *effectiveDirectionJSON `json:"effective"`
+	Desired           *desiredDirectionJSON   `json:"desired"`
+	PromotionEstimate *promotionEstimateJSON  `json:"promotion_estimate"`
+	Effective         *effectiveDirectionJSON `json:"effective"`
+}
+
+// promotionEstimateJSON is a simulated direction's promotion estimate
+// (ADR-0024 decision 12).
+type promotionEstimateJSON struct {
+	Revision    uint64 `json:"revision"`
+	CountedAt   string `json:"counted_at"`
+	Revocations uint64 `json:"revocations"`
+	Incomplete  bool   `json:"incomplete"`
 }
 
 type desiredDirectionJSON struct {
@@ -391,6 +401,9 @@ func directionSync(d *readmodel.DirectionSync) directionSyncJSON {
 	var out directionSyncJSON
 	if ds := d.Desired; ds != nil {
 		out.Desired = &desiredDirectionJSON{Revision: ds.Revision, Mode: policy.ModeName(ds.Mode), RenderedAt: timestamp(ds.RenderedAt)}
+	}
+	if pe := d.PromotionEstimate; pe != nil {
+		out.PromotionEstimate = &promotionEstimateJSON{Revision: pe.Revision, CountedAt: timestamp(pe.CountedAt), Revocations: pe.Revocations, Incomplete: pe.Incomplete}
 	}
 	if e := d.Effective; e != nil {
 		ej := &effectiveDirectionJSON{

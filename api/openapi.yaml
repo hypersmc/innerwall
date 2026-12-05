@@ -1787,7 +1787,7 @@ components:
     DirectionSync:
       description: One direction's desired state against the effective state the agent last reported for it.
       type: object
-      required: [desired, effective]
+      required: [desired, promotion_estimate, effective]
       properties:
         desired:
           type: [object, "null"]
@@ -1800,6 +1800,11 @@ components:
               $ref: "#/components/schemas/Mode"
             rendered_at:
               $ref: "#/components/schemas/Timestamp"
+        promotion_estimate:
+          description: While the direction is simulated, the agent's estimate of the live connections promotion to enforced would interrupt, reported with its effective state; null when its last report carried none (the direction is not simulated, or no count has completed since its agent started or the direction entered simulation).
+          oneOf:
+            - $ref: "#/components/schemas/PromotionEstimate"
+            - type: "null"
         effective:
           type: [object, "null"]
           description: The effective state the agent last reported for the direction, read back from its kernel; null when none has been reported. It is the latest report and outlives the stream that sent it, so an offline workload's is what its kernel held when it was last heard from (`reported_at`).
@@ -1851,6 +1856,22 @@ components:
               description: The segments the held revision names that the agent does not hold.
               items:
                 type: string
+    PromotionEstimate:
+      description: "How many live connections enforcement would revoke on a simulated direction, as its agent counted them by running the reconciliation pass with writes off against the installed rules, judged as if enforced. The agent counts after each activation of the direction and at the inventory interval; nothing asks it to. It estimates sessions already open that promotion would interrupt, with no grace period. It is not a guarantee: connections the pass skips (loopback, connections the target opened, connections the kernel rewrites or another connection expected, the management and system mark) are not in it, and neither is a session opened after `counted_at`. It is not the count of new connections enforcement would refuse, which the simulation's would-block evidence describes."
+      type: object
+      required: [revision, counted_at, revocations, incomplete]
+      properties:
+        revision:
+          type: integer
+          description: The installed revision the count judged connections against.
+        counted_at:
+          $ref: "#/components/schemas/Timestamp"
+        revocations:
+          type: integer
+          description: Live connections a peer opened that the installed rules, if enforced, would not admit.
+        incomplete:
+          type: boolean
+          description: The scan was cut short by its limit; `revocations` counts only the connections it judged.
     SetPeers:
       description: "What a set holds, by its identity: the workloads a selector matches (selector), an address group's prefixes (address-group), or literal prefixes (prefixes). Only the field its kind names is filled."
       type: object
