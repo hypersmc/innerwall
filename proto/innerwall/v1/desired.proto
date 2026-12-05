@@ -274,6 +274,34 @@ message DirectionEffective {
   // already open. Unset when the agent has run no pass and has none
   // pending since it started.
   Reconciliation reconciliation = 10;
+  // While the installed mode is simulation, how many live connections
+  // enforcement would revoke, counted by the reconciliation pass run with
+  // writes off (ADR-0024 decision 12). Unset when the installed mode is
+  // not simulation, and while no count has completed since the agent
+  // started or the direction entered simulation.
+  PromotionEstimate promotion_estimate = 11;
+}
+
+// The count of a reconciliation pass run with writes off against a
+// simulated direction, judging its installed state as if it were
+// enforced (ADR-0024 decision 12). The agent counts after each activation
+// of the direction and at the inventory interval; nothing asks for it. It
+// is an estimate of sessions already open that promotion to enforced
+// would interrupt: connections the pass skips are not in it, sessions
+// opened after counted_at are not in it, and it says nothing about new
+// connections, which the simulation's would-block evidence describes.
+message PromotionEstimate {
+  // The installed revision the count judged connections against.
+  uint64 revision = 1;
+  // When the count read the tracked connections.
+  google.protobuf.Timestamp counted_at = 2;
+  // Live connections a peer originated that the installed rules, if
+  // enforced, would not admit: what the pass after promotion would
+  // revoke, had nothing opened or ended in between.
+  uint64 revocations = 3;
+  // The scan was cut short by its limit; revocations counts only the
+  // connections it judged.
+  bool incomplete = 4;
 }
 
 // Where a direction's reconciliation pass stands.

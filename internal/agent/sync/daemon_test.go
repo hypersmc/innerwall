@@ -213,9 +213,13 @@ func TestBackoffIsBoundedWithFullJitter(t *testing.T) {
 func TestHeartbeatAndInventoryFollowConfig(t *testing.T) {
 	srv, dial := startServer(t)
 	facts := &innerwallv1.HostFacts{Hostname: "h", Interfaces: []*innerwallv1.NetworkInterface{{Name: "eth0", Addresses: []string{"10.0.0.7/24"}}}}
+	// The desired-state path schedules its promotion estimate at the
+	// inventory interval (ADR-0024 decision 12).
+	var intervals atomic.Int32
 	startDaemon(t, agentsync.Config{
-		Dial:  dial,
-		Facts: func() *innerwallv1.HostFacts { return facts },
+		Dial:                dial,
+		OnInventoryInterval: func() { intervals.Add(1) },
+		Facts:               func() *innerwallv1.HostFacts { return facts },
 		ListeningServices: func() []*innerwallv1.ListeningService {
 			return []*innerwallv1.ListeningService{{Protocol: innerwallv1.Protocol_PROTOCOL_TCP, Port: 22}}
 		},
@@ -249,6 +253,13 @@ func TestHeartbeatAndInventoryFollowConfig(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatalf("heartbeat=%v inventory=%v after deadline", sawHeartbeat, sawInventory)
+		}
+	}
+	for intervals.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("the inventory interval did not schedule the promotion estimate")
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
 }

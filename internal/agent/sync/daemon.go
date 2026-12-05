@@ -90,6 +90,11 @@ type Config struct {
 	// back (the local kill switch) is reported within one heartbeat.
 	// Unspecified when nil.
 	OwnedTable func(ctx context.Context) innerwallv1.OwnedTableState
+	// OnInventoryInterval is called at every inventory interval while the
+	// stream is up, beside the inventory report; the desired-state path
+	// schedules its promotion estimate there (ADR-0024 decision 12). It
+	// must not block. Nothing when nil.
+	OnInventoryInterval func()
 	// OnSyncConfig is called with the configuration in every HelloAck, so
 	// the other loops adopt the control plane's parameters.
 	OnSyncConfig func(*innerwallv1.SyncConfig)
@@ -336,6 +341,9 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 			}
 			if err := out.send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Inventory{Inventory: report}}); err != nil {
 				return fmt.Errorf("sync: sending inventory: %w", err)
+			}
+			if d.cfg.OnInventoryInterval != nil {
+				d.cfg.OnInventoryInterval()
 			}
 		}
 	}

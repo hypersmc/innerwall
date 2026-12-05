@@ -79,6 +79,14 @@ func (h *Host) RunPasses(ctx context.Context) {
 	wg.Wait()
 }
 
+// ScheduleEstimates schedules every simulated target's count of the
+// promotion estimate (Reconciler.ScheduleEstimate). It does not block.
+func (h *Host) ScheduleEstimates() {
+	for _, r := range h.order {
+		r.ScheduleEstimate()
+	}
+}
+
 // Accept hands u to its target (Reconciler.Accept). A piece for a target
 // this agent does not program is refused and reported.
 func (h *Host) Accept(u *innerwallv1.DesiredUpdate) (bool, error) {

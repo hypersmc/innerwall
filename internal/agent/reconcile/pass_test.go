@@ -439,7 +439,7 @@ func TestSupersededPassStops(t *testing.T) {
 			g.send(pieceChange("A", 2, 3, []string{"10.0.0.1"}, nil))
 		}
 	}
-	first, end := g.r.runPass(context.Background(), passFull, g.r.pass.snap)
+	first, end := g.r.runPass(context.Background(), passFull, g.r.pass.snap, false)
 	if end != passSuperseded || first.GetState() != innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE || first.GetExamined() != 1 {
 		t.Fatalf("superseded pass = %v, end %d", first, end)
 	}

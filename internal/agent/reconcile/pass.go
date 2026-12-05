@@ -443,9 +443,10 @@ const (
 	passFailed
 )
 
-// RunPasses runs the target's pending passes, one at a time, each holding
-// a slot of the pool while it scans, until ctx ends. Policy distribution
-// never waits for it: convergence records the work and wakes it.
+// RunPasses runs the target's pending passes, and then its scheduled
+// count of the promotion estimate, one at a time, each holding a slot of
+// the pool while it scans, until ctx ends. Policy distribution never waits
+// for it: convergence records the work and wakes it.
 func (r *Reconciler) RunPasses(ctx context.Context) {
 	for {
 		select {
@@ -454,6 +455,7 @@ func (r *Reconciler) RunPasses(ctx context.Context) {
 		case <-r.wake:
 		}
 		r.RunPending(ctx)
+		r.RunEstimate(ctx)
 	}
 }
 
@@ -478,7 +480,7 @@ func (r *Reconciler) RunPending(ctx context.Context) *innerwallv1.Reconciliation
 			r.mu.Unlock()
 			return last
 		}
-		rc, end := r.runPass(ctx, kind, snap)
+		rc, end := r.runPass(ctx, kind, snap, false)
 		r.pool.release()
 
 		r.mu.Lock()
@@ -505,22 +507,31 @@ func (r *Reconciler) RunPending(ctx context.Context) *innerwallv1.Reconciliation
 	}
 }
 
-// runPass runs one pass of kind against snap.
-func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnapshot) (*innerwallv1.Reconciliation, passEnd) {
+// runPass runs one pass of kind against snap. A dry pass is the same
+// scan with writes off (ADR-0024 decision 12): it judges snap as if it
+// were enforced, counts what it would revoke and delete in Revoked and
+// DeletionsAttempted, never calls SetMark or Delete, and leaves the pass
+// report alone; its StartedAt is the instant it read the table.
+func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnapshot, dry bool) (*innerwallv1.Reconciliation, passEnd) {
 	started := r.cfg.Now()
 	rc := &innerwallv1.Reconciliation{
 		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_RUNNING, Revision: snap.revision, StartedAt: timestamppb.New(started),
 	}
-	r.mu.Lock()
-	r.pass.status = proto.Clone(rc).(*innerwallv1.Reconciliation) //nolint:forcetypeassert // Clone returns its argument's type
-	r.mu.Unlock()
+	if !dry {
+		r.mu.Lock()
+		r.pass.status = proto.Clone(rc).(*innerwallv1.Reconciliation) //nolint:forcetypeassert // Clone returns its argument's type
+		r.mu.Unlock()
+	}
 	finish := func(state innerwallv1.ReconciliationState, reason string, end passEnd) (*innerwallv1.Reconciliation, passEnd) {
 		rc.State, rc.Reason, rc.FinishedAt = state, reason, timestamppb.New(r.cfg.Now())
-		log := r.log.Info
+		log, what := r.log.Info, "reconciliation pass ended"
+		if dry {
+			what = "promotion estimate counted with writes off"
+		}
 		if state != innerwallv1.ReconciliationState_RECONCILIATION_STATE_COMPLETE {
 			log = r.log.Warn
 		}
-		log("reconciliation pass ended", "kind", kind, "state", state, "reason", reason, "revision", snap.revision,
+		log(what, "kind", kind, "state", state, "reason", reason, "revision", snap.revision,
 			"duration", rc.GetFinishedAt().AsTime().Sub(started), "examined", rc.GetExamined(), "retained", rc.GetRetained(),
 			"skipped_system", rc.GetSkippedSystem(), "skipped_ambiguous", rc.GetSkippedAmbiguous(), "revoked", rc.GetRevoked(),
 			"revocations_failed", rc.GetRevocationsFailed(), "deletions_attempted", rc.GetDeletionsAttempted(),
@@ -537,6 +548,9 @@ func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnaps
 	if err != nil {
 		return finish(innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE, "reading the tracked connections: "+err.Error(), passFailed)
 	}
+	if dry {
+		rc.StartedAt = timestamppb.New(r.cfg.Now())
+	}
 	end, reason := passCompleted, ""
 	if len(conns) > r.cfg.PassLimit {
 		end, reason = passLimited, fmt.Sprintf("the scan was cut short at its limit: %d of %d tracked connections judged", r.cfg.PassLimit, len(conns))
@@ -548,6 +562,11 @@ func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnaps
 	}
 	isLocal := func(a netip.Addr) bool { return local[a] }
 	j := newJudge(snap.model)
+	if dry {
+		// The simulated state judged as if enforced: the same rules and
+		// sets, which a promotion keeps.
+		j.enforced = true
+	}
 
 	for start := 0; start < len(conns); start += r.cfg.PassBatch {
 		if r.cfg.BeforeBatch != nil {
@@ -575,6 +594,10 @@ func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnaps
 			case stayRevoked:
 				rc.Revoked++
 			case revoke:
+				if dry {
+					rc.Revoked++
+					continue
+				}
 				if err := r.cfg.Connections.SetMark(ctx, c, nft.RevokedMark, nft.MarkMask); err != nil {
 					rc.RevocationsFailed++
 					r.log.Debug("revoking a connection failed; it has most likely ended", "src", c.Src, "dst", c.Dst, "port", c.Port(), "error", err)
@@ -583,6 +606,9 @@ func (r *Reconciler) runPass(ctx context.Context, kind passKind, snap *passSnaps
 				rc.Revoked++
 			case unrevoke:
 				rc.DeletionsAttempted++
+				if dry {
+					continue
+				}
 				if err := r.cfg.Connections.Delete(ctx, c); err != nil {
 					rc.DeletionsFailed++
 					r.log.Debug("deleting a revoked connection failed; it has most likely ended", "src", c.Src, "dst", c.Dst, "port", c.Port(), "error", err)
@@ -616,15 +642,24 @@ func (r *Reconciler) recordPass(kind passKind) error {
 }
 
 // installed records what a successful convergence left in the kernel:
-// model, of revision, applied by a transaction when applied; and wakes the
-// worker when work is pending.
-func (r *Reconciler) installed(model *nft.Inbound, revision uint64, applied bool) {
+// model, of revision, applied by a transaction when applied, which was an
+// activation of the direction when activated; and wakes the worker when
+// work is pending. A direction that is not simulated drops its promotion
+// estimate, and an activation of a simulated one schedules a count.
+func (r *Reconciler) installed(model *nft.Inbound, revision uint64, applied, activated bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if applied {
 		r.pass.seq++
 	}
 	r.pass.snap = &passSnapshot{seq: r.pass.seq, revision: revision, model: model.Clone()}
+	switch {
+	case model.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION:
+		r.est = estimateState{}
+	case activated && r.cfg.Connections != nil:
+		r.est.due = true
+		r.signal()
+	}
 	if r.pass.pending == passNone {
 		return
 	}
@@ -649,4 +684,98 @@ func (r *Reconciler) reconciliation() *innerwallv1.Reconciliation {
 		return nil
 	}
 	return proto.Clone(r.pass.status).(*innerwallv1.Reconciliation) //nolint:forcetypeassert // Clone returns its argument's type
+}
+
+// The promotion estimate (ADR-0024 decision 12).
+//
+// A simulation review shows which new connections enforcement would
+// refuse; it says nothing about sessions already open, because the chain
+// accepts established traffic before any rule. While the direction is
+// simulated, the worker therefore runs the pass with writes off after
+// each activation and at the inventory interval: the same scan, the same
+// classification and the same judge, judging the installed state as if it
+// were enforced, under the same pool, batches and scan limit. It writes
+// nothing to the kernel and nothing to disk, and its count travels with
+// effective state; nothing asks the agent for it. Policy distribution
+// never waits for it: convergence only marks a count due and wakes the
+// worker.
+
+// estimateState is the reconciler's promotion estimate, under its lock.
+type estimateState struct {
+	// due says a count is scheduled and has not started.
+	due bool
+	// last is the last completed count; nil when none has completed since
+	// the agent started or the direction entered simulation.
+	last *innerwallv1.PromotionEstimate
+}
+
+// ScheduleEstimate schedules a count of the promotion estimate when the
+// installed direction is simulated, and wakes the worker; the sync daemon
+// calls it at the inventory interval. It does not block.
+func (r *Reconciler) ScheduleEstimate() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if snap := r.pass.snap; snap == nil || snap.model.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION || r.cfg.Connections == nil {
+		return
+	}
+	r.est.due = true
+	r.signal()
+}
+
+// RunEstimate runs the scheduled count, if one is due and the installed
+// direction is simulated, and returns it; nil when none ran to its end. A
+// count that a newer installed state superseded is run again against it;
+// one that could not read the table waits for the next schedule.
+func (r *Reconciler) RunEstimate(ctx context.Context) *innerwallv1.PromotionEstimate {
+	for {
+		r.mu.Lock()
+		snap := r.pass.snap
+		if !r.est.due || snap == nil || snap.model.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION ||
+			r.cfg.Connections == nil || r.pass.running {
+			r.mu.Unlock()
+			return nil
+		}
+		r.est.due = false
+		r.pass.running = true
+		r.mu.Unlock()
+
+		if !r.pool.acquire(ctx) {
+			r.mu.Lock()
+			r.pass.running = false
+			r.est.due = true
+			r.mu.Unlock()
+			return nil
+		}
+		rc, end := r.runPass(ctx, passFull, snap, true)
+		r.pool.release()
+
+		r.mu.Lock()
+		r.pass.running = false
+		switch {
+		case end == passFailed:
+			r.mu.Unlock()
+			return nil
+		case end == passSuperseded || r.pass.seq != snap.seq:
+			// Run again against the newest installed state, if it is still
+			// simulated (installed clears the estimate otherwise).
+			r.est.due = true
+			r.mu.Unlock()
+			continue
+		}
+		est := &innerwallv1.PromotionEstimate{
+			Revision: snap.revision, CountedAt: rc.GetStartedAt(), Revocations: rc.GetRevoked(), Incomplete: end == passLimited,
+		}
+		r.est.last = est
+		r.mu.Unlock()
+		return proto.Clone(est).(*innerwallv1.PromotionEstimate) //nolint:forcetypeassert // Clone returns its argument's type
+	}
+}
+
+// promotionEstimate is the estimate effective state carries; nil when
+// none. The caller holds the lock.
+func (r *Reconciler) promotionEstimate() *innerwallv1.PromotionEstimate {
+	if r.est.last == nil {
+		return nil
+	}
+	return proto.Clone(r.est.last).(*innerwallv1.PromotionEstimate) //nolint:forcetypeassert // Clone returns its argument's type
 }
