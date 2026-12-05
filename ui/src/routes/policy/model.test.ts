@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DryRunResult, Rollup } from "@/api/schema";
-import { minutesAgo, workload } from "@/test/fixtures";
+import { minutesAgo, notActivated, workload } from "@/test/fixtures";
 import { rollupOf, wref } from "@/test/map";
 import { rule, ruleset } from "@/test/review";
 import { pairSuggestion } from "./link";
@@ -179,7 +179,7 @@ describe("scope", () => {
 		const b = workload({
 			hostname: "checkout-prod-07",
 			mode: "simulation",
-			sync: { state: "degraded", applied_version: 41, latest_version: 42 },
+			sync: { state: "degraded", inbound: notActivated(41, 42) },
 		});
 		const c = workload({ hostname: "checkout-prod-01", mode: "visibility" });
 		const d = workload({ hostname: "checkout-prod-03", mode: "enforced" });
@@ -603,6 +603,7 @@ describe("the dry run", () => {
 						protocol: "tcp",
 						ports: [{ start: 389, end: 389 }],
 						peer_cidrs: ["10.40.0.0/16"],
+						sets: [],
 					},
 				],
 				removed: [
@@ -611,6 +612,7 @@ describe("the dry run", () => {
 						protocol: "tcp",
 						ports: [{ start: 8443, end: 8443 }],
 						peer_cidrs: ["10.0.0.1/32"],
+						sets: [],
 					},
 				],
 				changed: [
@@ -620,12 +622,14 @@ describe("the dry run", () => {
 							protocol: "tcp",
 							ports: [{ start: 9100, end: 9100 }],
 							peer_cidrs: ["10.0.0.5/32", "10.0.0.6/32"],
+							sets: [],
 						},
 						after: {
 							id: `${scrape.id}/tcp`,
 							protocol: "tcp",
 							ports: [{ start: 9100, end: 9101 }],
 							peer_cidrs: ["10.0.0.6/32", "10.0.0.7/32"],
+							sets: [],
 						},
 					},
 				],

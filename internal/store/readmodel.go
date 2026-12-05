@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -69,6 +70,10 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 	if err != nil {
 		return nil, err
 	}
+	effective, err := s.inboundEffective(ctx, pageIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]readmodel.WorkloadRecord, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -90,13 +95,20 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 		if err != nil {
 			return nil, err
 		}
-		rec := readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: r.LastRenewedAt, LatestRenderedAt: r.LatestRenderedAt, ListeningServices: children.services[r.ID], SyncRank: r.SyncRank, SeenKey: r.SeenKey}
-		if r.LatestVersion.Valid {
-			rec.LatestVersion = uint64(r.LatestVersion.Int64) //nolint:gosec // versions are non-negative
-		}
+		rec := readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: r.LastRenewedAt, ListeningServices: children.services[r.ID], SyncRank: r.SyncRank, SeenKey: r.SeenKey,
+			Inbound: readmodel.DirectionSync{Desired: desiredDirection(r.DesiredRevision, r.DesiredMode, r.DesiredRenderedAt), Effective: effective[r.ID]}}
 		out = append(out, rec)
 	}
 	return out, nil
+}
+
+// desiredDirection is the desired state the record's join found; nil
+// when none has been rendered.
+func desiredDirection(revision pgtype.Int8, mode *int32, renderedAt *time.Time) *readmodel.DesiredDirection {
+	if !revision.Valid || mode == nil || renderedAt == nil {
+		return nil
+	}
+	return &readmodel.DesiredDirection{Revision: uint64(revision.Int64), Mode: innerwallv1.EnforcementMode(*mode), RenderedAt: *renderedAt} //nolint:gosec // revisions are non-negative
 }
 
 // GetWorkloadRecord implements readmodel.Store.
@@ -116,10 +128,12 @@ func (s *Store) GetWorkloadRecord(ctx context.Context, id identity.WorkloadID) (
 	if err != nil {
 		return nil, err
 	}
-	rec := &readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: row.Workload.LastRenewedAt, LatestRenderedAt: row.LatestRenderedAt, ListeningServices: children.services[row.Workload.ID]}
-	if row.LatestVersion.Valid {
-		rec.LatestVersion = uint64(row.LatestVersion.Int64) //nolint:gosec // versions are non-negative
+	effective, err := s.inboundEffective(ctx, []uuid.UUID{row.Workload.ID})
+	if err != nil {
+		return nil, err
 	}
+	rec := &readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: row.Workload.LastRenewedAt, ListeningServices: children.services[row.Workload.ID],
+		Inbound: readmodel.DirectionSync{Desired: desiredDirection(row.DesiredRevision, row.DesiredMode, row.DesiredRenderedAt), Effective: effective[row.Workload.ID]}}
 	return rec, nil
 }
 

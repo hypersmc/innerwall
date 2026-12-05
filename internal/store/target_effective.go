@@ -11,8 +11,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/innerwall-dev/innerwall/internal/compiler"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
+	"github.com/innerwall-dev/innerwall/internal/readmodel"
 	"github.com/innerwall-dev/innerwall/internal/registry"
 	"github.com/innerwall-dev/innerwall/internal/store/db"
 )
@@ -227,4 +229,70 @@ func (s *Store) GetEffectiveState(ctx context.Context, id identity.WorkloadID, t
 		e.Refused = &innerwallv1.RefusedDesired{Revision: f.Revision, UnknownFeatures: f.Features, Reason: f.Reason}
 	}
 	return &StoredEffective{Effective: e, Stream: row.StreamID, ReportedAt: row.ReportedAt}, nil
+}
+
+// hostTarget is the one target a host agent programs in this release
+// (ADR-0024 decision 1).
+const hostTarget = "host"
+
+// inboundEffective returns the inbound direction of the effective state
+// each of ids last reported for its host target, as the read model
+// describes it, by workload; a workload that has reported none is absent.
+// Each set behind its floor carries what the set stands for while it is
+// still persisted, read once for the whole page.
+func (s *Store) inboundEffective(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*readmodel.EffectiveDirection, error) {
+	out := make(map[uuid.UUID]*readmodel.EffectiveDirection, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.q.ListTargetEffectiveStatesFor(ctx, db.ListTargetEffectiveStatesForParams{WorkloadIds: ids, Target: hostTarget})
+	if err != nil {
+		return nil, fmt.Errorf("store: reading effective states: %w", err)
+	}
+	var setIDs []string
+	for i := range rows {
+		r := &rows[i]
+		var behind []behindFloorJSON
+		if err := json.Unmarshal(r.InboundSetsBehindFloor, &behind); err != nil {
+			return nil, fmt.Errorf("store: decoding sets behind floor of %s: %w", r.WorkloadID, err)
+		}
+		e := &readmodel.EffectiveDirection{
+			ReportedAt: r.ReportedAt, Revision: uint64(r.InboundRevision), Mode: innerwallv1.EnforcementMode(r.InboundMode), //nolint:gosec // non-negative
+			ActivatedAt: r.InboundActivatedAt, Activation: readmodel.ActivationOf(innerwallv1.ActivationState(r.InboundActivation)),
+			Reason: r.InboundReason, HeldRevision: uint64(r.InboundDesiredRevision), //nolint:gosec // non-negative
+			SetsBehindFloor: make([]readmodel.SetBehindFloor, 0, len(behind)), MissingSegmentIDs: nonNil(r.InboundMissingSegmentIds),
+		}
+		for _, b := range behind {
+			e.SetsBehindFloor = append(e.SetsBehindFloor, readmodel.SetBehindFloor{SetID: b.SetID, Floor: b.Floor, HeldGeneration: b.Held})
+			setIDs = append(setIDs, b.SetID)
+		}
+		out[r.WorkloadID] = e
+	}
+	if len(setIDs) == 0 {
+		return out, nil
+	}
+	sets, err := s.q.ListPeerSetsByID(ctx, setIDs)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading peer sets: %w", err)
+	}
+	peers := make(map[string]*readmodel.SetPeers, len(sets))
+	for _, r := range sets {
+		ident := compiler.SetIdentity{Kind: compiler.SetKind(r.Kind), Prefixes: r.Prefixes}
+		if r.AddressGroupID != nil {
+			ident.AddressGroupID = *r.AddressGroupID
+		}
+		if r.Selector != nil {
+			if ident.Selector, err = decodeSelector(r.Selector); err != nil {
+				return nil, fmt.Errorf("store: selector of set %s: %w", r.ID, err)
+			}
+		}
+		p := readmodel.SetPeersOf(ident, nil)
+		peers[r.ID] = &p
+	}
+	for _, e := range out {
+		for i := range e.SetsBehindFloor {
+			e.SetsBehindFloor[i].Peers = peers[e.SetsBehindFloor[i].SetID]
+		}
+	}
+	return out, nil
 }

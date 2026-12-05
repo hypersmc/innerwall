@@ -77,8 +77,10 @@ func newWriteSurface(t *testing.T) *writeSurface {
 		t.Fatal(err)
 	}
 	// The agents applied the first render.
+	mem.Effective = map[identity.WorkloadID]*readmodel.EffectiveDirection{}
 	for i := range mem.Workloads {
 		mem.Workloads[i].EffectiveRevision = 1
+		mem.Effective[mem.Workloads[i].ID] = &readmodel.EffectiveDirection{ReportedAt: now, Revision: 1, Mode: mem.Workloads[i].Mode, Activation: readmodel.ActivationCommitted, HeldRevision: 1}
 	}
 	reads := &readmodel.Reader{Store: mem, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
 	ws.directives = &fleettest.Directives{}
@@ -262,7 +264,7 @@ func TestRulesetAndRuleEndpoints(t *testing.T) {
 		t.Fatal("state version did not move")
 	}
 	resp, body = s.call(t, http.MethodGet, "/api/v1/workloads/"+s.web.String(), "", nil)
-	if resp.status != http.StatusOK || field(body, "sync.latest_version") != float64(2) || field(body, "sync.applied_version") != float64(1) {
+	if resp.status != http.StatusOK || field(body, "sync.inbound.desired.revision") != float64(2) || field(body, "sync.inbound.effective.revision") != float64(1) {
 		t.Fatalf("web-1 after create = %v", body["sync"])
 	}
 
@@ -430,7 +432,7 @@ func TestWorkloadLabelEndpoints(t *testing.T) {
 	}
 	// The edit rendered: web-1 is now in the db scope.
 	_, body = s.call(t, http.MethodGet, "/api/v1/workloads/"+s.web.String(), "", nil)
-	if field(body, "labels.role") != "db" || field(body, "sync.latest_version") != float64(2) {
+	if field(body, "labels.role") != "db" || field(body, "sync.inbound.desired.revision") != float64(2) {
 		t.Fatalf("web-1 after label edit = %v", body)
 	}
 	resp, body = s.call(t, http.MethodPut, "/api/v1/workloads/"+uuid.NewString()+"/labels", update, ifMatch(tag))
@@ -459,8 +461,8 @@ func TestModeChangeEndpoint(t *testing.T) {
 	}
 
 	// The acknowledgment is the recorded intent and nothing about
-	// convergence; convergence shows on the workload reads as latest
-	// ahead of applied.
+	// convergence; convergence shows on the workload reads as the desired
+	// revision ahead of the effective one.
 	resp, body = s.call(t, http.MethodPost, "/api/v1/mode-changes", jsonBody(map[string]any{"selector": map[string][]string{"env": {"prod"}}, "target_mode": "enforced", "expected_match_count": 3}), nil)
 	if resp.status != http.StatusOK || body["mode_change_id"] == nil || body["matched"] != float64(3) || body["desired_updated"] != float64(2) {
 		t.Fatalf("mode change: %d %v", resp.status, body)
@@ -482,7 +484,7 @@ func TestModeChangeEndpoint(t *testing.T) {
 	wantLatest := map[string]float64{"web-1": 1, "db-1": 3, "cache-1": 2}
 	for _, w := range field(body, "workloads").([]any) {
 		wm := w.(map[string]any)
-		if field(wm, "sync.latest_version") != wantLatest[wm["hostname"].(string)] || field(wm, "sync.applied_version") != float64(1) {
+		if field(wm, "sync.inbound.desired.revision") != wantLatest[wm["hostname"].(string)] || field(wm, "sync.inbound.desired.mode") != "enforced" || field(wm, "sync.inbound.effective.revision") != float64(1) {
 			t.Fatalf("%s sync = %v", wm["hostname"], wm["sync"])
 		}
 	}
@@ -524,6 +526,16 @@ func TestPreviewAndDryRunEndpoints(t *testing.T) {
 	}
 	if d := byHost["web-1"]; d == nil || field(d, "added.0.ports.0.start") != float64(443) || len(d["removed"].([]any)) != 0 || len(d["changed"].([]any)) != 0 {
 		t.Fatalf("web-1 diff = %v", d)
+	}
+	// Each reported rule names its sets: cache-1's new rule shares db-1's
+	// persisted set of role=web, at its persisted generation; web-1's new
+	// rule needs a set of prefixes the change would create, so it has no
+	// generation yet (ADR-0024 decision 16).
+	if d := byHost["cache-1"]; len(field(d, "added.0.sets").([]any)) != 1 || field(d, "added.0.sets.0.peers.kind") != "selector" || field(d, "added.0.sets.0.peers.selector.role.0") != "web" || field(d, "added.0.sets.0.generation") == nil {
+		t.Fatalf("cache-1 rule sets = %v", field(d, "added.0.sets"))
+	}
+	if d := byHost["web-1"]; len(field(d, "added.0.sets").([]any)) != 1 || field(d, "added.0.sets.0.peers.kind") != "prefixes" || field(d, "added.0.sets.0.peers.prefixes.0") != "192.0.2.0/24" || !hasNull(field(d, "added.0.sets.0").(map[string]any), "generation") {
+		t.Fatalf("web-1 rule sets = %v", field(d, "added.0.sets"))
 	}
 	if s.mem.Writes != writes || len(s.mem.Rulesets) != 1 {
 		t.Fatal("the dry run wrote something")

@@ -282,20 +282,136 @@ type listeningServiceJSON struct {
 }
 
 type syncJSON struct {
-	State            string  `json:"state"`
-	AppliedVersion   uint64  `json:"applied_version"`
-	LatestVersion    uint64  `json:"latest_version"`
-	LatestRenderedAt *string `json:"latest_rendered_at"`
-	Error            string  `json:"error"`
+	State string `json:"state"`
+	Error string `json:"error"`
+	// Inbound is the inbound direction's desired state against the
+	// effective state the agent reported (ADR-0024 decision 16).
+	Inbound directionSyncJSON `json:"inbound"`
 	// LastSnapshotSentAt is when the sync path last sent a snapshot.
 	LastSnapshotSentAt *string `json:"last_snapshot_sent_at"`
-	// LastAckedAt and LastApplyFailedAt are when the agent last
-	// acknowledged an applied version and last reported a failed apply.
+	// LastAckedAt and LastApplyFailedAt are when the agent last reported
+	// effective state and last reported an activation that failed.
 	LastAckedAt       *string `json:"last_acked_at"`
 	LastApplyFailedAt *string `json:"last_apply_failed_at"`
 	// Refusal is the refusal that stands between the workload and its
 	// policy, or null.
 	Refusal *refusalJSON `json:"refusal"`
+}
+
+// directionSyncJSON is one direction of the sync object. Per-direction
+// facts the agent adds to its effective state later are fields beside
+// these two.
+type directionSyncJSON struct {
+	Desired   *desiredDirectionJSON   `json:"desired"`
+	Effective *effectiveDirectionJSON `json:"effective"`
+}
+
+type desiredDirectionJSON struct {
+	Revision   uint64 `json:"revision"`
+	Mode       string `json:"mode"`
+	RenderedAt string `json:"rendered_at"`
+}
+
+type effectiveDirectionJSON struct {
+	ReportedAt string `json:"reported_at"`
+	Revision   uint64 `json:"revision"`
+	// Mode is null while the kernel holds no revision of this contract.
+	Mode              *string              `json:"mode"`
+	ActivatedAt       *string              `json:"activated_at"`
+	Activation        string               `json:"activation"`
+	Reason            string               `json:"reason"`
+	HeldRevision      uint64               `json:"held_revision"`
+	SetsBehindFloor   []setBehindFloorJSON `json:"sets_behind_floor"`
+	MissingSegmentIDs []string             `json:"missing_segment_ids"`
+}
+
+type setBehindFloorJSON struct {
+	SetID          string        `json:"set_id"`
+	Floor          uint64        `json:"floor"`
+	HeldGeneration uint64        `json:"held_generation"`
+	Peers          *setPeersJSON `json:"peers"`
+}
+
+// setPeersJSON is what a set stands for: exactly one of selector,
+// address_group and prefixes is filled, as kind says.
+type setPeersJSON struct {
+	Kind         string               `json:"kind"`
+	Selector     map[string][]string  `json:"selector"`
+	AddressGroup *addressGroupRefJSON `json:"address_group"`
+	Prefixes     []string             `json:"prefixes"`
+}
+
+type addressGroupRefJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func setPeers(p *readmodel.SetPeers) *setPeersJSON {
+	if p == nil {
+		return nil
+	}
+	out := &setPeersJSON{Kind: string(p.Kind), Prefixes: p.Prefixes}
+	if p.Kind == readmodel.SetPeersSelector {
+		out.Selector = map[string][]string(p.Selector)
+		if out.Selector == nil {
+			out.Selector = map[string][]string{}
+		}
+	}
+	if g := p.AddressGroup; g != nil {
+		out.AddressGroup = &addressGroupRefJSON{ID: g.ID.String(), Name: g.Name}
+	}
+	if out.Prefixes == nil {
+		out.Prefixes = []string{}
+	}
+	return out
+}
+
+// ruleSetJSON is one set a rendered rule references, with its
+// generation; null only in a dry run's rule as it would be, for a set
+// the change would create.
+type ruleSetJSON struct {
+	ID         string       `json:"id"`
+	Generation *uint64      `json:"generation"`
+	Peers      setPeersJSON `json:"peers"`
+}
+
+func ruleSets(sets []readmodel.RuleSet) []ruleSetJSON {
+	out := make([]ruleSetJSON, 0, len(sets))
+	for i := range sets {
+		r := ruleSetJSON{ID: sets[i].ID, Peers: *setPeers(&sets[i].Peers)}
+		if g := sets[i].Generation; g != 0 {
+			r.Generation = &g
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func directionSync(d *readmodel.DirectionSync) directionSyncJSON {
+	var out directionSyncJSON
+	if ds := d.Desired; ds != nil {
+		out.Desired = &desiredDirectionJSON{Revision: ds.Revision, Mode: policy.ModeName(ds.Mode), RenderedAt: timestamp(ds.RenderedAt)}
+	}
+	if e := d.Effective; e != nil {
+		ej := &effectiveDirectionJSON{
+			ReportedAt: timestamp(e.ReportedAt), Revision: e.Revision, ActivatedAt: optionalTimestamp(e.ActivatedAt),
+			Activation: string(e.Activation), Reason: e.Reason, HeldRevision: e.HeldRevision,
+			SetsBehindFloor: make([]setBehindFloorJSON, 0, len(e.SetsBehindFloor)), MissingSegmentIDs: e.MissingSegmentIDs,
+		}
+		if e.Revision != 0 && e.Mode != innerwallv1.EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED {
+			m := policy.ModeName(e.Mode)
+			ej.Mode = &m
+		}
+		for i := range e.SetsBehindFloor {
+			b := &e.SetsBehindFloor[i]
+			ej.SetsBehindFloor = append(ej.SetsBehindFloor, setBehindFloorJSON{SetID: b.SetID, Floor: b.Floor, HeldGeneration: b.HeldGeneration, Peers: setPeers(b.Peers)})
+		}
+		if ej.MissingSegmentIDs == nil {
+			ej.MissingSegmentIDs = []string{}
+		}
+		out.Effective = ej
+	}
+	return out
 }
 
 // refusalJSON is a sync refusal: both contract versions for a contract
@@ -397,8 +513,7 @@ func workloadJSON(w *readmodel.Workload) workloadResponse {
 		Addresses:         make([]string, 0, len(w.Addresses)),
 		Agent:             agentJSON{Version: w.Agent.Version, Capabilities: w.Agent.Capabilities},
 		ListeningServices: make([]listeningServiceJSON, 0, len(w.ListeningServices)),
-		Sync: syncJSON{State: readmodel.SyncStateName(w.Sync.State), AppliedVersion: w.Sync.AppliedVersion, LatestVersion: w.Sync.LatestVersion,
-			LatestRenderedAt: optionalTimestamp(w.Sync.LatestRenderedAt), Error: w.Sync.Error, LastSnapshotSentAt: optionalTimestamp(w.Sync.LastSnapshotSentAt),
+		Sync: syncJSON{State: readmodel.SyncStateName(w.Sync.State), Error: w.Sync.Error, Inbound: directionSync(&w.Sync.Inbound), LastSnapshotSentAt: optionalTimestamp(w.Sync.LastSnapshotSentAt),
 			LastAckedAt: optionalTimestamp(w.Sync.LastAckedAt), LastApplyFailedAt: optionalTimestamp(w.Sync.LastApplyFailedAt), Refusal: refusal(w.Sync.Refusal)},
 		Health: healthJSON{
 			LastSeenAt:       optionalTimestamp(w.Health.LastSeenAt),
@@ -488,6 +603,7 @@ type renderedRuleJSON struct {
 	Protocol       string          `json:"protocol"`
 	Ports          []portRangeJSON `json:"ports"`
 	PeerCIDRs      []string        `json:"peer_cidrs"`
+	Sets           []ruleSetJSON   `json:"sets"`
 	Verdict        string          `json:"verdict"`
 }
 
@@ -508,7 +624,7 @@ func renderedPolicyJSON(p *readmodel.RenderedPolicy) renderedPolicyResponse {
 	for i := range p.Rules {
 		r := &p.Rules[i]
 		rj := renderedRuleJSON{ID: r.ID, AuthoredRuleID: r.AuthoredRuleID, Description: r.Description, CreatedAt: optionalTimestamp(r.CreatedAt), UpdatedAt: optionalTimestamp(r.UpdatedAt),
-			Protocol: policy.ProtocolName(r.Protocol), Ports: make([]portRangeJSON, 0, len(r.Ports)), PeerCIDRs: r.PeerCIDRs, Verdict: readmodel.VerdictName(r.Verdict)}
+			Protocol: policy.ProtocolName(r.Protocol), Ports: make([]portRangeJSON, 0, len(r.Ports)), PeerCIDRs: r.PeerCIDRs, Sets: ruleSets(r.Sets), Verdict: readmodel.VerdictName(r.Verdict)}
 		if rj.PeerCIDRs == nil {
 			rj.PeerCIDRs = []string{}
 		}

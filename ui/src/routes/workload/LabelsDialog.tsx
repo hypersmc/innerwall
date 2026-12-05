@@ -208,7 +208,7 @@ function Editor({ w, onSaved }: { w: Workload; onSaved: () => void }) {
 							move {w.hostname} into or out of a ruleset's scope, changing what
 							it enforces, and into or out of other workloads' rules as a peer,
 							changing who may reach them. Each affected agent takes its new
-							policy as it applies its next version.
+							policy as it activates its next desired revision.
 							{w.mode === "enforced"
 								? ` ${w.hostname} is enforced: traffic to it that no rule in its new scope admits is dropped.`
 								: ""}

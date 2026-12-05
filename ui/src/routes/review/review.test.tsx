@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { EvidenceGap, RollupGroup, Ruleset, Workload } from "@/api/schema";
-import { minutesAgo, workload } from "@/test/fixtures";
+import { minutesAgo, notActivated, workload } from "@/test/fixtures";
 import {
 	emptyRollup,
 	freshInstall,
@@ -42,8 +42,7 @@ const degraded = workload({
 	mode: "simulation",
 	sync: {
 		state: "degraded",
-		applied_version: 41,
-		latest_version: 42,
+		inbound: notActivated(41, 42),
 		error: "apply refused",
 	},
 });
@@ -373,7 +372,7 @@ describe("simulation review", () => {
 				.getAllByRole("listitem")
 				.map((l) => l.textContent),
 		).toEqual([
-			"checkout-prod-07 is degraded (applied v41, rendered v42) — its flows were evaluated against stale policy",
+			"checkout-prod-07 is degraded (revision 42 not activated) — its flows were evaluated against stale policy",
 			"1 workload in scope is still in visibility mode and produced no verdict",
 		]);
 		// While the verdict is unsafe the promote button is neutral (design
@@ -612,7 +611,7 @@ describe("simulation review", () => {
 			within(drawer).getByRole("button", { name: "Enable metrics-scrape" }),
 		);
 		expect(await within(drawer).findByRole("status")).toHaveTextContent(
-			"Enabled metrics-scrape. It takes effect as each workload in scope applies its next version",
+			"Enabled metrics-scrape. It takes effect as each workload in scope activates its next desired revision",
 		);
 		const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
 		if (!put) throw new Error("no PUT was made");
@@ -698,7 +697,7 @@ describe("promotion", () => {
 		expect([...rows].map((r) => r.textContent)).toEqual([
 			"Simulation → Enforced3 workloadsincluded",
 			"Visibility → Enforced never simulated1 workloadskipped",
-			"Degraded · checkout-prod-07 would enforce stale v411 workloadskipped",
+			"Degraded · checkout-prod-07 revision 42 not activated1 workloadskipped",
 		]);
 		const submit = within(dialog).getByRole("button", {
 			name: "Enforce anyway on 3 workloads",

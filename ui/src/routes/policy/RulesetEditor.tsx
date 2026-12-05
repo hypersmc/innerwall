@@ -244,8 +244,8 @@ export function RulesetEditor({
 			setHeadNotice({
 				tone: "ok",
 				text: on
-					? `Enabled ${ruleset.name}: its rules render onto the workloads in scope as each applies its next version.`
-					: `Disabled ${ruleset.name}: its rules leave the workloads in scope as each applies its next version.`,
+					? `Enabled ${ruleset.name}: its rules render onto the workloads in scope as each activates its next desired revision.`
+					: `Disabled ${ruleset.name}: its rules leave the workloads in scope as each activates its next desired revision.`,
 			});
 			reload();
 			onChanged();
@@ -334,7 +334,7 @@ export function RulesetEditor({
 			setScopeDraft(null);
 			setHeadNotice({
 				tone: "ok",
-				text: `Saved the scope of ${ruleset.name}; the workloads it now selects render as each applies its next version.`,
+				text: `Saved the scope of ${ruleset.name}; the workloads it now selects render as each activates its next desired revision.`,
 			});
 			reload();
 		} catch (err) {
@@ -374,8 +374,8 @@ export function RulesetEditor({
 			setRulesNotice({
 				tone: "ok",
 				text: on
-					? `Enabled ${ruleLabel(rule)}. It takes effect as each workload in scope applies its next version; stored windows keep the decision they were recorded with.`
-					: `Disabled ${ruleLabel(rule)}. It stops admitting as each workload in scope applies its next version.`,
+					? `Enabled ${ruleLabel(rule)}. It takes effect as each workload in scope activates its next desired revision; stored windows keep the decision they were recorded with.`
+					: `Disabled ${ruleLabel(rule)}. It stops admitting as each workload in scope activates its next desired revision.`,
 			});
 			reload();
 		} catch (err) {
@@ -434,7 +434,7 @@ export function RulesetEditor({
 			if (!d.base && suggestion) onSuggestionDone?.();
 			setRulesNotice({
 				tone: "ok",
-				text: `Saved ${ruleLabel(saved)} at version ${saved.version}. Each workload in scope takes it as its agent applies its next version.`,
+				text: `Saved ${ruleLabel(saved)} at version ${saved.version}. Each workload in scope takes it as its agent activates its next desired revision.`,
 			});
 			reload();
 		} catch (err) {
@@ -525,7 +525,7 @@ export function RulesetEditor({
 			setScopeDraft(null);
 			setRulesNotice({
 				tone: "ok",
-				text: `Saved the scope of ${saved.name} and ${rule ? ruleLabel(rule) : "the rule"} in one write, at version ${saved.version}. The workloads the scope now selects take both as each agent applies its next version.`,
+				text: `Saved the scope of ${saved.name} and ${rule ? ruleLabel(rule) : "the rule"} in one write, at version ${saved.version}. The workloads the scope now selects take both as each agent activates its next desired revision.`,
 			});
 			reload();
 		} catch (err) {

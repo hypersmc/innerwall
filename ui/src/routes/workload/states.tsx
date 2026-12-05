@@ -20,6 +20,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@/components/ui/popover";
+import { effectiveRevision, revision, stateDetail } from "@/lib/effective";
 import { ago, count, offset } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
 import { cn } from "@/lib/utils";
@@ -29,7 +30,6 @@ import {
 	retired,
 	standing,
 	syncNote,
-	version,
 } from "../fleet/describe";
 import type { ScreenRange } from "./range";
 
@@ -87,9 +87,9 @@ function liveStates(w: Workload): ExceptionalState[] {
 						</>
 					) : null}
 					, so nothing here is enforced or observed, and the blind interval is
-					recorded as an evidence gap. {version(s.applied_version)} stays
-					acknowledged and on the host's disk: the agent reinstalls it on its
-					next policy update or restart, and a resent snapshot is one.
+					recorded as an evidence gap. Its desired state stays on the host's
+					disk: the agent builds the table again from it on its next policy
+					update or restart, and a resent snapshot is one.
 				</span>
 			),
 		});
@@ -138,10 +138,12 @@ function liveStates(w: Workload): ExceptionalState[] {
 			word: "Degraded",
 			body: (
 				<>
-					{s.applied_version > 0
-						? `Host stays on ${version(s.applied_version)} (its last good policy).`
-						: "Host keeps the policy it had before; it has applied none from this control plane."}{" "}
-					The control plane resends a full snapshot on the next attempt.
+					{stateDetail(w)}.{" "}
+					{effectiveRevision(w) > 0
+						? `The host keeps enforcing ${revision(effectiveRevision(w))}, the last complete state it activated.`
+						: "The host keeps whatever it enforced before; it enforces no revision from this control plane."}{" "}
+					The agent retries a transient kernel failure itself; the control plane
+					never answers a failure with a fresh snapshot, which would loop.
 				</>
 			),
 		});

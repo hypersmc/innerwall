@@ -9,6 +9,7 @@ import type {
 	WorkloadRef,
 } from "@/api/schema";
 import { extent } from "@/components/RangeControl";
+import { stateDetail, unreported } from "@/lib/effective";
 import { offset, since } from "@/lib/format";
 import {
 	between,
@@ -515,16 +516,14 @@ export function duration(ms: number): string {
 
 type SyncIssue = "degraded" | "offline" | "pending";
 
-// syncIssue is how a workload falls short of running its latest policy:
-// the agent refused it, cannot be reached, or has not applied it yet.
+// syncIssue is how a workload falls short of enforcing its desired
+// state: its activation failed, is unknown or was refused, the agent
+// cannot be reached, or the desired revision is not yet reported
+// effective (sent and unreported, or waiting for a set).
 export function syncIssue(w: Workload): SyncIssue | null {
 	if (w.sync.state === "degraded") return "degraded";
 	if (w.sync.state === "offline") return "offline";
-	if (
-		w.sync.state === "pending" ||
-		w.sync.applied_version !== w.sync.latest_version
-	)
-		return "pending";
+	if (w.sync.state === "pending" || unreported(w)) return "pending";
 	return null;
 }
 
@@ -661,7 +660,7 @@ export function composeVerdict(input: VerdictInput): ReviewVerdictResult {
 			id: "degraded",
 			text:
 				degraded.length === 1
-					? `${degraded[0].hostname} is degraded (applied v${degraded[0].sync.applied_version}, rendered v${degraded[0].sync.latest_version}) — its flows were evaluated against stale policy`
+					? `${degraded[0].hostname} is degraded (${stateDetail(degraded[0])}) — its flows were evaluated against stale policy`
 					: `${degraded.length} workloads in scope are degraded — their flows were evaluated against stale policy`,
 		});
 	}
@@ -682,8 +681,8 @@ export function composeVerdict(input: VerdictInput): ReviewVerdictResult {
 			id: "pending",
 			text:
 				pending.length === 1
-					? `${pending[0].hostname} has not applied its latest policy (applied v${pending[0].sync.applied_version}, rendered v${pending[0].sync.latest_version})`
-					: `${pending.length} workloads in scope have not applied their latest policy`,
+					? `${pending[0].hostname} is pending (${stateDetail(pending[0])})`
+					: `${pending.length} workloads in scope are pending: their desired state is not yet reported effective`,
 		});
 	}
 	if (visibility > 0) {
@@ -806,8 +805,8 @@ export function latestEffective(r: ReviewRollups): string | null {
 // simulating on their latest policy. Workloads in visibility never
 // simulated, so there is no evidence to enforce them on (ADR-0001), and
 // they are never offered. A simulating workload that is not running its
-// latest policy is left out unless the operator includes it, knowing it
-// would enforce what it last applied.
+// desired state is left out unless the operator includes it, knowing it
+// would enforce what its kernel last activated.
 export interface Partition {
 	included: Workload[];
 	unsynced: { workload: Workload; issue: SyncIssue }[];

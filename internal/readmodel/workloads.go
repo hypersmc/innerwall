@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -22,17 +24,20 @@ const (
 )
 
 // WorkloadRecord is a workload as the store returns it for the read
-// model: the registry's record, the inbound desired revision and when it
-// was rendered (zero and nil when none has been rendered), the listening
+// model: the registry's record, the inbound direction's desired and
+// effective state as persisted (ADR-0024 decision 16), the listening
 // services the agent reported, and the position keys the fleet order
 // sorts by.
 type WorkloadRecord struct {
 	registry.Workload
 	// LastRenewedAt is when the credential was last reissued; nil when
 	// the enrollment credential is still the current one.
-	LastRenewedAt     *time.Time
-	LatestVersion     uint64
-	LatestRenderedAt  *time.Time
+	LastRenewedAt *time.Time
+	// Inbound is the inbound direction's desired state and the effective
+	// state the agent last reported for it. The store fills each set
+	// behind its floor with what the set holds, when the set is still
+	// persisted; the address group's name is the read model's to add.
+	Inbound           DirectionSync
 	ListeningServices []registry.ListeningService
 	// SyncRank and SeenKey are the store's sort keys for the fleet order:
 	// the attention rank and the last-seen instant with never-seen as the
@@ -141,24 +146,25 @@ type CredentialStatus struct {
 	LastPresented *registry.PresentedCredential
 }
 
-// SyncStatus is a workload's convergence with its desired state: the
-// state derived from what its agent reports, the inbound revision its
-// kernel enforces (AppliedVersion) against the inbound desired revision
-// (LatestVersion), when that desired state was rendered, and when the
-// sync path last sent the workload a snapshot (ADR-0024 decision 16).
+// SyncStatus is a workload's convergence with its desired state
+// (ADR-0024 decision 16): the sync state the control plane derived from
+// what its agent reports, and, per direction, the desired state against
+// the effective state the agent read back from its kernel. Only the
+// inbound direction has rules in this release (ADR-0010), so it is the
+// one direction reported.
 type SyncStatus struct {
-	State            innerwallv1.SyncState
-	AppliedVersion   uint64
-	LatestVersion    uint64
-	LatestRenderedAt *time.Time
-	Error            string
+	State innerwallv1.SyncState
+	// Error is why the inbound direction is not activated, or why desired
+	// state was refused; empty when nothing stands.
+	Error   string
+	Inbound DirectionSync
 	// LastSnapshotSentAt is nil when no snapshot has been recorded. A
 	// directed reconnect is observed as this instant advancing.
 	LastSnapshotSentAt *time.Time
-	// LastAckedAt is when the agent last acknowledged an applied
-	// version, and LastApplyFailedAt when it last reported a failed
-	// apply; each nil when none has been recorded. A failure instant
-	// outlives the failure: State says whether it still stands.
+	// LastAckedAt is when the agent last reported effective state, and
+	// LastApplyFailedAt when it last reported an activation that failed;
+	// each nil when none has been recorded. A failure instant outlives
+	// the failure: State says whether it still stands.
 	LastAckedAt       *time.Time
 	LastApplyFailedAt *time.Time
 	// Refusal is the refusal that stands between the workload and its
@@ -166,6 +172,160 @@ type SyncStatus struct {
 	// refusal names both versions; an incompatible policy names the
 	// required features its agent does not know (ADR-0024 decision 14).
 	Refusal *registry.SyncRefusal
+}
+
+// DirectionSync is one direction of a workload's sync status: what the
+// control plane wants the direction to enforce, and what the agent last
+// reported its kernel holding. The two are reported side by side and
+// never folded into one number. Further per-direction facts the agent
+// reports with its effective state (the reconciliation of tracked
+// connections after a restrictive change) are fields of their own here,
+// beside these two, and never change what State means.
+type DirectionSync struct {
+	// Desired is nil when no desired state has been rendered for the
+	// direction.
+	Desired *DesiredDirection
+	// Effective is nil when the agent has reported no effective state.
+	// It is the latest report and outlives the stream that sent it: an
+	// offline workload's is what its kernel held when last heard from.
+	Effective *EffectiveDirection
+}
+
+// clone copies d deeply, so a read that names what a set holds never
+// writes into the record it was built from.
+func (d DirectionSync) clone() DirectionSync {
+	out := DirectionSync{}
+	if d.Desired != nil {
+		v := *d.Desired
+		out.Desired = &v
+	}
+	if d.Effective != nil {
+		e := *d.Effective
+		e.SetsBehindFloor = make([]SetBehindFloor, len(d.Effective.SetsBehindFloor))
+		for i, b := range d.Effective.SetsBehindFloor {
+			if b.Peers != nil {
+				p := *b.Peers
+				if p.AddressGroup != nil {
+					g := *p.AddressGroup
+					p.AddressGroup = &g
+				}
+				b.Peers = &p
+			}
+			e.SetsBehindFloor[i] = b
+		}
+		e.MissingSegmentIDs = append([]string{}, d.Effective.MissingSegmentIDs...)
+		out.Effective = &e
+	}
+	return out
+}
+
+// DesiredDirection is a direction's desired state as rendered: its
+// revision, its mode, and when the revision was rendered.
+type DesiredDirection struct {
+	Revision   uint64
+	Mode       innerwallv1.EnforcementMode
+	RenderedAt time.Time
+}
+
+// Activation is where a direction's desired revision stands against the
+// revision its kernel enforces, as the agent read it back (ADR-0024
+// decision 6).
+type Activation string
+
+// Activation states. Validating is defined by the contract and never
+// reported by this release; a report of it, or of no state, reads
+// unknown.
+const (
+	// ActivationCommitted: the kernel holds the desired revision the
+	// agent holds.
+	ActivationCommitted Activation = "committed"
+	// ActivationNotActivated: the agent holds a desired revision the
+	// kernel does not; the reason says why, and the revision installed
+	// before it keeps enforcing.
+	ActivationNotActivated Activation = "not-activated"
+	// ActivationUnknown: the agent cannot say what its kernel holds; the
+	// reason says why.
+	ActivationUnknown Activation = "unknown"
+)
+
+// ActivationOf is the activation state a reported one reads as.
+func ActivationOf(s innerwallv1.ActivationState) Activation {
+	switch s {
+	case innerwallv1.ActivationState_ACTIVATION_STATE_COMMITTED:
+		return ActivationCommitted
+	case innerwallv1.ActivationState_ACTIVATION_STATE_NOT_ACTIVATED:
+		return ActivationNotActivated
+	case innerwallv1.ActivationState_ACTIVATION_STATE_UNKNOWN, innerwallv1.ActivationState_ACTIVATION_STATE_VALIDATING, innerwallv1.ActivationState_ACTIVATION_STATE_UNSPECIFIED:
+		return ActivationUnknown
+	default:
+		return ActivationUnknown
+	}
+}
+
+// EffectiveDirection is a direction's effective state as the agent last
+// reported it: the revision and mode its kernel enforces and when that
+// revision was activated, where the desired revision the agent holds
+// stands against it, and what keeps it from activating.
+type EffectiveDirection struct {
+	ReportedAt time.Time
+	// Revision is the revision the kernel enforces, 0 when it holds none
+	// of this contract; Mode is unspecified then.
+	Revision    uint64
+	Mode        innerwallv1.EnforcementMode
+	ActivatedAt *time.Time
+	Activation  Activation
+	// Reason is why the held revision is not committed: set with
+	// not-activated and unknown, empty otherwise.
+	Reason string
+	// HeldRevision is the desired revision the agent holds, persisted and
+	// not necessarily installed; 0 when it holds none.
+	HeldRevision uint64
+	// SetsBehindFloor are the sets the held revision references that the
+	// agent does not hold at or above the floor the revision requires,
+	// and MissingSegmentIDs the segments it names that the agent does not
+	// hold. While either is non-empty the direction waits, and the state
+	// reads pending.
+	SetsBehindFloor   []SetBehindFloor
+	MissingSegmentIDs []string
+}
+
+// SetBehindFloor is one set a direction waits for.
+type SetBehindFloor struct {
+	SetID string
+	// Floor is the generation the held revision requires, and
+	// HeldGeneration the one the agent holds, 0 when it holds none.
+	Floor          uint64
+	HeldGeneration uint64
+	// Peers is what the set holds; nil when the set is no longer
+	// persisted (the desired state has moved on since the report).
+	Peers *SetPeers
+}
+
+// SetPeersKind is what a set stands for.
+type SetPeersKind string
+
+// Set kinds.
+const (
+	SetPeersSelector     SetPeersKind = "selector"
+	SetPeersAddressGroup SetPeersKind = "address-group"
+	SetPeersPrefixes     SetPeersKind = "prefixes"
+)
+
+// SetPeers is what a set stands for, by its identity: the workloads a
+// selector matches, an address group, or literal prefixes.
+type SetPeers struct {
+	Kind     SetPeersKind
+	Selector policy.Selector
+	// AddressGroup is the group's id and its current name, empty when
+	// the group no longer exists.
+	AddressGroup *AddressGroupRef
+	Prefixes     []string
+}
+
+// AddressGroupRef names an address group.
+type AddressGroupRef struct {
+	ID   uuid.UUID
+	Name string
 }
 
 // Health is what the agent's heartbeats and renewals have recorded.
@@ -326,6 +486,9 @@ func (s *Reader) ListWorkloads(ctx context.Context, req WorkloadsRequest) (*Work
 	for i := range records {
 		page.Workloads = append(page.Workloads, s.workload(&records[i], now))
 	}
+	if err := s.nameAddressGroups(ctx, page.Workloads); err != nil {
+		return nil, err
+	}
 	if more {
 		last := &records[len(records)-1]
 		page.NextCursor = encodeWorkloadCursor(WorkloadCursor{SyncRank: last.SyncRank, SeenKey: last.SeenKey, ID: last.ID})
@@ -409,14 +572,48 @@ func (s *Reader) GetWorkload(ctx context.Context, id identity.WorkloadID) (*Work
 		return nil, err
 	}
 	w := s.workload(rec, s.now())
+	if err := s.nameAddressGroups(ctx, []Workload{w}); err != nil {
+		return nil, err
+	}
 	return &w, nil
+}
+
+// nameAddressGroups adds the current name of every address group a set
+// behind its floor stands for, reading the groups once and only when one
+// is named. A group that no longer exists keeps an empty name.
+func (s *Reader) nameAddressGroups(ctx context.Context, ws []Workload) error {
+	var refs []*AddressGroupRef
+	for i := range ws {
+		if e := ws[i].Sync.Inbound.Effective; e != nil {
+			for j := range e.SetsBehindFloor {
+				if p := e.SetsBehindFloor[j].Peers; p != nil && p.AddressGroup != nil {
+					refs = append(refs, p.AddressGroup)
+				}
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	groups, err := s.Store.ListAddressGroups(ctx)
+	if err != nil {
+		return err
+	}
+	names := make(map[uuid.UUID]string, len(groups))
+	for i := range groups {
+		names[groups[i].ID] = groups[i].Name
+	}
+	for _, r := range refs {
+		r.Name = names[r.ID]
+	}
+	return nil
 }
 
 func (s *Reader) workload(rec *WorkloadRecord, now time.Time) Workload {
 	w := Workload{
 		ID: rec.ID, Hostname: rec.Hostname, Labels: rec.Labels, Mode: rec.Mode, EnrolledAt: rec.EnrolledAt,
 		Addresses: rec.Addresses, Facts: rec.Facts, Agent: rec.Agent, ListeningServices: rec.ListeningServices,
-		Sync: SyncStatus{State: rec.SyncState, AppliedVersion: rec.EffectiveRevision, LatestVersion: rec.LatestVersion, LatestRenderedAt: rec.LatestRenderedAt, Error: rec.SyncError, LastSnapshotSentAt: rec.LastSnapshotSentAt,
+		Sync: SyncStatus{State: rec.SyncState, Error: rec.SyncError, Inbound: rec.Inbound, LastSnapshotSentAt: rec.LastSnapshotSentAt,
 			LastAckedAt: rec.LastAckedAt, LastApplyFailedAt: rec.LastApplyFailedAt, Refusal: rec.Refusal},
 		Health: Health{
 			LastSeenAt:            rec.LastSeenAt,
@@ -432,6 +629,7 @@ func (s *Reader) workload(rec *WorkloadRecord, now time.Time) Workload {
 		Lifecycle: LifecycleActive,
 		RetiredAt: rec.RetiredAt,
 	}
+	w.Sync.Inbound = rec.Inbound.clone()
 	if rec.Retired() {
 		w.Lifecycle = LifecycleRetired
 	}

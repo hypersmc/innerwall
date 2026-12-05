@@ -22,7 +22,7 @@ Each image puts a screen of the shipped console in its dark theme (left) beside 
 
 ![Policy editor dry run, dark and light](docs/img/console/policy-editor-dry-run.jpg)
 
-**Workloads.** Every workload's mode, sync state against its latest rendered version, and agent health.
+**Workloads.** Every workload's mode, sync state with the revision its kernel enforces against the one it should, and agent health.
 
 ![Workloads, dark and light](docs/img/console/13-fleet-workloads.jpg)
 

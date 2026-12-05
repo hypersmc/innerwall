@@ -3,9 +3,18 @@ import { Link } from "react-router";
 import type { ProblemError } from "@/api/client";
 import { resendSnapshot } from "@/api/fleet";
 import { type EvidenceGaps, ProblemType, type Workload } from "@/api/schema";
-import { syncStates } from "@/components/fleet/status";
+import { modes, syncStates } from "@/components/fleet/status";
 import { SeverityNote, StatusGlyph, tone } from "@/components/StatusGlyph";
 import { Button } from "@/components/ui/button";
+import {
+	activationLabel,
+	missingSegments,
+	revision,
+	setPeersText,
+	shortId,
+	stateDetail,
+	waitingFor,
+} from "@/lib/effective";
 import { ago, count, relative, since, stamp } from "@/lib/format";
 import { type Resource, useWrite } from "@/lib/resource";
 import { cn } from "@/lib/utils";
@@ -17,7 +26,6 @@ import {
 	reconnecting,
 	retired,
 	standing,
-	version,
 } from "../fleet/describe";
 import type { ScreenRange } from "./range";
 import { type ExceptionalState, gapsShown } from "./states";
@@ -29,8 +37,9 @@ type Outcome =
 	| { kind: "failed"; message: string };
 
 // StatusCard is the Overview's Status card: the workload's convergence
-// with its rendered policy (the applied version against the latest with
-// the instants the surface records, and the apply error when there is
+// with its desired state (the inbound desired revision against the
+// effective state its agent read back from the kernel, the sets it waits
+// for, the instants the surface records, and the error when there is
 // one), the agent's channels and credential, the loss counters, the
 // evidence-gap summary over the screen's range, and the snapshot action.
 // It leads with the health line, unless an alert card above it already
@@ -53,7 +62,6 @@ export function StatusCard({
 	onReread: () => void;
 }) {
 	const s = w.sync;
-	const lag = s.latest_version > s.applied_version;
 	// A removed table outranks every sync state: whatever version the
 	// agent acknowledged, the host holds none of it (issue #64).
 	const removed = enforcementRemoved(w);
@@ -98,27 +106,11 @@ export function StatusCard({
 					</div>
 				)}
 				<dl className={rows}>
-					<dt className={field}>applied</dt>
-					<dd className={value}>{version(s.applied_version)}</dd>
-					<dt className={field}>rendered</dt>
-					<dd className={value}>
-						{version(s.latest_version)}
-						{lag ? <span className="text-tertiary"> (not applied)</span> : null}
-					</dd>
-					<dt className={field}>last ack</dt>
+					<Direction w={w} />
+					<dt className={field}>last report</dt>
 					<dd className={value} data-testid="ack-instant">
 						<LastAck s={s} />
 					</dd>
-					{s.latest_rendered_at ? (
-						<>
-							<dt className={field}>rendered at</dt>
-							<dd className={value}>
-								<time dateTime={s.latest_rendered_at}>
-									{ago(s.latest_rendered_at)}
-								</time>
-							</dd>
-						</>
-					) : null}
 					<dt className={field}>last snapshot</dt>
 					<dd className={value} data-testid="snapshot-instant">
 						{s.last_snapshot_sent_at ? (
@@ -336,9 +328,9 @@ function Counted({ n, quiet = false }: { n: number; quiet?: boolean }) {
 	);
 }
 
-// LastAck is the agent's most recent answer to a version, as the design
-// words it: "4m ago · FAILED" when the last thing it reported was a
-// failed apply, "· applied" when it was an acknowledgement. The two
+// LastAck is the agent's most recent answer to what it was sent: "4m
+// ago · FAILED" when the last thing it reported was an activation that
+// failed on the kernel, "· reported" when it was effective state. The two
 // instants are kept separately; whichever is later is the last answer.
 function LastAck({ s }: { s: Workload["sync"] }) {
 	const acked = s.last_acked_at ? Date.parse(s.last_acked_at) : null;
@@ -356,7 +348,7 @@ function LastAck({ s }: { s: Workload["sync"] }) {
 			{lastFailed ? (
 				<span className="text-status-warn-fg"> · FAILED</span>
 			) : (
-				<span className="text-tertiary"> · applied</span>
+				<span className="text-tertiary"> · reported</span>
 			)}
 		</>
 	);
@@ -382,9 +374,9 @@ function headline(w: Workload): string {
 	if (enforcementRemoved(w)) return "Enforcement removed on host";
 	switch (s.state) {
 		case "degraded":
-			return "Degraded — last apply failed";
+			return `Degraded — ${stateDetail(w)}`;
 		case "pending":
-			return `Pending — ${version(s.latest_version)} not yet applied`;
+			return `Pending — ${stateDetail(w)}`;
 		case "offline": {
 			if (reconnecting(w)) {
 				return "Reconnecting — control channel down, flow reports arriving";
@@ -395,8 +387,104 @@ function headline(w: Workload): string {
 				: "Offline — never connected";
 		}
 		default:
-			return `Synced — ${version(s.applied_version)} applied`;
+			return `Synced — ${stateDetail(w)}`;
 	}
+}
+
+// Direction is the inbound direction's rows: the desired state against
+// the effective state the agent last reported, its activation with the
+// reason, the desired revision the agent holds when it is not the one
+// enforced, and each set the direction waits for, named by what it holds
+// with the generation it needs and the one held. Only the inbound
+// direction has rules in this release.
+function Direction({ w }: { w: Workload }) {
+	const d = w.sync.inbound.desired;
+	const e = w.sync.inbound.effective;
+	const waits = waitingFor(w);
+	const segments = missingSegments(w);
+	return (
+		<>
+			<dt className={field}>desired</dt>
+			<dd className={value} data-testid="desired-state">
+				{d ? (
+					<>
+						{revision(d.revision)} · {modes[d.mode].label.toLowerCase()}
+						<div className={note}>
+							rendered{" "}
+							<time dateTime={d.rendered_at}>{ago(d.rendered_at)}</time>
+						</div>
+					</>
+				) : (
+					<span className="text-tertiary">none rendered</span>
+				)}
+			</dd>
+			<dt className={field}>effective</dt>
+			<dd className={value} data-testid="effective-state">
+				{e === null ? (
+					<span className="text-tertiary">none reported</span>
+				) : e.revision === 0 ? (
+					<span>none enforced</span>
+				) : (
+					<>
+						{revision(e.revision)}
+						{e.mode ? ` · ${modes[e.mode].label.toLowerCase()}` : null}
+						{e.activated_at ? (
+							<div className={note}>
+								activated{" "}
+								<time dateTime={e.activated_at}>{ago(e.activated_at)}</time>
+							</div>
+						) : null}
+					</>
+				)}
+			</dd>
+			{e ? (
+				<>
+					<dt className={field}>activation</dt>
+					<dd className={value} data-testid="activation">
+						<span
+							className={
+								e.activation === "committed" ? undefined : "text-status-warn-fg"
+							}
+						>
+							{activationLabel[e.activation]}
+						</span>
+						{e.reason && e.reason !== w.sync.error ? (
+							<div className={note}>{e.reason}</div>
+						) : null}
+						{e.held_revision !== e.revision ? (
+							<div className={note}>
+								the agent holds {revision(e.held_revision)}
+							</div>
+						) : null}
+					</dd>
+				</>
+			) : null}
+			{waits.length > 0 || segments.length > 0 ? (
+				<>
+					<dt className={field}>waiting for</dt>
+					<dd className={value} data-testid="waiting-for">
+						<ul className="flex flex-col gap-1.5">
+							{waits.map((b) => (
+								<li key={b.set_id}>
+									<span>{setPeersText(b.peers)}</span>
+									<div className={note}>
+										set{" "}
+										<span className="type-mono-xs">{shortId(b.set_id)}</span> ·
+										needs generation {b.floor}, holds {b.held_generation}
+									</div>
+								</li>
+							))}
+							{segments.map((id) => (
+								<li key={id}>
+									segment <span className="type-mono-xs">{shortId(id)}</span>
+								</li>
+							))}
+						</ul>
+					</dd>
+				</>
+			) : null}
+		</>
+	);
 }
 
 // Resend directs the workload's agent to reconnect, so its new stream

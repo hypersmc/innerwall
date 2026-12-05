@@ -154,82 +154,14 @@ func runWorkloadStatus(ctx context.Context, args []string) error {
 		return err
 	}
 	defer st.Close()
-	wl, err := st.LookupWorkload(ctx, id)
+	// The read the operator surface's GET /workloads/{id} serves, so the
+	// two say the same thing in the same words.
+	reads := &readmodel.Reader{Store: st, Flows: st.Flows()}
+	wl, err := reads.GetWorkload(ctx, id)
 	if err != nil {
 		return err
 	}
-	latest := uint64(0)
-	if p, err := st.GetWorkloadPolicy(ctx, id); err != nil {
-		return err
-	} else if p != nil {
-		latest = p.GetVersion()
-	}
-	services, err := st.ListListeningServices(ctx, id)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	fmt.Printf("workload        %s\n", wl.ID)
-	fmt.Printf("hostname        %s\n", wl.Hostname)
-	fmt.Printf("labels          %s\n", labelString(wl.Labels))
-	fmt.Printf("mode            %s\n", policy.ModeName(wl.Mode))
-	if wl.Retired() {
-		fmt.Printf("lifecycle       RETIRED at %s: its credential is refused and it renders nothing; the record stays\n", wl.RetiredAt.UTC().Format(time.RFC3339))
-	} else {
-		fmt.Printf("lifecycle       active\n")
-	}
-	fmt.Printf("sync state      %s\n", syncStateName(*wl))
-	switch wl.OwnedTable {
-	case innerwallv1.OwnedTableState_OWNED_TABLE_STATE_ABSENT:
-		fmt.Printf("owned table     ABSENT since %s: enforcement removed on the host, nothing is enforced or observed\n", ago(wl.OwnedTableAbsentSince, now))
-	case innerwallv1.OwnedTableState_OWNED_TABLE_STATE_PRESENT, innerwallv1.OwnedTableState_OWNED_TABLE_STATE_UNSPECIFIED:
-		fmt.Printf("owned table     %s\n", readmodel.OwnedTableStateName(wl.OwnedTable))
-	default:
-		fmt.Printf("owned table     %s\n", readmodel.OwnedTableStateName(wl.OwnedTable))
-	}
-	if wl.SyncError != "" {
-		fmt.Printf("sync error      %s\n", wl.SyncError)
-	}
-	fmt.Printf("effective revision %d\n", wl.EffectiveRevision)
-	fmt.Printf("desired revision   %d\n", latest)
-	fmt.Printf("last seen       %s (control channel)\n", ago(wl.LastSeenAt, now))
-	fmt.Printf("last flow report %s\n", ago(wl.LastFlowReportAt, now))
-	fmt.Printf("last snapshot   %s\n", ago(wl.LastSnapshotSentAt, now))
-	fmt.Printf("last ack        %s\n", ago(wl.LastAckedAt, now))
-	fmt.Printf("apply failed    %s\n", ago(wl.LastApplyFailedAt, now))
-	fmt.Printf("enrolled        %s\n", wl.EnrolledAt.UTC().Format(time.RFC3339))
-	fmt.Printf("credential      expires %s\n", wl.CredentialExpiresAt.UTC().Format(time.RFC3339))
-	if l := wl.LateRenewal; l != nil {
-		fmt.Printf("renewed late    %s, %s after the credential expired\n", ago(&l.RenewedAt, now), l.RenewedAt.Sub(l.ExpiredAt).Round(time.Second))
-	}
-	fmt.Printf("agent           %s\n", wl.Agent.Version)
-	fmt.Printf("dropped flows   %d\n", wl.DroppedFlowRecords)
-	fmt.Printf("overruns        %d\n", wl.SourceOverruns)
-	if c := wl.ClockSkew; c != nil {
-		state := "current"
-		if !c.Current {
-			state = "since back within tolerance"
-		}
-		fmt.Printf("clock skew      %s, agent minus control plane, last skewed report %s; %s\n", c.Offset.Round(time.Second), ago(&c.ObservedAt, now), state)
-	}
-	if wl.CredentialRenewalError != "" {
-		fmt.Printf("renewal error   %s\n", wl.CredentialRenewalError)
-	}
-	addrs := make([]string, 0, len(wl.Addresses))
-	for _, a := range wl.Addresses {
-		addrs = append(addrs, a.String())
-	}
-	fmt.Printf("addresses       %s\n", strings.Join(addrs, " "))
-	if wl.Facts != nil && wl.Facts.GetOs() != nil {
-		os := wl.Facts.GetOs()
-		fmt.Printf("os              %s %s %s (%s, %s)\n", os.GetFamily(), os.GetName(), os.GetVersion(), os.GetKernelVersion(), os.GetArchitecture())
-	}
-	if len(services) > 0 {
-		fmt.Println("listening")
-		for _, s := range services {
-			fmt.Printf("  %s/%d  %s %s\n", policy.ProtocolName(s.Protocol), s.Port, s.ProcessName, s.ProcessPath)
-		}
-	}
+	printWorkloadStatus(os.Stdout, wl, time.Now())
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/innerwall-dev/innerwall/internal/compiler"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -25,7 +26,7 @@ type MemStore struct {
 	Workloads     []readmodel.WorkloadRecord
 	AddressGroups []policy.AddressGroup
 	Rulesets      []policy.Ruleset
-	Policies      map[identity.WorkloadID]*innerwallv1.WorkloadPolicy
+	Targets       map[identity.WorkloadID]*compiler.Target
 	// LastPage is the last page query received.
 	LastPage *readmodel.WorkloadPageQuery
 }
@@ -53,9 +54,9 @@ func (m *MemStore) ListRulesets(context.Context) ([]policy.Ruleset, error) {
 	return append([]policy.Ruleset{}, m.Rulesets...), nil
 }
 
-// GetWorkloadPolicy implements readmodel.Store.
-func (m *MemStore) GetWorkloadPolicy(_ context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
-	return m.Policies[id], nil
+// GetTarget implements readmodel.Store.
+func (m *MemStore) GetTarget(_ context.Context, id identity.WorkloadID) (*compiler.Target, error) {
+	return m.Targets[id], nil
 }
 
 // SyncRank is the fleet order of a workload, as the store ranks it: a
