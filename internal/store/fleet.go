@@ -100,10 +100,9 @@ func (s *Store) GetModeChange(ctx context.Context, id uuid.UUID) (*fleet.ModeCha
 }
 
 // LoadRenderState implements fleet.Store: the render inputs and the
-// persisted policies, each target's desired state joined with its sets at
-// a version equal to its desired revision, read together in one read-only, repeatable-read
+// persisted structure, read together in one read-only, repeatable-read
 // transaction, so a dry run sees one consistent state and takes no lock.
-func (s *Store) LoadRenderState(ctx context.Context) (*compiler.Inputs, map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
+func (s *Store) LoadRenderState(ctx context.Context) (*compiler.Inputs, *compiler.Effective, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: beginning read transaction: %w", err)
@@ -118,7 +117,7 @@ func (s *Store) LoadRenderState(ctx context.Context) (*compiler.Inputs, map[iden
 	if err != nil {
 		return nil, nil, err
 	}
-	return in, compiler.JoinAll(e), nil
+	return in, e, nil
 }
 
 // RetireTx implements fleet.Store: one transaction holding the render

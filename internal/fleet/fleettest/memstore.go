@@ -56,9 +56,15 @@ type MemStore struct {
 	// anything the caller reads after it.
 	AfterRulesetsRead func()
 
+	// Effective is the inbound effective state each workload's agent last
+	// reported, as the read model serves it, set by a test.
+	Effective map[identity.WorkloadID]*readmodel.EffectiveDirection
+
 	// effective is the render's persisted structure (sets, segments,
-	// desired state, label index), derived state that counts as no write.
-	effective *compiler.Effective
+	// desired state, label index), derived state that counts as no write;
+	// renderedAt is when each target's desired revision was rendered.
+	effective  *compiler.Effective
+	renderedAt map[identity.WorkloadID]time.Time
 }
 
 var (
@@ -545,15 +551,18 @@ func (m *MemStore) ReplaceWorkloadLabels(_ context.Context, id identity.Workload
 }
 
 // LoadRenderState implements fleet.Store.
-func (m *MemStore) LoadRenderState(context.Context) (*compiler.Inputs, map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error) {
+func (m *MemStore) LoadRenderState(context.Context) (*compiler.Inputs, *compiler.Effective, error) {
 	m.mu.Lock()
-	in, policies := m.inputs(), m.joined()
+	in, e := m.inputs(), compiler.NewEffective()
+	if m.effective != nil {
+		e = m.effective.Clone()
+	}
 	hook := m.takeAfterRulesetsRead()
 	m.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	return in, policies, nil
+	return in, e, nil
 }
 
 func (m *MemStore) inputs() *compiler.Inputs {
@@ -600,10 +609,16 @@ func (t *memTx) LoadEffective(context.Context) (*compiler.Effective, error) {
 }
 
 // SaveEffective implements compiler.Tx.
-func (t *memTx) SaveEffective(_ context.Context, ch *compiler.EffectiveChange, _ time.Time) error {
+func (t *memTx) SaveEffective(_ context.Context, ch *compiler.EffectiveChange, now time.Time) error {
 	t.m.mu.Lock()
 	defer t.m.mu.Unlock()
 	t.m.effective = ch.Next.Clone()
+	if t.m.renderedAt == nil {
+		t.m.renderedAt = map[identity.WorkloadID]time.Time{}
+	}
+	for _, id := range ch.TargetsUpserted {
+		t.m.renderedAt[id] = now
+	}
 	t.m.Writes += len(ch.TargetsUpserted)
 	return nil
 }
@@ -711,6 +726,32 @@ func (t *memTx) DirectEnd(_ context.Context, id identity.WorkloadID) error {
 	return nil
 }
 
+// GetTarget implements readmodel.Store.
+func (m *MemStore) GetTarget(_ context.Context, id identity.WorkloadID) (*compiler.Target, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.effective == nil {
+		return nil, nil
+	}
+	d, ok := m.effective.Targets[id]
+	if !ok {
+		return nil, nil
+	}
+	e := m.effective.Clone()
+	t := &compiler.Target{Desired: e.Targets[id], Segments: map[string]*compiler.Segment{}, Sets: map[string]*compiler.PeerSet{}}
+	for _, sid := range d.Segments {
+		if seg, ok := e.Segments[sid]; ok {
+			t.Segments[sid] = seg
+		}
+	}
+	for _, sid := range compiler.SetsOf(t.Segments) {
+		if set, ok := e.Sets[sid]; ok {
+			t.Sets[sid] = set
+		}
+	}
+	return t, nil
+}
+
 // GetWorkloadPolicy returns a workload's rendered policy, or nil.
 func (m *MemStore) GetWorkloadPolicy(_ context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error) {
 	m.mu.Lock()
@@ -763,8 +804,12 @@ func (m *MemStore) record(w *registry.Workload) readmodel.WorkloadRecord {
 	}
 	if m.effective != nil {
 		if d, ok := m.effective.Targets[w.ID]; ok {
-			rec.LatestVersion = d.Revision
+			rec.Inbound.Desired = &readmodel.DesiredDirection{Revision: d.Revision, Mode: d.Mode, RenderedAt: m.renderedAt[w.ID]}
 		}
+	}
+	if e := m.Effective[w.ID]; e != nil {
+		c := *e
+		rec.Inbound.Effective = &c
 	}
 	return rec
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hoursFromNow, minutesAgo, workload } from "@/test/fixtures";
+import { rev, revision, stateDetail } from "@/lib/effective";
+import {
+	hoursFromNow,
+	inbound,
+	minutesAgo,
+	waitingSet,
+	workload,
+} from "@/test/fixtures";
 import {
 	credential,
 	lastContact,
@@ -8,66 +15,105 @@ import {
 	renewsAt,
 	standing,
 	syncNote,
-	version,
 } from "./describe";
 
 describe("sync note", () => {
 	it("shows drift in flight whatever state the stream last reported", () => {
 		// After a mode change the stream may still say synced while a newer
-		// version waits; the note is how the list shows convergence.
+		// desired revision waits; the note is how the list shows
+		// convergence.
 		const w = workload({
 			sync: {
 				state: "synced",
-				applied_version: 2,
-				latest_version: 3,
-				latest_rendered_at: minutesAgo(1),
+				inbound: inbound(2, 3, { renderedAt: minutesAgo(1) }),
 			},
 		});
-		expect(syncNote(w)).toBe("v3 rendered 1m ago");
-		expect(
-			syncNote(workload({ sync: { applied_version: 3, latest_version: 3 } })),
-		).toBe("");
+		expect(syncNote(w)).toBe("revision 3 sent, not yet reported");
+		expect(syncNote(workload({ sync: { inbound: inbound(3, 3) } }))).toBe("");
 	});
 
-	it("names a failed version against none applied", () => {
+	it("names the sets a pending direction waits for", () => {
 		const w = workload({
-			sync: { state: "degraded", applied_version: 0, latest_version: 3 },
+			sync: {
+				state: "pending",
+				inbound: inbound(4, 5, {
+					activation: "not-activated",
+					reason: "waiting for 2 sets below their floor",
+					held_revision: 5,
+					sets_behind_floor: [waitingSet("a1", 7, 6), waitingSet("b2", 4, 0)],
+				}),
+			},
 		});
-		expect(syncNote(w)).toBe("v3 failed");
-		expect(version(0)).toBe("—");
+		expect(syncNote(w)).toBe("revision 5 waiting for 2 sets");
+		expect(stateDetail(w)).toBe("revision 5 waiting for 2 sets");
+	});
+
+	it("names a revision not activated, dated when the agent reported the failure", () => {
+		const failed = (at: string | null) =>
+			workload({
+				sync: {
+					state: "degraded",
+					inbound: inbound(0, 3, {
+						activation: "not-activated",
+						reason: "kernel transaction failed",
+						held_revision: 3,
+					}),
+					last_apply_failed_at: at,
+				},
+			});
+		expect(syncNote(failed(null))).toBe("revision 3 not activated");
+		expect(syncNote(failed(minutesAgo(120)))).toBe(
+			"revision 3 not activated · failed 2h ago",
+		);
+		expect(rev(0)).toBe("—");
+		expect(revision(0)).toBe("none");
+	});
+
+	it("says an unknown effective state and a refusal in their own words", () => {
 		expect(
 			syncNote(
 				workload({
-					sync: { state: "degraded", applied_version: 3, latest_version: 3 },
+					sync: {
+						state: "degraded",
+						inbound: inbound(4, 4, {
+							activation: "unknown",
+							reason: "the owned table could not be read back",
+						}),
+					},
 				}),
 			),
-		).toBe("apply failed");
+		).toBe("effective state unknown");
+		expect(
+			syncNote(
+				workload({
+					sync: {
+						state: "degraded",
+						inbound: inbound(0, 4, { reported: false }),
+						refusal: {
+							kind: "contract-version",
+							at: minutesAgo(2),
+							agent_contract_version: 0,
+							control_plane_contract_version: 1,
+							features: [],
+						},
+					},
+				}),
+			),
+		).toBe("contract version refused");
 	});
 
-	it("dates a failed apply when the agent reported one", () => {
+	it("names the effective revision as not installed once the table is gone", () => {
 		const w = workload({
-			sync: {
-				state: "degraded",
-				applied_version: 88,
-				latest_version: 88,
-				last_apply_failed_at: minutesAgo(120),
-			},
-		});
-		expect(syncNote(w)).toBe("apply failed 2h ago");
-	});
-
-	it("names the acknowledged version as not installed once the table is gone", () => {
-		const w = workload({
-			sync: { state: "synced", applied_version: 7, latest_version: 7 },
+			sync: { state: "synced", inbound: inbound(7, 7) },
 			health: {
 				owned_table: { state: "absent", absent_since: minutesAgo(9) },
 			},
 		});
-		expect(syncNote(w)).toBe("v7 not installed · 9m ago");
+		expect(syncNote(w)).toBe("revision 7 not installed · 9m ago");
 		expect(
 			syncNote(
 				workload({
-					sync: { applied_version: 7, latest_version: 7 },
+					sync: { inbound: inbound(7, 7) },
 					health: { owned_table: { state: "unknown", absent_since: null } },
 				}),
 			),

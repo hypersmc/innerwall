@@ -682,6 +682,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Where a direction's desired revision stands against the revision its kernel enforces, as the agent read it back. committed — the kernel holds the desired revision the agent holds; not-activated — the agent holds a desired revision the kernel does not, and `reason` says why (a set or segment not yet held, a set below its floor, a kernel failure), while the revision installed before it keeps enforcing; unknown — the agent cannot say what its kernel holds, and `reason` says why.
+         * @enum {string}
+         */
+        Activation: "committed" | "not-activated" | "unknown";
         /** @description A named set of CIDRs for peers that are not managed workloads. */
         AddressGroup: {
             cidrs: string[];
@@ -698,6 +703,48 @@ export interface components {
             connection_count: number;
             /** @description Stored records. */
             flow_count: number;
+        };
+        /** @description One direction's desired state against the effective state the agent last reported for it. */
+        DirectionSync: {
+            /** @description The direction's desired state as rendered; null when none has been rendered. Its revision advances when the direction's rules, its mode or the floor of a set it references changes, and at no other time; a change of a set's members alone advances that set's generation. */
+            desired: {
+                mode: components["schemas"]["Mode"];
+                rendered_at: components["schemas"]["Timestamp"];
+                revision: number;
+            } | null;
+            /** @description The effective state the agent last reported for the direction, read back from its kernel; null when none has been reported. It is the latest report and outlives the stream that sent it, so an offline workload's is what its kernel held when it was last heard from (`reported_at`). */
+            effective: {
+                /**
+                 * Format: date-time
+                 * @description When the enforced revision was activated, read back from the kernel; null when none is.
+                 */
+                activated_at: string | null;
+                activation: components["schemas"]["Activation"];
+                /** @description The desired revision the agent holds, persisted on the host and not necessarily installed; 0 when it holds none. Behind `desired.revision`, something sent is not yet reported effective. */
+                held_revision: number;
+                /** @description The segments the held revision names that the agent does not hold. */
+                missing_segment_ids: string[];
+                /**
+                 * @description The mode installed with that revision; null when the kernel holds none.
+                 * @enum {string|null}
+                 */
+                mode: "visibility" | "simulation" | "enforced" | null;
+                /** @description Why the held revision is not committed; set with not-activated and unknown, empty otherwise. */
+                reason: string;
+                reported_at: components["schemas"]["Timestamp"];
+                /** @description The revision the kernel enforces; 0 when it holds none of this contract. */
+                revision: number;
+                /** @description The sets the held revision references that the agent does not hold at or above the floor the revision requires. While one is listed, the direction waits and the revision installed before keeps enforcing. */
+                sets_behind_floor: {
+                    /** @description The generation the held revision requires. */
+                    floor: number;
+                    /** @description The generation the agent holds; 0 when it holds none. */
+                    held_generation: number;
+                    /** @description What the set holds; null when the set is no longer persisted. */
+                    peers: components["schemas"]["SetPeers"] | null;
+                    set_id: string;
+                }[];
+            } | null;
         };
         /** @description What rendering the hypothetical set would change, per workload. */
         DryRunResult: {
@@ -929,7 +976,7 @@ export interface components {
             state: components["schemas"]["TokenState"];
             use_count: number;
         };
-        /** @description A workload's persisted rendered policy as configuration. */
+        /** @description A workload's persisted desired state read as configuration: its segments' rules with each set resolved to its members when read. `version` is the desired revision. */
         RenderedPolicy: {
             mode: components["schemas"]["Mode"];
             /** Format: date-time */
@@ -943,6 +990,7 @@ export interface components {
                 created_at: string | null;
                 description: string;
                 id: string;
+                /** @description The members of the rule's sets, resolved when read. */
                 peer_cidrs: string[];
                 /** @description Empty when the rule permits every port of the protocol. */
                 ports: components["schemas"]["PortRange"][];
@@ -953,6 +1001,8 @@ export interface components {
                     id: string;
                     name: string;
                 } | null;
+                /** @description The sets the rule's peers are held in, each at its generation, in the order the rule names them. */
+                sets: components["schemas"]["RuleSet"][];
                 /**
                  * Format: date-time
                  * @description When the authored rule itself last changed; null when it no longer exists.
@@ -965,13 +1015,14 @@ export interface components {
             version: number;
             workload: components["schemas"]["WorkloadRef"];
         };
-        /** @description One resolved rule as a dry run reports it. */
+        /** @description One resolved rule as a dry run reports it, with the sets its peers are held in. */
         RenderedRuleDelta: {
             /** @description The resolved rule id, `<authored rule id>/<protocol>`. */
             id: string;
             peer_cidrs: string[];
             ports: components["schemas"]["PortRange"][];
             protocol: components["schemas"]["Protocol"];
+            sets: components["schemas"]["RuleSet"][];
         };
         /** @description An acknowledgment that the reconnect directive was fired; never a statement that it arrived. */
         ResendSnapshotAck: {
@@ -1072,6 +1123,13 @@ export interface components {
             updated_at: components["schemas"]["Timestamp"];
             version: components["schemas"]["Version"];
         };
+        /** @description One set a rendered rule's peers are held in, with its generation. The rule's `peer_cidrs` are the members of its sets, resolved when read. */
+        RuleSet: {
+            /** @description The set's generation; null only in a dry run's rule as it would be, for a set the change would create. */
+            generation: number | null;
+            id: string;
+            peers: components["schemas"]["SetPeers"];
+        };
         /** @description A ruleset as authored; the ruleset is admitted and written as a unit with its rules. */
         RulesetInput: {
             description?: string;
@@ -1105,10 +1163,27 @@ export interface components {
             port: number;
             protocol: components["schemas"]["Protocol"];
         };
+        /** @description What a set holds, by its identity: the workloads a selector matches (selector), an address group's prefixes (address-group), or literal prefixes (prefixes). Only the field its kind names is filled. */
+        SetPeers: {
+            /** @description The address group, for an address-group set; null otherwise. The name is empty when the group no longer exists. */
+            address_group: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            } | null;
+            /** @enum {string} */
+            kind: "selector" | "address-group" | "prefixes";
+            /** @description The prefixes, for a prefixes set; empty otherwise. */
+            prefixes: string[];
+            /** @description The selector, for a selector set (label requirements ANDed across keys, a key's values ORed); null otherwise. */
+            selector: {
+                [key: string]: string[];
+            } | null;
+        };
         /** @description The version of the state a render reads, derived and never stored. */
         StateVersion: string;
         /**
-         * @description A workload's convergence with its rendered policy, as its stream reports it.
+         * @description A workload's convergence with its desired state, derived by the control plane from the effective state its agent reports. synced — the kernel enforces the desired revision, committed, with every set the revision references at or above its floor; pending — something sent is not yet reported effective, or the direction waits for a set or segment it references (the sets are named in `sync.inbound.effective.sets_behind_floor`); degraded — not activated with a reason (an activation that failed), an unknown effective state, or a refusal; offline — no sync stream is recorded open. A workload is synced or pending whatever else its agent reports beside its effective state.
          * @enum {string}
          */
         SyncState: "synced" | "pending" | "degraded" | "offline";
@@ -1240,20 +1315,19 @@ export interface components {
              * @description When the workload was retired; null while it is active.
              */
             retired_at: string | null;
-            /** @description Convergence with the rendered policy; `latest_version` ahead of `applied_version` is drift in flight. */
+            /** @description Convergence with the desired state, per direction: what the control plane wants the direction to enforce against the effective state the agent read back from its kernel, reported side by side and never folded into one number. Only the inbound direction has rules in this release, so it is the one direction reported. There is no per-workload policy version: drift is the desired revision against the effective one, with the sets the agent waits for named. */
             sync: {
-                /** @description The inbound effective revision, the revision the agent last reported its kernel enforcing; 0 before any report. */
-                applied_version: number;
                 /** @description Why the inbound direction is not activated, or why desired state was refused; empty when nothing stands. */
                 error: string;
+                inbound: components["schemas"]["DirectionSync"];
                 /**
                  * Format: date-time
-                 * @description When the agent last acknowledged applying a version; null when none has been recorded. The version an agent claims when its stream opens is not an acknowledgement.
+                 * @description When the agent last reported effective state, which is its acknowledgement; null when none has been recorded.
                  */
                 last_acked_at: string | null;
                 /**
                  * Format: date-time
-                 * @description When the agent last reported a failed apply; null when none has been recorded. It remains after a later successful apply; `state` says whether the failure still stands.
+                 * @description When the agent last reported an activation that failed on the kernel; null when none has been recorded. It remains after a later activation commits; `state` says whether the failure still stands.
                  */
                 last_apply_failed_at: string | null;
                 /**
@@ -1261,10 +1335,6 @@ export interface components {
                  * @description When the control plane last sent the workload a snapshot, whatever the cause; null when none has been recorded.
                  */
                 last_snapshot_sent_at: string | null;
-                /** Format: date-time */
-                latest_rendered_at: string | null;
-                /** @description The inbound desired revision; 0 when no desired state has been rendered. */
-                latest_version: number;
                 /** @description The refusal that stands between the workload and its policy; null when none does. Both are permanent until one end changes, so the control plane does not answer either by sending again, and each is recorded with `state` degraded and a detail in `error`. contract-version — the agent announced a wire contract version other than the control plane's (0 is an agent that announces none), and its stream was refused before any policy was sent; the agent keeps enforcing what it holds and keeps redialing, and the refusal is resolved when a stream opens at a matching version. incompatible-policy — the agent refused a policy update because it names required features the agent does not know, and changed nothing; it is not a failed apply and does not move `last_apply_failed_at`; nothing more is sent on that stream, the next stream is sent its snapshot once, and an applied acknowledgement resolves it. */
                 refusal: {
                     /** @description The contract version the agent announced, for a contract-version refusal; null otherwise. */

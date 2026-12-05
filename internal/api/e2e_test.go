@@ -87,11 +87,11 @@ func TestOperatorWritesEndToEnd(t *testing.T) {
 	}
 	rulesetID := body["id"].(string)
 
-	// The authored change rendered: every workload's latest version
-	// moved ahead of what its agent applied (web-1 was seeded synced at
-	// its version 2).
+	// The authored change rendered: every workload's desired revision
+	// moved ahead of the one its kernel enforces (web-1 was seeded synced
+	// at its revision 2).
 	_, body = ws.call(t, http.MethodGet, "/api/v1/workloads/"+f.Web.String(), "", nil)
-	if field(body, "sync.latest_version") != float64(3) || field(body, "sync.applied_version") != float64(2) || field(body, "sync.state") != "synced" {
+	if field(body, "sync.inbound.desired.revision") != float64(3) || effectiveRevision(body) != 2 || field(body, "sync.inbound.effective.activation") != "committed" || field(body, "sync.state") != "synced" {
 		t.Fatalf("web-1 after authoring = %v", body["sync"])
 	}
 	// The rendered policy read shows the rule with its own instants.
@@ -118,14 +118,14 @@ func TestOperatorWritesEndToEnd(t *testing.T) {
 	}
 
 	// 4. Convergence is observed on the reads, never on the change: the
-	// desired mode is enforced and latest is ahead of applied until the
-	// agents acknowledge, as the gateway records it.
+	// desired mode is enforced and the desired revision is ahead of the
+	// effective one until the agents report, as the gateway records it.
 	_, body = ws.call(t, http.MethodGet, "/api/v1/workloads/"+f.DB.String(), "", nil)
-	if body["mode"] != "enforced" || field(body, "sync.latest_version") != float64(f.DBVersion+2) || field(body, "sync.applied_version") != float64(0) {
+	if body["mode"] != "enforced" || field(body, "sync.inbound.desired.revision") != float64(f.DBVersion+2) || field(body, "sync.inbound.desired.mode") != "enforced" || effectiveRevision(body) != 0 {
 		t.Fatalf("db-1 after mode change = mode %v sync %v", body["mode"], body["sync"])
 	}
 	_, body = ws.call(t, http.MethodGet, "/api/v1/workloads/"+f.Web.String(), "", nil)
-	if body["mode"] != "enforced" || field(body, "sync.latest_version") != float64(3) {
+	if body["mode"] != "enforced" || field(body, "sync.inbound.desired.revision") != float64(3) {
 		t.Fatalf("web-1 was in the change: %v", body)
 	}
 	latest := f.DBVersion + 2
@@ -136,7 +136,7 @@ func TestOperatorWritesEndToEnd(t *testing.T) {
 	hosts := map[string]bool{}
 	for _, w := range field(body, "workloads").([]any) {
 		wm := w.(map[string]any)
-		hosts[wm["hostname"].(string)] = field(wm, "sync.applied_version") == field(wm, "sync.latest_version")
+		hosts[wm["hostname"].(string)] = effectiveRevision(wm) == field(wm, "sync.inbound.desired.revision")
 	}
 	if !hosts["db-1"] {
 		t.Fatalf("db-1 did not converge on the read: %v", hosts)
@@ -154,9 +154,9 @@ func TestOperatorWritesEndToEnd(t *testing.T) {
 	if resp.status != http.StatusOK || body["description"] != "ssh from the office, reworded" || body["created_at"] != rule["created_at"] || body["version"] == rule["version"] {
 		t.Fatalf("rule edit: %d %v", resp.status, body)
 	}
-	// A reworded description renders nothing: no version moved.
+	// A reworded description renders nothing: no revision moved.
 	_, body = ws.call(t, http.MethodGet, "/api/v1/workloads/"+f.Web.String(), "", nil)
-	if field(body, "sync.latest_version") != float64(3) {
+	if field(body, "sync.inbound.desired.revision") != float64(3) {
 		t.Fatalf("a description edit advanced a rendered version: %v", body["sync"])
 	}
 }
@@ -339,4 +339,13 @@ func TestCredentialLifecycleOnTheWorkloadRead(t *testing.T) {
 			t.Fatalf("credential at %v = %v, want serial %s and no presented credential", tc.at, c, enrolled.Credential.Serial)
 		}
 	}
+}
+
+// effectiveRevision is the inbound revision a workload read says its
+// kernel enforces, 0 when no effective state has been reported.
+func effectiveRevision(w map[string]any) float64 {
+	if v, ok := field(w, "sync.inbound.effective.revision").(float64); ok {
+		return v
+	}
+	return 0
 }

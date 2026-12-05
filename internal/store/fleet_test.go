@@ -72,10 +72,10 @@ func TestModeChangeTransaction(t *testing.T) {
 	if versionOf(f.Web) != webV || versionOf(f.DB) != dbV+1 || versionOf(f.Cache) != cacheV+1 {
 		t.Fatalf("versions web %d/%d db %d/%d cache %d/%d", versionOf(f.Web), webV, versionOf(f.DB), dbV, versionOf(f.Cache), cacheV)
 	}
-	// The read model sees the drift the change produced: latest ahead
-	// of applied on the workloads that moved.
+	// The read model sees the drift the change produced: the desired
+	// revision ahead of the effective one on the workloads that moved.
 	rec2, err := s.GetWorkloadRecord(ctx, f.DB)
-	if err != nil || rec2.LatestVersion != dbV+1 || rec2.EffectiveRevision != 0 {
+	if err != nil || rec2.Inbound.Desired == nil || rec2.Inbound.Desired.Revision != dbV+1 || rec2.Inbound.Effective == nil || rec2.Inbound.Effective.Revision != 0 || rec2.EffectiveRevision != 0 {
 		t.Fatalf("db record = %+v %v", rec2, err)
 	}
 	// A change by id records no selector.
@@ -165,8 +165,8 @@ func TestConditionalWritesAndRuleTimestamps(t *testing.T) {
 	}
 
 	// The read-only snapshot carries the inputs and every policy.
-	in, policies, err := s.LoadRenderState(ctx)
-	if err != nil || len(in.Workloads) != 3 || len(in.Rulesets) != 1 || len(policies) != 3 {
-		t.Fatalf("render state = %d workloads %d rulesets %d policies %v", len(in.Workloads), len(in.Rulesets), len(policies), err)
+	in, e, err := s.LoadRenderState(ctx)
+	if err != nil || len(in.Workloads) != 3 || len(in.Rulesets) != 1 || len(e.Targets) != 3 {
+		t.Fatalf("render state = %d workloads %d rulesets %d targets %v", len(in.Workloads), len(in.Rulesets), len(e.Targets), err)
 	}
 }

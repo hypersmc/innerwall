@@ -31,7 +31,7 @@ These are the constraints a plausible-looking change is most likely to violate. 
 - **Retirement is one way and refused at every door.** A retired workload's registry row stays, `retired_at` stamped and the identity resolvable forever, so flows and gaps keep naming it. Its credential is refused at renewal and on every agent call with one `Unauthenticated` that names no reason; its live stream is ended, and any stream write that finds it retired ends the stream too. It leaves every render and every resolution that acts on the present, and history reads keep it. There is no un-retire: the host returns by re-enrolling, as a new identity. (ADR-0023)
 - **The Makefile stays dumb.** Targets are 1–3-line wrappers over real tools; anything with logic becomes a script in `scripts/` that a target calls.
 
-ADR-0024 is accepted and being built. Still unbuilt: the reconciliation pass over tracked connections and the revoked mark (decisions 11 and 13), the promotion estimate from the dry pass (decision 12), and the operator surface reshaped to describe effective state (decision 16). Each change that builds one corrects the rules above it touches in the same pull request.
+ADR-0024 is accepted and being built. Still unbuilt: the reconciliation pass over tracked connections and the revoked mark (decisions 11 and 13), the promotion estimate from the dry pass (decision 12), and, of the operator surface's description of effective state (decision 16), the reconciliation state beside each direction, which waits on the agent reporting it. Each change that builds one corrects the rules above it touches in the same pull request.
 
 ## Vocabulary and framing
 

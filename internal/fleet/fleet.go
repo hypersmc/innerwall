@@ -69,9 +69,10 @@ type Store interface {
 	// ModeChangeTx runs fn in one transaction holding the render lock and
 	// commits when fn returns nil.
 	ModeChangeTx(ctx context.Context, fn func(ctx context.Context, tx ModeChangeTx) error) error
-	// LoadRenderState reads the render inputs and every persisted policy
-	// as one consistent snapshot, without a lock and without writing.
-	LoadRenderState(ctx context.Context) (*compiler.Inputs, map[identity.WorkloadID]*innerwallv1.WorkloadPolicy, error)
+	// LoadRenderState reads the render inputs and the persisted
+	// structure (sets, segments, every target's desired state) as one
+	// consistent snapshot, without a lock and without writing.
+	LoadRenderState(ctx context.Context) (*compiler.Inputs, *compiler.Effective, error)
 	// RetireTx runs fn in one transaction holding the render lock and
 	// commits when fn returns nil.
 	RetireTx(ctx context.Context, fn func(ctx context.Context, tx RetireTx) error) error
@@ -393,10 +394,15 @@ type DryRunResult struct {
 	StateVersion string
 	Stale        bool
 	Workloads    []compiler.WorkloadDiff
+	// GroupNames names, by id, the address groups the state holds, which
+	// a reported rule's sets may stand for.
+	GroupNames map[uuid.UUID]string
 }
 
 // DryRun renders the hypothetical set against persisted state and diffs
-// it against the persisted rendered policies, then discards everything.
+// it against the persisted rendered policies, each target's segments
+// joined with its sets, naming each reported rule's sets and their
+// generations; then it discards everything.
 // The hypothetical rulesets are admitted exactly as a write would admit
 // them, so a dry run that passes here is one the write path would accept.
 func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (*DryRunResult, error) {
@@ -427,7 +433,10 @@ func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (*DryRunResult,
 	if len(f.Errors) > 0 {
 		return nil, f
 	}
-	res := &DryRunResult{StateVersion: compiler.StateVersion(in)}
+	res := &DryRunResult{StateVersion: compiler.StateVersion(in), GroupNames: make(map[uuid.UUID]string, len(in.AddressGroups))}
+	for i := range in.AddressGroups {
+		res.GroupNames[in.AddressGroups[i].ID] = in.AddressGroups[i].Name
+	}
 	res.Stale = req.StateVersion != "" && req.StateVersion != res.StateVersion
 	// A ruleset or rule without an id is one a save would create, with
 	// a fresh id. It gets one here the same way (with its addresses in
@@ -445,7 +454,7 @@ func (s *Service) DryRun(ctx context.Context, req DryRunRequest) (*DryRunResult,
 		policy.AssignIDs(&rs)
 		hypothetical.Rulesets[i] = rs
 	}
-	res.Workloads = compiler.DryRun(previous, compiler.Render(&hypothetical))
+	res.Workloads = compiler.DryRunEffective(previous, compiler.Derive(&hypothetical))
 	return res, nil
 }
 

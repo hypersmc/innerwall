@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/innerwall-dev/innerwall/internal/compiler"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -43,14 +45,15 @@ func newFixture() *fixture {
 	renderedAt := now.Add(-30 * time.Minute)
 	st := &readmodeltest.MemStore{
 		Workloads: []readmodel.WorkloadRecord{
-			{Workload: registry.Workload{ID: web, Hostname: "web-1", Labels: []registry.Label{{Key: "role", Value: "web"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}, EnrolledAt: now.Add(-24 * time.Hour), LastSeenAt: &seen, SyncState: innerwallv1.SyncState_SYNC_STATE_SYNCED, EffectiveRevision: 3, CredentialExpiresAt: now.Add(20 * time.Hour)}, LatestVersion: 3, LatestRenderedAt: &renderedAt},
-			{Workload: registry.Workload{ID: db, Hostname: "db-1", Labels: []registry.Label{{Key: "role", Value: "db"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, EnrolledAt: now.Add(-20 * time.Hour), SyncState: innerwallv1.SyncState_SYNC_STATE_DEGRADED, SyncError: "apply refused", CredentialExpiresAt: now.Add(2 * time.Hour), CredentialRenewalError: "authority unreachable", DroppedFlowRecords: 42}, LatestVersion: 5, LatestRenderedAt: &renderedAt},
+			{Workload: registry.Workload{ID: web, Hostname: "web-1", Labels: []registry.Label{{Key: "role", Value: "web"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}, EnrolledAt: now.Add(-24 * time.Hour), LastSeenAt: &seen, SyncState: innerwallv1.SyncState_SYNC_STATE_SYNCED, EffectiveRevision: 3, CredentialExpiresAt: now.Add(20 * time.Hour)},
+				Inbound: readmodel.DirectionSync{Desired: &readmodel.DesiredDirection{Revision: 3, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, RenderedAt: renderedAt}}},
+			{Workload: registry.Workload{ID: db, Hostname: "db-1", Labels: []registry.Label{{Key: "role", Value: "db"}}, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, EnrolledAt: now.Add(-20 * time.Hour), SyncState: innerwallv1.SyncState_SYNC_STATE_DEGRADED, SyncError: "apply refused", CredentialExpiresAt: now.Add(2 * time.Hour), CredentialRenewalError: "authority unreachable", DroppedFlowRecords: 42},
+				Inbound: readmodel.DirectionSync{Desired: &readmodel.DesiredDirection{Revision: 5, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, RenderedAt: renderedAt},
+					Effective: &readmodel.EffectiveDirection{ReportedAt: renderedAt, Activation: readmodel.ActivationNotActivated, Reason: "apply refused", HeldRevision: 5}}},
 		},
 		AddressGroups: []policy.AddressGroup{group},
 		Rulesets:      []policy.Ruleset{rs},
-		Policies: map[identity.WorkloadID]*innerwallv1.WorkloadPolicy{
-			db: {Version: 5, Mode: innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, InboundRules: []*innerwallv1.ResolvedRule{{RuleId: ruleID, Protocol: innerwallv1.Protocol_PROTOCOL_TCP, PeerCidrs: []string{"10.0.0.10/32"}, Ports: []*innerwallv1.PortRange{{Start: 5432, End: 5432}}}}},
-		},
+		Targets:       map[identity.WorkloadID]*compiler.Target{db: readmodeltest.SelectorTarget(5, innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION, ruleID, 5432, policy.Selector{"role": {"web"}}, []string{"10.0.0.10"}, 7)},
 	}
 	fl := &readmodeltest.MemFlows{}
 	return &fixture{store: st, flows: fl, reader: &readmodel.Reader{Store: st, Flows: fl, Now: func() time.Time { return now }}, web: web, db: db, group: group, rule: rule, ruleID: ruleID}
@@ -236,7 +239,7 @@ func TestWorkloadsAndPolicy(t *testing.T) {
 		t.Fatalf("fleet = %+v", page)
 	}
 	db := page.Workloads[0]
-	if db.Sync.State != innerwallv1.SyncState_SYNC_STATE_DEGRADED || db.Sync.LatestVersion != 5 || db.Sync.AppliedVersion != 0 || db.Sync.LatestRenderedAt == nil || db.Sync.Error != "apply refused" {
+	if db.Sync.State != innerwallv1.SyncState_SYNC_STATE_DEGRADED || db.Sync.Inbound.Desired == nil || db.Sync.Inbound.Desired.Revision != 5 || db.Sync.Inbound.Effective == nil || db.Sync.Inbound.Effective.Revision != 0 || db.Sync.Inbound.Effective.Activation != readmodel.ActivationNotActivated || db.Sync.Error != "apply refused" {
 		t.Fatalf("db sync = %+v", db.Sync)
 	}
 	if db.Health.Credential.State != readmodel.CredentialRenewalFailed || db.Health.DroppedFlowRecords != 42 || db.Health.LastSeenAt != nil {
@@ -278,6 +281,9 @@ func TestWorkloadsAndPolicy(t *testing.T) {
 	r := p.Rules[0]
 	if r.ID != f.ruleID || r.AuthoredRuleID != f.rule.ID.String() || r.Ruleset == nil || r.Ruleset.Name != "web-to-db" || r.Description != "postgres from web" || r.Verdict != innerwallv1.PolicyDecision_POLICY_DECISION_ALLOWED || len(r.Ports) != 1 || r.Ports[0].Start != 5432 || len(r.PeerCIDRs) != 1 {
 		t.Fatalf("rule = %+v", r)
+	}
+	if len(r.Sets) != 1 || r.Sets[0].Generation != 7 || r.Sets[0].Peers.Kind != readmodel.SetPeersSelector || r.Sets[0].Peers.Selector["role"][0] != "web" {
+		t.Fatalf("rule sets = %+v", r.Sets)
 	}
 	// No render yet: version zero, no rules, the mode's terminal verdict.
 	p, err = f.reader.RenderedPolicy(ctx, f.web)
@@ -416,5 +422,78 @@ func TestGapsScopeAndBound(t *testing.T) {
 	}
 	if _, err := f.reader.Gaps(ctx, readmodel.GapsRequest{From: now, To: now.Add(-time.Hour)}); !errors.Is(err, readmodel.ErrInvalidRange) {
 		t.Fatalf("inverted range err = %v", err)
+	}
+}
+
+// TestSyncStatesFromEffectiveState checks the workload read in every
+// state the surface distinguishes: the derived sync state as stored, and
+// beside it the inbound desired state against the effective state, the
+// sets a waiting direction needs named with what they hold (an address
+// group by its current name), the last report kept while offline, and a
+// contract version refusal with nothing reported (ADR-0024 decision 16).
+func TestSyncStatesFromEffectiveState(t *testing.T) {
+	ctx := context.Background()
+	st, cases := readmodeltest.SyncCaseStore(now)
+	r := &readmodel.Reader{Store: st, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			w, err := r.GetWorkload(ctx, c.Record.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := readmodel.SyncStateName(w.Sync.State); got != c.State {
+				t.Fatalf("state = %s, want %s", got, c.State)
+			}
+			if w.Sync.Inbound.Desired == nil {
+				t.Fatal("no desired state")
+			}
+			e := w.Sync.Inbound.Effective
+			if c.Activation == "" {
+				if e != nil {
+					t.Fatalf("effective = %+v, want none reported", e)
+				}
+			} else if e == nil || string(e.Activation) != c.Activation {
+				t.Fatalf("effective = %+v, want activation %s", e, c.Activation)
+			}
+			var waits []string
+			if e != nil {
+				for _, b := range e.SetsBehindFloor {
+					waits = append(waits, b.SetID)
+					if b.Peers == nil {
+						t.Fatalf("set %s names nothing", b.SetID)
+					}
+					if b.Peers.Kind == readmodel.SetPeersAddressGroup && (b.Peers.AddressGroup == nil || b.Peers.AddressGroup.Name != readmodeltest.SyncCaseGroup.Name) {
+						t.Fatalf("address group set = %+v", b.Peers.AddressGroup)
+					}
+				}
+			}
+			if strings.Join(waits, ",") != strings.Join(c.WaitsFor, ",") {
+				t.Fatalf("waits for %v, want %v", waits, c.WaitsFor)
+			}
+			switch c.Name {
+			case "degraded, not activated", "degraded, unknown":
+				if w.Sync.Error == "" || w.Sync.Error != e.Reason {
+					t.Fatalf("error %q, reason %q", w.Sync.Error, e.Reason)
+				}
+			case "offline":
+				if e.Revision != 4 || e.ReportedAt.IsZero() {
+					t.Fatalf("offline keeps no report: %+v", e)
+				}
+			case "contract version refused":
+				if w.Sync.Refusal == nil || w.Sync.Refusal.Kind != registry.RefusalContractVersion || w.Sync.Refusal.ControlPlaneContract != 1 {
+					t.Fatalf("refusal = %+v", w.Sync.Refusal)
+				}
+			}
+		})
+	}
+	// Naming the address group writes nothing back into the record read.
+	for i := range st.Workloads {
+		if e := st.Workloads[i].Inbound.Effective; e != nil {
+			for _, b := range e.SetsBehindFloor {
+				if b.Peers.AddressGroup != nil && b.Peers.AddressGroup.Name != "" {
+					t.Fatal("the read wrote the group name into the store's record")
+				}
+			}
+		}
 	}
 }

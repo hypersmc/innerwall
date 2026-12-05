@@ -2,7 +2,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { EvidenceGap, RollupGroup, Workload } from "@/api/schema";
-import { hoursFromNow, minutesAgo, workload } from "@/test/fixtures";
+import {
+	hoursFromNow,
+	inbound,
+	minutesAgo,
+	waitingSet,
+	workload,
+} from "@/test/fixtures";
 import {
 	chip,
 	emptyRollup,
@@ -60,8 +66,11 @@ const checkout = workload({
 	mode: "simulation",
 	sync: {
 		state: "degraded",
-		applied_version: 41,
-		latest_version: 42,
+		inbound: inbound(41, 42, {
+			activation: "not-activated",
+			reason: "apply refused: set element exceeds the table's size",
+			held_revision: 42,
+		}),
 		error: "apply refused: set element exceeds the table's size",
 	},
 	// A 24-hour credential renewed 7h ago: renewal falls due at two thirds
@@ -79,16 +88,20 @@ const auth = workload({
 	mode: "enforced",
 	sync: {
 		state: "pending",
-		applied_version: 88,
-		latest_version: 89,
-		latest_rendered_at: minutesAgo(0.7),
+		inbound: inbound(88, 89, {
+			renderedAt: minutesAgo(0.7),
+			activation: "not-activated",
+			reason: "waiting for 1 set below its floor",
+			held_revision: 89,
+			sets_behind_floor: [waitingSet("c3", 12, 11)],
+		}),
 	},
 });
 const legacy = workload({
 	hostname: "legacy-vm-0117",
 	labels: {},
 	agent: { version: "", capabilities: [] },
-	sync: { state: "offline", applied_version: 1, latest_version: 1 },
+	sync: { state: "offline", inbound: inbound(1, 1) },
 	health: {
 		last_seen_at: minutesAgo(3 * 24 * 60),
 		last_flow_report_at: null,
@@ -131,8 +144,12 @@ describe("fleet workloads", () => {
 		}
 		expect(c.getByText("Simulation")).toBeInTheDocument();
 		expect(c.getByText("Degraded")).toBeInTheDocument();
-		expect(c.getByText("v41 · v42 failed")).toBeInTheDocument();
-		expect(c.getByText("v41")).toBeInTheDocument();
+		expect(c.getByText("revision 42 not activated")).toBeInTheDocument();
+		// The effective column is the revision the kernel enforces, with
+		// the desired revision beside it while the two differ.
+		expect(
+			c.getByTitle(/desired revision 42; effective revision 41, not activated/),
+		).toHaveTextContent("r41 → r42");
 		expect(c.getByText("renewal due in 9h")).toBeInTheDocument();
 		// The agent column is the version the agent reports.
 		expect(c.getByText("0.3.0")).toBeInTheDocument();
@@ -140,7 +157,7 @@ describe("fleet workloads", () => {
 
 		const a = within(rowOf("auth-prod-11"));
 		expect(a.getByText("Pending")).toBeInTheDocument();
-		expect(a.getByText("v89 rendered 42s ago")).toBeInTheDocument();
+		expect(a.getByText("revision 89 waiting for 1 set")).toBeInTheDocument();
 
 		const l = within(rowOf("legacy-vm-0117"));
 		expect(l.getByText("no labels — matches no scope")).toBeInTheDocument();
@@ -168,7 +185,7 @@ describe("fleet workloads", () => {
 		const killed = workload({
 			hostname: "pay-prod-02",
 			mode: "enforced",
-			sync: { state: "synced", applied_version: 12, latest_version: 12 },
+			sync: { state: "synced", inbound: inbound(12, 12) },
 			health: {
 				owned_table: { state: "absent", absent_since: minutesAgo(4) },
 			},
@@ -184,7 +201,9 @@ describe("fleet workloads", () => {
 			"Enforcement removed on host",
 		);
 		expect(k.queryByText("Synced")).not.toBeInTheDocument();
-		expect(k.getByText("v12 not installed · 4m ago")).toBeInTheDocument();
+		expect(
+			k.getByText("revision 12 not installed · 4m ago"),
+		).toBeInTheDocument();
 		// A healthy row is untouched.
 		const b = within(rowOf("bastion-01"));
 		expect(b.getByText("Synced")).toBeInTheDocument();
@@ -196,7 +215,7 @@ describe("fleet workloads", () => {
 		// its backoff while the flow reports keep landing.
 		const restarting = workload({
 			hostname: "api-prod-03",
-			sync: { state: "offline", applied_version: 9, latest_version: 9 },
+			sync: { state: "offline", inbound: inbound(9, 9) },
 			health: {
 				last_seen_at: minutesAgo(3.5),
 				last_flow_report_at: minutesAgo(0.5),
@@ -324,7 +343,7 @@ describe("fleet workloads", () => {
 		const killed = (hostname: string, state: Workload["sync"]["state"]) =>
 			workload({
 				hostname,
-				sync: { state, applied_version: 7, latest_version: 7 },
+				sync: { state, inbound: inbound(7, 7) },
 				health: {
 					owned_table: { state: "absent", absent_since: minutesAgo(2) },
 				},
@@ -993,7 +1012,7 @@ const decommissioned = workload({
 	labels: { app: "batch", env: "prod" },
 	lifecycle: "retired",
 	retired_at: minutesAgo(26 * 60),
-	sync: { state: "offline", applied_version: 7, latest_version: 7 },
+	sync: { state: "offline", inbound: inbound(7, 7) },
 	health: {
 		last_seen_at: minutesAgo(30 * 60),
 		telemetry_live: false,

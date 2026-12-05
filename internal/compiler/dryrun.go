@@ -47,6 +47,11 @@ type WorkloadDiff struct {
 	Added   []*innerwallv1.ResolvedRule
 	Removed []*innerwallv1.ResolvedRule
 	Changed []RuleChange
+	// BeforeSets and AfterSets name the sets of each reported rule, by
+	// resolved rule id, as it is now and as it would be; filled by
+	// DryRunEffective and nil from DryRun.
+	BeforeSets map[string][]SetRef
+	AfterSets  map[string][]SetRef
 }
 
 // DryRun diffs the freshly rendered policies (current) against the
@@ -146,4 +151,33 @@ func StateVersion(in *Inputs) string {
 		_, _ = h.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+// DryRunEffective diffs the hypothetical structure (current, a full
+// derivation of the hypothetical model) against the persisted one
+// (previous), as DryRun does their joined policies, and names each
+// reported rule's sets: a rule as it is now with the persisted sets at
+// their generations, a rule as it would be with the same sets where the
+// structure holds them, at their persisted generations, and generation 0
+// for a set the change would create. The hypothetical model changes only
+// authored rules, so a set it shares with the persisted structure has the
+// same members, and its persisted generation is the one it would keep.
+func DryRunEffective(previous, current *Effective) []WorkloadDiff {
+	diffs := DryRun(JoinAll(previous), JoinAll(current))
+	for i := range diffs {
+		d := &diffs[i]
+		d.BeforeSets = RuleSets(previous, previous.Targets[d.ID])
+		after := RuleSets(current, current.Targets[d.ID])
+		for id, refs := range after {
+			for j := range refs {
+				refs[j].Generation = 0
+				if s, ok := previous.Sets[refs[j].ID]; ok {
+					refs[j].Generation = s.Generation
+				}
+			}
+			after[id] = refs
+		}
+		d.AfterSets = after
+	}
+	return diffs
 }

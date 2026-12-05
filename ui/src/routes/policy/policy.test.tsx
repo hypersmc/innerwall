@@ -10,7 +10,7 @@ import type {
 	Workload,
 } from "@/api/schema";
 import { validLabelValue } from "@/lib/labels";
-import { minutesAgo, workload } from "@/test/fixtures";
+import { minutesAgo, notActivated, workload } from "@/test/fixtures";
 import {
 	freshInstall,
 	mockSurface,
@@ -100,7 +100,7 @@ const fleet: Workload[] = [
 		hostname: "checkout-prod-07",
 		labels: checkoutLabels,
 		mode: "simulation",
-		sync: { state: "degraded", applied_version: 41, latest_version: 42 },
+		sync: { state: "degraded", inbound: notActivated(41, 42) },
 	}),
 	workload({
 		id: "w-c41",
@@ -1330,6 +1330,7 @@ describe("policy editor", () => {
 										protocol: "tcp",
 										ports: [{ start: 389, end: 389 }],
 										peer_cidrs: ["10.40.0.0/16"],
+										sets: [],
 									},
 								],
 								removed: [],

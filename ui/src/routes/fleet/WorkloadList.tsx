@@ -25,6 +25,14 @@ import {
 	StatusGlyph,
 } from "@/components/StatusGlyph";
 import { Button } from "@/components/ui/button";
+import {
+	activationLabel,
+	effective,
+	effectiveRevision,
+	rev,
+	revision,
+	unreported,
+} from "@/lib/effective";
 import { ago, count, labelPairs } from "@/lib/format";
 import { notAdded, parseRequirements } from "@/lib/labels";
 import { asProblem, useResource } from "@/lib/resource";
@@ -38,7 +46,6 @@ import {
 	reconnecting,
 	retired,
 	syncNote,
-	version,
 } from "./describe";
 import { ModeChangeDialog } from "./ModeChangeDialog";
 import { RetireDialog } from "./RetireDialog";
@@ -110,8 +117,8 @@ export function labelRequirements(
 // filtered by sync state or enforcement removed, and label requirements,
 // a page at a time; or the retired workloads, apart from it.
 // Selected rows feed a mode change or a retirement; after one the list
-// is read again and shows convergence as each row's applied version
-// against latest. Retired rows are frozen, so they are not selectable.
+// is read again and shows convergence as each row's effective revision
+// against its desired one. Retired rows are frozen, so they are not selectable.
 export function WorkloadList({
 	onFresh,
 }: {
@@ -303,7 +310,7 @@ export function WorkloadList({
 								<th className={th}>Labels</th>
 								<th className={th}>Mode</th>
 								<th className={th}>{showRetired ? "Lifecycle" : "Sync"}</th>
-								<th className={cn(th, "text-right")}>Applied</th>
+								<th className={cn(th, "text-right")}>Effective</th>
 								<th className={th}>Credential</th>
 								<th className={th}>Agent</th>
 								<th className={cn(th, "pr-4 text-right")}>Last seen</th>
@@ -519,8 +526,17 @@ function Row({
 					<span className="ml-2 type-caption text-tertiary">{note}</span>
 				) : null}
 			</td>
-			<td className={cn(cell, "text-right type-mono-data")}>
-				{version(w.sync.applied_version)}
+			<td
+				className={cn(cell, "whitespace-nowrap text-right type-mono-data")}
+				title={effectiveTitle(w)}
+			>
+				{rev(effectiveRevision(w))}
+				{unreported(w) ? (
+					<span className="text-tertiary">
+						{" "}
+						→ {rev(w.sync.inbound.desired?.revision)}
+					</span>
+				) : null}
 			</td>
 			<td className={cn(cell, "whitespace-nowrap")} title={cred.title}>
 				{cred.tone === "ok" || cred.tone === "quiet" ? (
@@ -671,4 +687,16 @@ function LabelFilter({
 			)}
 		</fieldset>
 	);
+}
+
+// effectiveTitle is the effective cell's title: the inbound revision the
+// kernel enforces and its activation, against the desired revision.
+function effectiveTitle(w: Workload): string {
+	const e = effective(w);
+	const d = w.sync.inbound.desired;
+	const want = d
+		? `desired ${revision(d.revision)}`
+		: "no desired state rendered";
+	if (e === null) return `${want}; no effective state reported`;
+	return `${want}; effective ${revision(e.revision)}, ${activationLabel[e.activation]}`;
 }

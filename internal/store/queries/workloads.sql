@@ -302,8 +302,10 @@ WHERE id = $1;
 -- stored sync state, which stays the agent's honest record (issue #96). The cursor is the (rank, last seen, id) of the last row served; the
 -- first page passes a rank below every row. A workload never seen sorts
 -- as if seen at the epoch. An empty id array means every workload; a zero
--- mode or sync state means any. The inbound desired revision rides along
--- from target_desired_states so sync drift is one read.
+-- mode or sync state means any. The inbound desired state's revision,
+-- mode and render instant ride along from target_desired_states; the
+-- effective state the agent reported is read for the page apart
+-- (ListTargetEffectiveStatesFor).
 --
 -- A retired workload is outside the attention ordering (ADR-0023): the
 -- lifecycle argument selects active workloads (1) or retired ones (2),
@@ -323,7 +325,7 @@ SELECT w.id, w.region_id, w.provisioning_token_id, w.hostname, w.enrolled_at,
        w.sync_refusal, w.sync_refused_at, w.sync_refused_agent_contract,
        w.sync_refused_control_plane_contract, w.sync_refused_features,
        w.sync_rank::integer AS sync_rank, w.seen_key::timestamptz AS seen_key,
-       d.revision AS latest_version, d.rendered_at AS latest_rendered_at
+       d.revision AS desired_revision, d.mode AS desired_mode, d.rendered_at AS desired_rendered_at
 FROM (
     SELECT workloads.*,
            CASE WHEN workloads.retired_at IS NOT NULL THEN 5
@@ -345,12 +347,20 @@ WHERE (cardinality(sqlc.arg(workload_ids)::uuid[]) = 0 OR w.id = ANY(sqlc.arg(wo
 ORDER BY w.sync_rank, w.seen_key DESC, w.id
 LIMIT sqlc.arg(row_limit);
 
--- One workload with its inbound desired revision, for the detail read.
+-- One workload with its inbound desired state's revision, mode and render
+-- instant, for the detail read.
 -- name: GetWorkloadWithPolicy :one
-SELECT sqlc.embed(w), d.revision AS latest_version, d.rendered_at AS latest_rendered_at
+SELECT sqlc.embed(w), d.revision AS desired_revision, d.mode AS desired_mode, d.rendered_at AS desired_rendered_at
 FROM workloads w
 LEFT JOIN target_desired_states d ON d.workload_id = w.id AND d.direction = 1
 WHERE w.id = $1;
+
+-- The effective state each workload on one page last reported for one
+-- target (ADR-0024 decision 16), fetched once per page.
+-- name: ListTargetEffectiveStatesFor :many
+SELECT * FROM target_effective_states
+WHERE workload_id = ANY(sqlc.arg(workload_ids)::uuid[]) AND target = sqlc.arg(target)::text
+ORDER BY workload_id;
 
 -- The children of the workloads on one page, fetched once per page.
 -- name: ListWorkloadLabelsFor :many

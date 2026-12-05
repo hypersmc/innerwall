@@ -473,8 +473,8 @@ function Candidates({
 					<StatusGlyph status="allowed" size="md" className="mt-[3px]" />
 					<span className="min-w-0">
 						Enabled <span className="type-mono-data">{outcome.rule}</span>. It
-						takes effect as each workload in scope applies its next version;
-						stored windows keep the decision they were recorded with.
+						takes effect as each workload in scope activates its next desired
+						revision; stored windows keep the decision they were recorded with.
 					</span>
 				</p>
 			) : outcome?.kind === "stale" ? (

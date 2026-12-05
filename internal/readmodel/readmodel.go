@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/innerwall-dev/innerwall/internal/compiler"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
@@ -49,9 +50,10 @@ type Store interface {
 	ListWorkloads(ctx context.Context) ([]registry.Workload, error)
 	ListAddressGroups(ctx context.Context) ([]policy.AddressGroup, error)
 	ListRulesets(ctx context.Context) ([]policy.Ruleset, error)
-	// GetWorkloadPolicy returns the persisted rendered policy of a
-	// workload with its version, or nil when none has been rendered.
-	GetWorkloadPolicy(ctx context.Context, id identity.WorkloadID) (*innerwallv1.WorkloadPolicy, error)
+	// GetTarget returns a workload's inbound desired state with every
+	// segment it names and every set those segments reference, read from
+	// one snapshot; nil when none has been rendered.
+	GetTarget(ctx context.Context, id identity.WorkloadID) (*compiler.Target, error)
 	// ListWorkloadPage returns one page of the fleet in fleet order.
 	ListWorkloadPage(ctx context.Context, q WorkloadPageQuery) ([]WorkloadRecord, error)
 	// CountWorkloadsByStatus returns how many workloads hold each sync

@@ -151,7 +151,7 @@ export function WorkloadDetail() {
 				/>
 				<UnderlineTab
 					to={`/workloads/${w.id}/policy`}
-					label="Applied policy"
+					label="Desired policy"
 					count={rendered ? rendered.rules.length : undefined}
 				/>
 			</TabList>

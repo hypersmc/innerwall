@@ -3,7 +3,8 @@ import { Link } from "react-router";
 import type { ProblemError } from "@/api/client";
 import { createModeChange } from "@/api/fleet";
 import { previewSelector } from "@/api/policy";
-import { ProblemType, type Ruleset } from "@/api/schema";
+import { ProblemType, type Ruleset, type Workload } from "@/api/schema";
+import { syncStates } from "@/components/fleet/status";
 import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { SeverityNote, StatusGlyph } from "@/components/StatusGlyph";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
 	DialogFooter,
 	DialogHeader,
 } from "@/components/ui/dialog";
+import { stateDetail } from "@/lib/effective";
 import { count, short } from "@/lib/format";
 import { useResource, useWrite } from "@/lib/resource";
 import { cn } from "@/lib/utils";
@@ -30,16 +32,19 @@ import {
 
 const shown = 8;
 
+// issueText says why a workload is held back, in the effective-state
+// words the fleet and the workload detail use (src/lib/effective.ts).
 const issueText = {
-	degraded: (v: number) => `would enforce stale v${v}`,
-	pending: (v: number) => `has applied only v${v}`,
+	degraded: (w: Workload) => stateDetail(w),
+	pending: (w: Workload) => stateDetail(w),
 	offline: () => "takes the change when it reconnects",
 } as const;
 
+// issueLabel is the workload's sync state, labeled as everywhere else.
 const issueLabel = {
-	degraded: "Degraded",
-	pending: "Not yet applied",
-	offline: "Offline",
+	degraded: syncStates.degraded.label,
+	pending: syncStates.pending.label,
+	offline: syncStates.offline.label,
 } as const;
 
 // PromoteDialog switches a ruleset's scope to enforced. It previews what
@@ -47,8 +52,8 @@ const issueLabel = {
 // and submits the chosen workloads by id with the number it expects, so
 // a set that no longer resolves as previewed is refused with both
 // numbers rather than changed. The change is one recorded intent; the
-// review shows convergence as each workload's applied version meets its
-// latest, and there is nothing here to wait on.
+// review shows convergence as each workload's effective revision meets
+// its desired one, and there is nothing here to wait on.
 export function PromoteDialog({
 	open,
 	onOpenChange,
@@ -167,7 +172,7 @@ export function PromoteDialog({
 				<DialogHeader title="Switch scope to enforced">
 					<p className="type-dense text-secondary">
 						Denied inbound traffic on these workloads will be dropped, starting
-						with the next policy version each agent applies.
+						when each host activates its next desired revision.
 					</p>
 				</DialogHeader>
 				<DialogBody className="gap-4">
@@ -229,8 +234,8 @@ export function PromoteDialog({
 					) : null}
 					<p className="type-caption text-tertiary">
 						Mode is per workload. This records one mode change covering these
-						workloads; each workload's sync state shows when its agent has
-						applied the new version. Rollback is the same action in reverse.
+						workloads; each workload's sync state shows when its kernel enforces
+						the new desired revision. Rollback is the same action in reverse.
 					</p>
 					{!verdict.safe ? (
 						<div className="flex flex-col gap-1.5">
@@ -409,7 +414,7 @@ function PartitionTable({
 									</Link>
 								</span>{" "}
 								<SeverityNote level="alert" className="type-caption">
-									{issueText[issue](w.sync.applied_version)}
+									{issueText[issue](w)}
 								</SeverityNote>
 							</span>
 						</label>
