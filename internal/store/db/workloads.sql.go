@@ -174,7 +174,7 @@ func (q *Queries) DeleteWorkloadListeningServices(ctx context.Context, workloadI
 }
 
 const getTargetEffectiveState = `-- name: GetTargetEffectiveState :one
-SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation FROM target_effective_states
+SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation, inbound_estimate_revision, inbound_estimate_revocations, inbound_estimate_counted_at, inbound_estimate_incomplete FROM target_effective_states
 WHERE workload_id = $1 AND target = $2
 `
 
@@ -204,6 +204,10 @@ func (q *Queries) GetTargetEffectiveState(ctx context.Context, arg GetTargetEffe
 		&i.RefusedSetChanges,
 		&i.Refused,
 		&i.InboundReconciliation,
+		&i.InboundEstimateRevision,
+		&i.InboundEstimateRevocations,
+		&i.InboundEstimateCountedAt,
+		&i.InboundEstimateIncomplete,
 	)
 	return i, err
 }
@@ -393,8 +397,61 @@ func (q *Queries) ListAllWorkloadLabels(ctx context.Context) ([]WorkloadLabel, e
 	return items, nil
 }
 
+const listPromotionEstimatesFor = `-- name: ListPromotionEstimatesFor :many
+SELECT workload_id, inbound_estimate_revision::bigint AS revision,
+       inbound_estimate_revocations::bigint AS revocations,
+       inbound_estimate_counted_at::timestamptz AS counted_at,
+       inbound_estimate_incomplete::boolean AS incomplete
+FROM target_effective_states
+WHERE workload_id = ANY($1::uuid[]) AND target = $2::text
+  AND inbound_estimate_revision IS NOT NULL
+ORDER BY workload_id
+`
+
+type ListPromotionEstimatesForParams struct {
+	WorkloadIds []uuid.UUID
+	Target      string
+}
+
+type ListPromotionEstimatesForRow struct {
+	WorkloadID  uuid.UUID
+	Revision    int64
+	Revocations int64
+	CountedAt   time.Time
+	Incomplete  bool
+}
+
+// The promotion estimate each workload on one page last reported for one
+// target (ADR-0024 decisions 12, 16), fetched once per page; a workload
+// whose last report carried none is absent.
+func (q *Queries) ListPromotionEstimatesFor(ctx context.Context, arg ListPromotionEstimatesForParams) ([]ListPromotionEstimatesForRow, error) {
+	rows, err := q.db.Query(ctx, listPromotionEstimatesFor, arg.WorkloadIds, arg.Target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPromotionEstimatesForRow{}
+	for rows.Next() {
+		var i ListPromotionEstimatesForRow
+		if err := rows.Scan(
+			&i.WorkloadID,
+			&i.Revision,
+			&i.Revocations,
+			&i.CountedAt,
+			&i.Incomplete,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetEffectiveStatesFor = `-- name: ListTargetEffectiveStatesFor :many
-SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation FROM target_effective_states
+SELECT workload_id, target, region_id, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation, inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor, inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation, inbound_estimate_revision, inbound_estimate_revocations, inbound_estimate_counted_at, inbound_estimate_incomplete FROM target_effective_states
 WHERE workload_id = ANY($1::uuid[]) AND target = $2::text
 ORDER BY workload_id
 `
@@ -433,6 +490,10 @@ func (q *Queries) ListTargetEffectiveStatesFor(ctx context.Context, arg ListTarg
 			&i.RefusedSetChanges,
 			&i.Refused,
 			&i.InboundReconciliation,
+			&i.InboundEstimateRevision,
+			&i.InboundEstimateRevocations,
+			&i.InboundEstimateCountedAt,
+			&i.InboundEstimateIncomplete,
 		); err != nil {
 			return nil, err
 		}
@@ -970,31 +1031,34 @@ func (q *Queries) MarkWorkloadStreamPending(ctx context.Context, arg MarkWorkloa
 const recordTargetEffectiveState = `-- name: RecordTargetEffectiveState :execrows
 WITH w AS (
     UPDATE workloads
-    SET sync_state = $16, sync_error = $17,
+    SET sync_state = $20, sync_error = $21,
         last_seen_at = $3, last_acked_at = $3,
-        last_apply_failed_at = CASE WHEN $18::boolean THEN $3 ELSE last_apply_failed_at END,
+        last_apply_failed_at = CASE WHEN $22::boolean THEN $3 ELSE last_apply_failed_at END,
         effective_revision = $4,
-        owned_table_state = CASE WHEN $19::boolean AND owned_table_state = 2 THEN 1 ELSE owned_table_state END,
-        owned_table_absent_since = CASE WHEN $19::boolean THEN NULL ELSE owned_table_absent_since END,
-        sync_refusal = CASE WHEN $20::boolean THEN 2 WHEN sync_refusal = 2 THEN 0 ELSE sync_refusal END,
-        sync_refused_at = CASE WHEN $20::boolean THEN coalesce(CASE WHEN sync_refusal = 2 THEN sync_refused_at END, $3)
+        owned_table_state = CASE WHEN $23::boolean AND owned_table_state = 2 THEN 1 ELSE owned_table_state END,
+        owned_table_absent_since = CASE WHEN $23::boolean THEN NULL ELSE owned_table_absent_since END,
+        sync_refusal = CASE WHEN $24::boolean THEN 2 WHEN sync_refusal = 2 THEN 0 ELSE sync_refusal END,
+        sync_refused_at = CASE WHEN $24::boolean THEN coalesce(CASE WHEN sync_refusal = 2 THEN sync_refused_at END, $3)
                                WHEN sync_refusal = 2 THEN NULL ELSE sync_refused_at END,
-        sync_refused_features = CASE WHEN $20::boolean THEN $21::text[]
+        sync_refused_features = CASE WHEN $24::boolean THEN $25::text[]
                                      WHEN sync_refusal = 2 THEN '{}' ELSE sync_refused_features END
-    WHERE id = $22 AND retired_at IS NULL
+    WHERE id = $26 AND retired_at IS NULL
       AND sync_stream_id = $2::uuid
     RETURNING id
 )
 INSERT INTO target_effective_states (
     workload_id, target, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation,
     inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor,
-    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation)
+    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation,
+    inbound_estimate_revision, inbound_estimate_revocations, inbound_estimate_counted_at, inbound_estimate_incomplete)
 SELECT w.id, $1::text, $2::uuid, $3, $4,
        $5, $6, $7::text,
        $8::timestamptz, $9::bigint,
        $10::jsonb, $11::text[],
        $12::jsonb, $13::jsonb, $14::jsonb,
-       $15::jsonb
+       $15::jsonb,
+       $16::bigint, $17::bigint,
+       $18::timestamptz, $19::boolean
 FROM w
 ON CONFLICT (workload_id, target) DO UPDATE
 SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
@@ -1004,32 +1068,40 @@ SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
     inbound_sets_behind_floor = EXCLUDED.inbound_sets_behind_floor,
     inbound_missing_segment_ids = EXCLUDED.inbound_missing_segment_ids,
     installed_sets = EXCLUDED.installed_sets, refused_set_changes = EXCLUDED.refused_set_changes,
-    refused = EXCLUDED.refused, inbound_reconciliation = EXCLUDED.inbound_reconciliation
+    refused = EXCLUDED.refused, inbound_reconciliation = EXCLUDED.inbound_reconciliation,
+    inbound_estimate_revision = EXCLUDED.inbound_estimate_revision,
+    inbound_estimate_revocations = EXCLUDED.inbound_estimate_revocations,
+    inbound_estimate_counted_at = EXCLUDED.inbound_estimate_counted_at,
+    inbound_estimate_incomplete = EXCLUDED.inbound_estimate_incomplete
 `
 
 type RecordTargetEffectiveStateParams struct {
-	Target                   string
-	StreamID                 uuid.UUID
-	ReportedAt               time.Time
-	InboundRevision          int64
-	InboundMode              int32
-	InboundActivation        int32
-	InboundReason            string
-	InboundActivatedAt       *time.Time
-	InboundDesiredRevision   int64
-	InboundSetsBehindFloor   []byte
-	InboundMissingSegmentIds []string
-	InstalledSets            []byte
-	RefusedSetChanges        []byte
-	Refused                  []byte
-	InboundReconciliation    []byte
-	SyncState                int32
-	SyncError                string
-	ApplyFailed              bool
-	Committed                bool
-	Incompatible             bool
-	RefusedFeatures          []string
-	ID                       uuid.UUID
+	Target                     string
+	StreamID                   uuid.UUID
+	ReportedAt                 time.Time
+	InboundRevision            int64
+	InboundMode                int32
+	InboundActivation          int32
+	InboundReason              string
+	InboundActivatedAt         *time.Time
+	InboundDesiredRevision     int64
+	InboundSetsBehindFloor     []byte
+	InboundMissingSegmentIds   []string
+	InstalledSets              []byte
+	RefusedSetChanges          []byte
+	Refused                    []byte
+	InboundReconciliation      []byte
+	InboundEstimateRevision    pgtype.Int8
+	InboundEstimateRevocations pgtype.Int8
+	InboundEstimateCountedAt   *time.Time
+	InboundEstimateIncomplete  pgtype.Bool
+	SyncState                  int32
+	SyncError                  string
+	ApplyFailed                bool
+	Committed                  bool
+	Incompatible               bool
+	RefusedFeatures            []string
+	ID                         uuid.UUID
 }
 
 // An effective state the agent reported on a stream (ADR-0024 decisions
@@ -1042,7 +1114,9 @@ type RecordTargetEffectiveStateParams struct {
 // absent is present again (migration 00012). A report with no refusal
 // resolves the incompatible refusal; one naming unknown features records
 // it (migration 00021). The reconciliation pass's report is stored with
-// it (migration 00023). No row means nothing was written.
+// it (migration 00023), and so is the promotion estimate, whose four
+// columns are NULL together when the report carried none (migration
+// 00024). No row means nothing was written.
 func (q *Queries) RecordTargetEffectiveState(ctx context.Context, arg RecordTargetEffectiveStateParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordTargetEffectiveState,
 		arg.Target,
@@ -1060,6 +1134,10 @@ func (q *Queries) RecordTargetEffectiveState(ctx context.Context, arg RecordTarg
 		arg.RefusedSetChanges,
 		arg.Refused,
 		arg.InboundReconciliation,
+		arg.InboundEstimateRevision,
+		arg.InboundEstimateRevocations,
+		arg.InboundEstimateCountedAt,
+		arg.InboundEstimateIncomplete,
 		arg.SyncState,
 		arg.SyncError,
 		arg.ApplyFailed,

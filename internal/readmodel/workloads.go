@@ -185,6 +185,11 @@ type DirectionSync struct {
 	// Desired is nil when no desired state has been rendered for the
 	// direction.
 	Desired *DesiredDirection
+	// PromotionEstimate is the count the agent last reported, with its
+	// effective state, of the live connections enforcement would revoke
+	// while the direction is simulated (ADR-0024 decision 12); nil when
+	// its last report carried none.
+	PromotionEstimate *PromotionEstimate
 	// Effective is nil when the agent has reported no effective state.
 	// It is the latest report and outlives the stream that sent it: an
 	// offline workload's is what its kernel held when last heard from.
@@ -198,6 +203,10 @@ func (d DirectionSync) clone() DirectionSync {
 	if d.Desired != nil {
 		v := *d.Desired
 		out.Desired = &v
+	}
+	if d.PromotionEstimate != nil {
+		v := *d.PromotionEstimate
+		out.PromotionEstimate = &v
 	}
 	if d.Effective != nil {
 		e := *d.Effective
@@ -217,6 +226,26 @@ func (d DirectionSync) clone() DirectionSync {
 		out.Effective = &e
 	}
 	return out
+}
+
+// PromotionEstimate is how many live connections enforcement would
+// revoke on a simulated direction, as the agent counted them with the
+// reconciliation pass's writes off, judging the installed state as if it
+// were enforced (ADR-0024 decision 12). It estimates sessions already
+// open that promotion would interrupt, with no grace period; it is not a
+// guarantee, and it is not the would-block count of new connections the
+// simulation review shows. What the pass skips is not in it, and neither
+// is a session opened after CountedAt.
+type PromotionEstimate struct {
+	// Revision is the installed revision the count judged against.
+	Revision uint64
+	// CountedAt is when the count read the tracked connections.
+	CountedAt time.Time
+	// Revocations is the count.
+	Revocations uint64
+	// Incomplete says the scan was cut short by its limit, so Revocations
+	// counts only the connections it judged.
+	Incomplete bool
 }
 
 // DesiredDirection is a direction's desired state as rendered: its

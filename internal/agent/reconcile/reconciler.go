@@ -130,9 +130,9 @@ type Reconciler struct {
 	// worker; pool bounds the workers.
 	pass passState
 	wake chan struct{}
+	pool *Pool
 	// est is the promotion estimate's bookkeeping (ADR-0024 decision 12).
 	est estimateState
-	pool *Pool
 	// restored says Load restored persisted desired state and nothing has
 	// been applied since: the first transaction is a start's.
 	restored bool

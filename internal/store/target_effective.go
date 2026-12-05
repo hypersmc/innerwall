@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
@@ -154,6 +155,13 @@ func effectiveParams(r registry.EffectiveReport) (db.RecordTargetEffectiveStateP
 			return p, fmt.Errorf("store: encoding reconciliation: %w", err)
 		}
 	}
+	if est := in.GetPromotionEstimate(); est != nil {
+		at := est.GetCountedAt().AsTime()
+		p.InboundEstimateRevision = pgtype.Int8{Int64: int64(est.GetRevision()), Valid: true}       //nolint:gosec // revisions are small
+		p.InboundEstimateRevocations = pgtype.Int8{Int64: int64(est.GetRevocations()), Valid: true} //nolint:gosec // bounded by the scan limit
+		p.InboundEstimateCountedAt = &at
+		p.InboundEstimateIncomplete = pgtype.Bool{Bool: est.GetIncomplete(), Valid: true}
+	}
 	if f := e.GetRefused(); f != nil {
 		if p.Refused, err = json.Marshal(refusedJSON{Revision: f.GetRevision(), Features: nonNil(f.GetUnknownFeatures()), Reason: f.GetReason()}); err != nil {
 			return p, fmt.Errorf("store: encoding refusal: %w", err)
@@ -213,6 +221,12 @@ func (s *Store) GetEffectiveState(ctx context.Context, id identity.WorkloadID, t
 			return nil, fmt.Errorf("store: decoding reconciliation: %w", err)
 		}
 		in.Reconciliation = rc.proto()
+	}
+	if row.InboundEstimateRevision.Valid && row.InboundEstimateCountedAt != nil {
+		in.PromotionEstimate = &innerwallv1.PromotionEstimate{
+			Revision: uint64(row.InboundEstimateRevision.Int64), CountedAt: timestamppb.New(*row.InboundEstimateCountedAt), //nolint:gosec // non-negative
+			Revocations: uint64(row.InboundEstimateRevocations.Int64), Incomplete: row.InboundEstimateIncomplete.Bool, //nolint:gosec // non-negative
+		}
 	}
 	e := &innerwallv1.EffectiveState{Target: row.Target, Inbound: in}
 	for _, i := range installed {

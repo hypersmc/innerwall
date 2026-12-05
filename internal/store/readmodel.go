@@ -74,6 +74,10 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 	if err != nil {
 		return nil, err
 	}
+	estimates, err := s.promotionEstimates(ctx, pageIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]readmodel.WorkloadRecord, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -96,7 +100,7 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 			return nil, err
 		}
 		rec := readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: r.LastRenewedAt, ListeningServices: children.services[r.ID], SyncRank: r.SyncRank, SeenKey: r.SeenKey,
-			Inbound: readmodel.DirectionSync{Desired: desiredDirection(r.DesiredRevision, r.DesiredMode, r.DesiredRenderedAt), Effective: effective[r.ID]}}
+			Inbound: readmodel.DirectionSync{Desired: desiredDirection(r.DesiredRevision, r.DesiredMode, r.DesiredRenderedAt), PromotionEstimate: estimates[r.ID], Effective: effective[r.ID]}}
 		out = append(out, rec)
 	}
 	return out, nil
@@ -132,8 +136,13 @@ func (s *Store) GetWorkloadRecord(ctx context.Context, id identity.WorkloadID) (
 	if err != nil {
 		return nil, err
 	}
+	estimates, err := s.promotionEstimates(ctx, []uuid.UUID{row.Workload.ID})
+	if err != nil {
+		return nil, err
+	}
 	rec := &readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: row.Workload.LastRenewedAt, ListeningServices: children.services[row.Workload.ID],
-		Inbound: readmodel.DirectionSync{Desired: desiredDirection(row.DesiredRevision, row.DesiredMode, row.DesiredRenderedAt), Effective: effective[row.Workload.ID]}}
+		Inbound: readmodel.DirectionSync{Desired: desiredDirection(row.DesiredRevision, row.DesiredMode, row.DesiredRenderedAt), PromotionEstimate: estimates[row.Workload.ID],
+			Effective: effective[row.Workload.ID]}}
 	return rec, nil
 }
 

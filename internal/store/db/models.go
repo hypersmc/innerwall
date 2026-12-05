@@ -279,23 +279,27 @@ type TargetDesiredState struct {
 }
 
 type TargetEffectiveState struct {
-	WorkloadID               uuid.UUID
-	Target                   string
-	RegionID                 string
-	StreamID                 uuid.UUID
-	ReportedAt               time.Time
-	InboundRevision          int64
-	InboundMode              int32
-	InboundActivation        int32
-	InboundReason            string
-	InboundActivatedAt       *time.Time
-	InboundDesiredRevision   int64
-	InboundSetsBehindFloor   []byte
-	InboundMissingSegmentIds []string
-	InstalledSets            []byte
-	RefusedSetChanges        []byte
-	Refused                  []byte
-	InboundReconciliation    []byte
+	WorkloadID                 uuid.UUID
+	Target                     string
+	RegionID                   string
+	StreamID                   uuid.UUID
+	ReportedAt                 time.Time
+	InboundRevision            int64
+	InboundMode                int32
+	InboundActivation          int32
+	InboundReason              string
+	InboundActivatedAt         *time.Time
+	InboundDesiredRevision     int64
+	InboundSetsBehindFloor     []byte
+	InboundMissingSegmentIds   []string
+	InstalledSets              []byte
+	RefusedSetChanges          []byte
+	Refused                    []byte
+	InboundReconciliation      []byte
+	InboundEstimateRevision    pgtype.Int8
+	InboundEstimateRevocations pgtype.Int8
+	InboundEstimateCountedAt   *time.Time
+	InboundEstimateIncomplete  pgtype.Bool
 }
 
 type Workload struct {

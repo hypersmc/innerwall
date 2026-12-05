@@ -224,7 +224,9 @@ WHERE id = sqlc.arg(id) AND retired_at IS NULL
 -- absent is present again (migration 00012). A report with no refusal
 -- resolves the incompatible refusal; one naming unknown features records
 -- it (migration 00021). The reconciliation pass's report is stored with
--- it (migration 00023). No row means nothing was written.
+-- it (migration 00023), and so is the promotion estimate, whose four
+-- columns are NULL together when the report carried none (migration
+-- 00024). No row means nothing was written.
 -- name: RecordTargetEffectiveState :execrows
 WITH w AS (
     UPDATE workloads
@@ -246,13 +248,16 @@ WITH w AS (
 INSERT INTO target_effective_states (
     workload_id, target, stream_id, reported_at, inbound_revision, inbound_mode, inbound_activation,
     inbound_reason, inbound_activated_at, inbound_desired_revision, inbound_sets_behind_floor,
-    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation)
+    inbound_missing_segment_ids, installed_sets, refused_set_changes, refused, inbound_reconciliation,
+    inbound_estimate_revision, inbound_estimate_revocations, inbound_estimate_counted_at, inbound_estimate_incomplete)
 SELECT w.id, sqlc.arg(target)::text, sqlc.arg(stream_id)::uuid, sqlc.arg(reported_at), sqlc.arg(inbound_revision),
        sqlc.arg(inbound_mode), sqlc.arg(inbound_activation), sqlc.arg(inbound_reason)::text,
        sqlc.narg(inbound_activated_at)::timestamptz, sqlc.arg(inbound_desired_revision)::bigint,
        sqlc.arg(inbound_sets_behind_floor)::jsonb, sqlc.arg(inbound_missing_segment_ids)::text[],
        sqlc.arg(installed_sets)::jsonb, sqlc.arg(refused_set_changes)::jsonb, sqlc.narg(refused)::jsonb,
-       sqlc.narg(inbound_reconciliation)::jsonb
+       sqlc.narg(inbound_reconciliation)::jsonb,
+       sqlc.narg(inbound_estimate_revision)::bigint, sqlc.narg(inbound_estimate_revocations)::bigint,
+       sqlc.narg(inbound_estimate_counted_at)::timestamptz, sqlc.narg(inbound_estimate_incomplete)::boolean
 FROM w
 ON CONFLICT (workload_id, target) DO UPDATE
 SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
@@ -262,7 +267,11 @@ SET stream_id = EXCLUDED.stream_id, reported_at = EXCLUDED.reported_at,
     inbound_sets_behind_floor = EXCLUDED.inbound_sets_behind_floor,
     inbound_missing_segment_ids = EXCLUDED.inbound_missing_segment_ids,
     installed_sets = EXCLUDED.installed_sets, refused_set_changes = EXCLUDED.refused_set_changes,
-    refused = EXCLUDED.refused, inbound_reconciliation = EXCLUDED.inbound_reconciliation;
+    refused = EXCLUDED.refused, inbound_reconciliation = EXCLUDED.inbound_reconciliation,
+    inbound_estimate_revision = EXCLUDED.inbound_estimate_revision,
+    inbound_estimate_revocations = EXCLUDED.inbound_estimate_revocations,
+    inbound_estimate_counted_at = EXCLUDED.inbound_estimate_counted_at,
+    inbound_estimate_incomplete = EXCLUDED.inbound_estimate_incomplete;
 
 -- name: GetTargetEffectiveState :one
 SELECT * FROM target_effective_states
@@ -362,6 +371,19 @@ WHERE w.id = $1;
 -- name: ListTargetEffectiveStatesFor :many
 SELECT * FROM target_effective_states
 WHERE workload_id = ANY(sqlc.arg(workload_ids)::uuid[]) AND target = sqlc.arg(target)::text
+ORDER BY workload_id;
+
+-- The promotion estimate each workload on one page last reported for one
+-- target (ADR-0024 decisions 12, 16), fetched once per page; a workload
+-- whose last report carried none is absent.
+-- name: ListPromotionEstimatesFor :many
+SELECT workload_id, inbound_estimate_revision::bigint AS revision,
+       inbound_estimate_revocations::bigint AS revocations,
+       inbound_estimate_counted_at::timestamptz AS counted_at,
+       inbound_estimate_incomplete::boolean AS incomplete
+FROM target_effective_states
+WHERE workload_id = ANY(sqlc.arg(workload_ids)::uuid[]) AND target = sqlc.arg(target)::text
+  AND inbound_estimate_revision IS NOT NULL
 ORDER BY workload_id;
 
 -- The children of the workloads on one page, fetched once per page.
