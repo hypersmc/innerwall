@@ -57,14 +57,13 @@ func estate() []conntrack.Conn {
 
 // simulate activates revision 1, simulated: rule a admits set A, members,
 // to port 80.
-func (g *passRig) simulate(members ...string) *innerwallv1.EffectiveState {
+func (g *passRig) simulate(members ...string) {
 	g.t.Helper()
 	eff := g.send(snap(desired(1, simulation, []string{"seg1"}, map[string]uint64{"A": 1}),
 		[]*innerwallv1.Segment{segment("seg1", tcpRule("a/tcp", 80, "A"))}, addrSet("A", 1, members...)))
 	if eff.GetInbound().GetActivation() != committed {
 		g.t.Fatalf("simulate: %v", eff)
 	}
-	return eff
 }
 
 // promote moves revision 1's rules to enforced as revision 2.
