@@ -745,6 +745,8 @@ export interface components {
                     set_id: string;
                 }[];
             } | null;
+            /** @description While the direction is simulated, the agent's estimate of the live connections promotion to enforced would interrupt, reported with its effective state; null when its last report carried none (the direction is not simulated, or no count has completed since its agent started or the direction entered simulation). */
+            promotion_estimate: components["schemas"]["PromotionEstimate"] | null;
             /** @description The reconciliation pass over tracked connections that follows a restrictive change (a set member removed, a rule removed or narrowed, a move to enforced) while the direction is enforced, as the agent last reported it; null when the agent has run no pass and has none pending since it started. Rules applied (`effective.activation`) and reconciliation complete are reported apart. A pass is best effort: it says that restrictive rules are installed and that matching connections were targeted, subject to the completeness of its scan; it never says that every affected session has ended. Sessions end by timeout, not reset, and between the rule change and the pass existing sessions continue. */
             reconciliation: {
                 /** @description The pass's counts as the agent reported them, in a fixed order: examined (tracked connections read and judged; every one is counted in exactly one of the others, so examined is their sum), retained (left as they are), skipped_system (carrying the management and system mark value), skipped_ambiguous (direction or peer not established, loopback and connections with no local endpoint on the target included), revoked (carrying the revoked mark value when the pass ended), revocations_failed (revoked-mark writes that failed, almost always because the connection had ended), deletions_attempted, deletions_succeeded and deletions_failed (deletions by connection id of revoked connections policy admits again, or of every revoked connection once the direction leaves enforced mode). Zero while the pass is pending or running. Read counts by name: a count the agent stops reporting is left out. */
@@ -978,6 +980,16 @@ export interface components {
              * @enum {string}
              */
             type: "urn:innerwall:problem:unauthenticated" | "urn:innerwall:problem:invalid-credentials" | "urn:innerwall:problem:no-password" | "urn:innerwall:problem:cross-origin" | "urn:innerwall:problem:too-many-attempts" | "urn:innerwall:problem:invalid-request" | "urn:innerwall:problem:invalid-parameter" | "urn:innerwall:problem:validation" | "urn:innerwall:problem:precondition-required" | "urn:innerwall:problem:precondition-failed" | "urn:innerwall:problem:match-count-mismatch" | "urn:innerwall:problem:duplicate-name" | "urn:innerwall:problem:in-use" | "urn:innerwall:problem:already-revoked" | "urn:innerwall:problem:agent-offline" | "urn:innerwall:problem:workload-retired" | "urn:innerwall:problem:not-found" | "urn:innerwall:problem:method-not-allowed" | "urn:innerwall:problem:internal";
+        };
+        /** @description How many live connections enforcement would revoke on a simulated direction, as its agent counted them by running the reconciliation pass with writes off against the installed rules, judged as if enforced. The agent counts after each activation of the direction and at the inventory interval; nothing asks it to. It estimates sessions already open that promotion would interrupt, with no grace period. It is not a guarantee: connections the pass skips (loopback, connections the target opened, connections the kernel rewrites or another connection expected, the management and system mark) are not in it, and neither is a session opened after `counted_at`. It is not the count of new connections enforcement would refuse, which the simulation's would-block evidence describes. */
+        PromotionEstimate: {
+            counted_at: components["schemas"]["Timestamp"];
+            /** @description The scan was cut short by its limit; `revocations` counts only the connections it judged. */
+            incomplete: boolean;
+            /** @description The installed revision the count judged connections against. */
+            revision: number;
+            /** @description Live connections a peer opened that the installed rules, if enforced, would not admit. */
+            revocations: number;
         };
         /**
          * @description A transport protocol.

@@ -146,11 +146,13 @@ function surface(
 		// gaps are the evidence gaps each scope's read returns, keyed as
 		// byScope is; none unless given.
 		gaps?: Record<string, EvidenceGap[]>;
+		// checkout replaces the checkout scope's workloads.
+		checkout?: Workload[];
 	} = {},
 ) {
 	const rulesets = opts.rulesets ?? [checkout, ledgerRs, retired];
 	const byScope: Record<string, Workload[]> = {
-		"app=checkout&env=prod": [...c, vis, degraded],
+		"app=checkout&env=prod": opts.checkout ?? [...c, vis, degraded],
 		"app=ledger": ledger,
 	};
 	return mockSurface([
@@ -901,6 +903,117 @@ describe("promotion", () => {
 				expected_match_count: 2,
 			}),
 		);
+	});
+
+	// withEstimate is w with a promotion estimate of n open sessions,
+	// counted m minutes ago.
+	const withEstimate = (
+		w: Workload,
+		n: number,
+		m: number,
+		incomplete = false,
+	) =>
+		({
+			...w,
+			sync: {
+				...w.sync,
+				inbound: {
+					...w.sync.inbound,
+					promotion_estimate: {
+						revision: 4,
+						counted_at: minutesAgo(m),
+						revocations: n,
+						incomplete,
+					},
+				},
+			},
+		}) satisfies Workload;
+
+	it("shows the estimate of open sessions with its age, apart from the would-block evidence", async () => {
+		surface({
+			checkout: [
+				withEstimate(c[0], 5, 3),
+				withEstimate(c[1], 2, 10),
+				c[2],
+				vis,
+				withEstimate(degraded, 4, 1),
+			],
+		});
+		const dialog = await openDialog();
+		const estimate = within(dialog).getByTestId("estimate");
+		expect(estimate).toHaveTextContent(
+			"Estimate: about 7 open sessions would be interrupted",
+		);
+		expect(estimate).toHaveTextContent(
+			"Counted as of 10m ago on 2 of 3 workloads; 1 reported none.",
+		);
+		expect(estimate).toHaveTextContent(
+			"These are sessions already open that the rules would not admit. Sessions opened since are not in it, nor are connections the agent does not judge, so it is not a guarantee. New connections enforcement would refuse are the would-block evidence, not this number.",
+		);
+		expect(estimate).toHaveTextContent(
+			"There is no grace period: open sessions the rules do not admit are cut as soon as each host activates enforcement.",
+		);
+		expect(estimate).not.toHaveTextContent(/cut short/);
+		// The would-block evidence stays its own count.
+		expect(dialog).toHaveTextContent(
+			"2 peer/service pairs (18.2k connections) would start being dropped",
+		);
+		// Including the degraded workload adds its count.
+		await userEvent.click(
+			within(dialog).getByRole("checkbox", { name: /checkout-prod-07/ }),
+		);
+		expect(estimate).toHaveTextContent(
+			"Estimate: about 11 open sessions would be interrupted",
+		);
+		expect(estimate).toHaveTextContent("on 3 of 4 workloads; 1 reported none");
+	});
+
+	it("says when no estimate of open sessions has been reported", async () => {
+		surface();
+		const dialog = await openDialog();
+		const estimate = within(dialog).getByTestId("estimate");
+		expect(estimate).toHaveTextContent(
+			"No estimate of open sessions reported yet",
+		);
+		expect(estimate).toHaveTextContent(
+			"No agent of these workloads has reported how many open sessions enforcement would interrupt. An agent counts after it activates simulation and again at its inventory interval.",
+		);
+		expect(estimate).toHaveTextContent("There is no grace period");
+		expect(estimate).not.toHaveTextContent(/Estimate:/);
+	});
+
+	it("says when a count was cut short by its scan limit", async () => {
+		surface({
+			checkout: [
+				withEstimate(c[0], 0, 2),
+				withEstimate(c[1], 0, 4),
+				withEstimate(c[2], 3, 6, true),
+				vis,
+				degraded,
+			],
+		});
+		const dialog = await openDialog();
+		const estimate = within(dialog).getByTestId("estimate");
+		expect(estimate).toHaveTextContent(
+			"Estimate: about 3 open sessions would be interrupted",
+		);
+		expect(estimate).toHaveTextContent(
+			"Counted as of 6m ago on all 3 workloads.",
+		);
+		expect(estimate).toHaveTextContent(
+			"The count was cut short on 1 workload, so there may be more.",
+		);
+	});
+
+	it("says when the estimate is that no open session would be interrupted", async () => {
+		surface({ checkout: [withEstimate(c[0], 0, 2), vis] });
+		const dialog = await openDialog();
+		const estimate = within(dialog).getByTestId("estimate");
+		expect(estimate).toHaveTextContent(
+			"Estimate: no open sessions would be interrupted",
+		);
+		expect(estimate).toHaveTextContent("Counted 2m ago.");
+		expect(estimate).toHaveTextContent("There is no grace period");
 	});
 
 	it("leaves a safe promotion unobstructed", async () => {

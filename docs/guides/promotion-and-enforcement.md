@@ -15,7 +15,7 @@ Promotion starts from a ruleset's simulation review ([reading a simulation revie
 
 <!-- steps -->
 1. **Read the verdict.** **Safe to enforce** means traffic was observed in simulation in the range, every observed inbound connection on the simulating workloads matched an enabled rule, and nothing else failed. **Not safe to enforce yet** lists each failing condition.
-2. **Open the promote dialog.** **Promote to enforced…** opens **Switch scope to enforced**, which restates the verdict and, when it is not safe, the cost: how many peer/service pairs and connections would be dropped, and whether the evidence for the range is incomplete. Workloads in scope that are still in visibility are listed and skipped (they never simulated); a degraded or pending workload is skipped unless you include it, and its row says why in the words the Workloads table and its own page use ("revision 42 not activated", "revision 5 waiting for 2 sets"): its kernel does not enforce the desired state the review judged.
+2. **Open the promote dialog.** **Promote to enforced…** opens **Switch scope to enforced**, which restates the verdict and, when it is not safe, the cost: how many peer/service pairs and connections would be dropped, and whether the evidence for the range is incomplete. Workloads in scope that are still in visibility are listed and skipped (they never simulated); a degraded or pending workload is skipped unless you include it, and its row says why in the words the Workloads table and its own page use ("revision 42 not activated", "revision 5 waiting for 2 sets"): its kernel does not enforce the desired state the review judged. Below the workloads, the dialog shows the **estimate** of open sessions enforcement would interrupt on the workloads it would move, with the age of its oldest count, or says that none has been reported yet ([the estimate of open sessions](#the-estimate-of-open-sessions)).
 3. **Acknowledge, if the verdict is not safe.** Enforcing past an unsafe verdict takes an explicit acknowledgment of exactly that cost ("I understand … will be dropped", with "and that the evidence for this range is incomplete" when it is). Without it, nothing is enforced.
 4. **Enforce.** The dialog records one mode change covering the listed workloads. Each workload's sync state shows when its kernel enforces the new desired revision: the workload page's Policy card shows the desired revision against the effective one, the activation state, and any set the direction still waits for ([states](../reference/states.md#sync-states)).
 
@@ -86,6 +86,24 @@ Established traffic is accepted before any rule, so a change that takes a permis
 - The behaviour was measured on kernels 5.14, 6.8, 6.18 and 7.2 with nftables 1.0.9, in IPv4 and IPv6. Kernels and distributions other than those are not checked.
 
 The pass guarantees that restrictive rules are installed and that matching connections were targeted, as far as its scan reached. It does not guarantee that every affected session has ended.
+
+### The estimate of open sessions
+
+The simulation review shows which new connections enforcement would refuse. It says nothing about sessions already open, because established traffic is never evaluated again; yet promotion cuts those the rules do not admit. So while a workload is in simulation, its agent runs the same pass with writes off and reports how many live connections enforcement would revoke (ADR-0024 decision 12).
+
+**What it is.** The pass the agent would run right after promotion, judged against the rules it simulates as if they were enforced, with the same classification and the same bounds, changing nothing: no connection is marked or deleted. The count is the number of connections a peer opened that those rules would not admit. The promote dialog sums it over the workloads it would move and shows it as an estimate, with the age of the oldest count and how many workloads reported one. `innerwall workload status` prints a workload's own, and the workload read carries it as `sync.inbound.promotion_estimate` (`revocations`, `counted_at`, `revision`, `incomplete`), null when there is none.
+
+**When it is counted.** After each activation of the simulated direction (the move to simulation, a change of its rules, and the rebuild of the table after a reboot or the kill switch), and at the agent's inventory interval, every five minutes by default. A change of membership alone does not recount; the next interval does. Nothing asks the agent for it, and policy distribution never waits for it. An agent that has just restarted onto a table it finds intact reports none until its next interval. The estimate disappears as soon as the workload leaves simulation.
+
+**Its limits.**
+
+- It is an estimate, not a guarantee. Sessions opened after the count are not in it, and sessions that ended since still are.
+- What the pass skips is not counted: connections the host opened, loopback, connections whose addresses or ports the kernel rewrites, connections another connection expected, and connections carrying the management and system mark. Those are not cut by promotion either.
+- A count cut short at the scan limit is marked incomplete and counts only what it judged; the dialog says so ("the count was cut short").
+- It covers promotion of the rules the agent already holds. It predicts nothing for a policy edit made afterwards.
+- It is not the would-block count of new connections the review shows; the two answer different questions.
+
+There is no grace period. The pass runs as soon as each host activates enforcement, and the sessions it revokes are cut from then on.
 
 ## Fail static
 

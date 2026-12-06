@@ -302,9 +302,10 @@ type syncJSON struct {
 // effective, and the reconciliation pass the agent reported with its
 // effective state, a field of its own that the sync state never reads.
 type directionSyncJSON struct {
-	Desired        *desiredDirectionJSON   `json:"desired"`
-	Effective      *effectiveDirectionJSON `json:"effective"`
-	Reconciliation *reconciliationJSON     `json:"reconciliation"`
+	Desired           *desiredDirectionJSON   `json:"desired"`
+	PromotionEstimate *promotionEstimateJSON  `json:"promotion_estimate"`
+	Effective         *effectiveDirectionJSON `json:"effective"`
+	Reconciliation    *reconciliationJSON     `json:"reconciliation"`
 }
 
 // reconciliationJSON is a direction's reconciliation pass (ADR-0024
@@ -342,6 +343,15 @@ func reconciliation(r *readmodel.Reconciliation) *reconciliationJSON {
 		out.Counts = append(out.Counts, reconciliationCountJSON{Name: c.Name, Value: c.Value})
 	}
 	return out
+}
+
+// promotionEstimateJSON is a simulated direction's promotion estimate
+// (ADR-0024 decision 12).
+type promotionEstimateJSON struct {
+	Revision    uint64 `json:"revision"`
+	CountedAt   string `json:"counted_at"`
+	Revocations uint64 `json:"revocations"`
+	Incomplete  bool   `json:"incomplete"`
 }
 
 type desiredDirectionJSON struct {
@@ -429,6 +439,9 @@ func directionSync(d *readmodel.DirectionSync) directionSyncJSON {
 	var out directionSyncJSON
 	if ds := d.Desired; ds != nil {
 		out.Desired = &desiredDirectionJSON{Revision: ds.Revision, Mode: policy.ModeName(ds.Mode), RenderedAt: timestamp(ds.RenderedAt)}
+	}
+	if pe := d.PromotionEstimate; pe != nil {
+		out.PromotionEstimate = &promotionEstimateJSON{Revision: pe.Revision, CountedAt: timestamp(pe.CountedAt), Revocations: pe.Revocations, Incomplete: pe.Incomplete}
 	}
 	if e := d.Effective; e != nil {
 		ej := &effectiveDirectionJSON{

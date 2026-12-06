@@ -17,14 +17,17 @@ import {
 	DialogHeader,
 } from "@/components/ui/dialog";
 import { stateDetail } from "@/lib/effective";
-import { count, short } from "@/lib/format";
+import { ago, count, short } from "@/lib/format";
 import { useResource, useWrite } from "@/lib/resource";
 import { cn } from "@/lib/utils";
 import { walkWorkloads } from "./data";
 import {
 	type Partition,
+	type PromotionEstimate,
 	partition,
+	promotionEstimate,
 	promotionIds,
+	promotionWorkloads,
 	type ReviewVerdictResult,
 	scopeRequirements,
 	scopeText,
@@ -229,6 +232,11 @@ export function PromoteDialog({
 									})
 								}
 								onPreview={preview}
+							/>
+							<Estimate
+								estimate={promotionEstimate(
+									promotionWorkloads(ready.parts, optedIn),
+								)}
 							/>
 						</>
 					) : null}
@@ -447,6 +455,59 @@ function PartitionTable({
 					</button>
 				</div>
 			) : null}
+		</div>
+	);
+}
+
+// Estimate is what the agents of the workloads being moved last counted
+// of the open sessions enforcement would interrupt (ADR-0024 decision
+// 12): each ran its reconciliation pass with writes off against the rules
+// it simulates. It is shown as an estimate with its age, never as a
+// guarantee, and apart from the would-block evidence, which is about new
+// connections; and it says that nothing waits before those sessions are
+// cut.
+function Estimate({ estimate: e }: { estimate: PromotionEstimate }) {
+	const sessions = (n: number) =>
+		`${count(n)} open ${n === 1 ? "session" : "sessions"}`;
+	const workloads = (n: number) =>
+		`${count(n)} ${n === 1 ? "workload" : "workloads"}`;
+	let headline: string;
+	let detail: string;
+	if (e.oldest === null) {
+		headline = "No estimate of open sessions reported yet";
+		detail =
+			e.total === 0
+				? "No workload is selected."
+				: "No agent of these workloads has reported how many open sessions enforcement would interrupt. An agent counts after it activates simulation and again at its inventory interval.";
+	} else {
+		headline =
+			e.sessions === 0
+				? "Estimate: no open sessions would be interrupted"
+				: `Estimate: about ${sessions(e.sessions)} would be interrupted`;
+		const on =
+			e.reported < e.total
+				? ` on ${count(e.reported)} of ${workloads(e.total)}; ${count(e.total - e.reported)} reported none`
+				: e.total > 1
+					? ` on all ${workloads(e.total)}`
+					: "";
+		detail = `Counted ${e.reported > 1 ? "as of " : ""}${ago(e.oldest)}${on}. These are sessions already open that the rules would not admit. Sessions opened since are not in it, nor are connections the agent does not judge, so it is not a guarantee. New connections enforcement would refuse are the would-block evidence, not this number.`;
+	}
+	return (
+		<div
+			className="flex flex-col gap-1 rounded-panel border border-overlay px-3.5 py-3 type-dense"
+			data-testid="estimate"
+		>
+			<div className="type-dense-strong text-primary">{headline}</div>
+			<div className="text-secondary">{detail}</div>
+			{e.incomplete > 0 ? (
+				<SeverityNote level="alert" className="type-caption">
+					{`The count was cut short on ${workloads(e.incomplete)}, so there may be more.`}
+				</SeverityNote>
+			) : null}
+			<div className="type-caption text-tertiary">
+				There is no grace period: open sessions the rules do not admit are cut
+				as soon as each host activates enforcement.
+			</div>
 		</div>
 	);
 }

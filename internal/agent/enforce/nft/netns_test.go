@@ -528,6 +528,8 @@ func TestNetnsRole(t *testing.T) {
 		}
 	case "revoke":
 		runRevoke(t)
+	case "estimate":
+		runEstimate(t)
 	case "inplace":
 		runInPlace(t)
 	case "inplace-restart":

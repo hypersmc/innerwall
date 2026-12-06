@@ -131,6 +131,8 @@ type Reconciler struct {
 	pass passState
 	wake chan struct{}
 	pool *Pool
+	// est is the promotion estimate's bookkeeping (ADR-0024 decision 12).
+	est estimateState
 	// restored says Load restored persisted desired state and nothing has
 	// been applied since: the first transaction is a start's.
 	restored bool
@@ -688,7 +690,9 @@ func (r *Reconciler) attempt(ctx context.Context) error {
 			r.cfg.OnApplied(r.cfg.Now())
 		}
 	}
-	r.installed(model, target.Revision, script != "")
+	// An activation refills the direction's chain, or builds the table
+	// whole; a change of membership alone does not activate anything.
+	r.installed(model, target.Revision, script != "", script != "" && (kind == nft.ApplyInPlace || kind == nft.ApplyFull))
 	r.mu.Lock()
 	if script != "" {
 		r.restored = false
@@ -782,7 +786,8 @@ func (r *Reconciler) compose(ctx context.Context) *innerwallv1.EffectiveState {
 	inst, readErr := r.cfg.Runner.Inspect(ctx, r.opts.Table)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	in := &innerwallv1.DirectionEffective{Direction: innerwallv1.Direction_DIRECTION_INBOUND, Reconciliation: r.reconciliation()}
+	in := &innerwallv1.DirectionEffective{Direction: innerwallv1.Direction_DIRECTION_INBOUND, Reconciliation: r.reconciliation(),
+		PromotionEstimate: r.promotionEstimate()}
 	eff := &innerwallv1.EffectiveState{Target: r.cfg.Target, Inbound: in}
 	if r.refusedDesired != nil {
 		eff.Refused = proto.Clone(r.refusedDesired).(*innerwallv1.RefusedDesired) //nolint:forcetypeassert // Clone returns its argument's type

@@ -153,6 +153,9 @@ func daemon(ctx context.Context, o daemonOptions) error {
 		RenewalError:       renewer.LastError,
 		CheckRenewal:       renewer.Check,
 		OwnedTable:         enf.presence.Check,
+		// The promotion estimate is counted at the inventory interval
+		// while a direction is simulated (ADR-0024 decision 12).
+		OnInventoryInterval: enf.host.ScheduleEstimates,
 		OnSyncConfig: func(cfg *innerwallv1.SyncConfig) {
 			collector.SetConfig(cfg)
 			reporter.SetConfig(cfg)

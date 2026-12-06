@@ -170,6 +170,10 @@ type Querier interface {
 	// that changed, inside the transaction that holds the render lock.
 	ListPeerSets(ctx context.Context) ([]ListPeerSetsRow, error)
 	ListPeerSetsByID(ctx context.Context, ids []string) ([]ListPeerSetsByIDRow, error)
+	// The promotion estimate each workload on one page last reported for one
+	// target (ADR-0024 decisions 12, 16), fetched once per page; a workload
+	// whose last report carried none is absent.
+	ListPromotionEstimatesFor(ctx context.Context, arg ListPromotionEstimatesForParams) ([]ListPromotionEstimatesForRow, error)
 	ListProvisioningTokenLabels(ctx context.Context, tokenID uuid.UUID) ([]ProvisioningTokenLabel, error)
 	ListProvisioningTokens(ctx context.Context) ([]ProvisioningToken, error)
 	ListRenderBasisAuthored(ctx context.Context) ([]RenderBasisAuthored, error)
@@ -263,7 +267,9 @@ type Querier interface {
 	// absent is present again (migration 00012). A report with no refusal
 	// resolves the incompatible refusal; one naming unknown features records
 	// it (migration 00021). The reconciliation pass's report is stored with
-	// it (migration 00023). No row means nothing was written.
+	// it (migration 00023), and so is the promotion estimate, whose four
+	// columns are NULL together when the report carried none (migration
+	// 00024). No row means nothing was written.
 	RecordTargetEffectiveState(ctx context.Context, arg RecordTargetEffectiveStateParams) (int64, error)
 	// The Hello also stamps the credential the stream opened on (migration
 	// 00018); a caller that knows of none passes both NULL and leaves the

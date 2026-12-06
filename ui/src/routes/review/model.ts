@@ -860,6 +860,61 @@ export function promotionIds(
 	];
 }
 
+// PromotionEstimate sums the promotion estimates the agents of the
+// workloads a promotion would move last reported (ADR-0024 decision 12):
+// each agent counts, with its reconciliation pass's writes off, the live
+// connections enforcement would revoke on its host. It estimates sessions
+// already open that promotion would interrupt, never new connections,
+// which the review's would-block evidence shows, and it is never a
+// guarantee. Sessions is the sum over the workloads that reported one;
+// reported is how many did, of total; oldest is the earliest instant
+// among their counts, null when none reported; incomplete is how many
+// counts were cut short by their scan limit.
+export interface PromotionEstimate {
+	sessions: number;
+	reported: number;
+	total: number;
+	oldest: string | null;
+	incomplete: number;
+}
+
+export function promotionEstimate(workloads: Workload[]): PromotionEstimate {
+	const out: PromotionEstimate = {
+		sessions: 0,
+		reported: 0,
+		total: workloads.length,
+		oldest: null,
+		incomplete: 0,
+	};
+	for (const w of workloads) {
+		const e = w.sync.inbound.promotion_estimate;
+		if (!e) continue;
+		out.reported += 1;
+		out.sessions += e.revocations;
+		if (e.incomplete) out.incomplete += 1;
+		if (
+			out.oldest === null ||
+			Date.parse(e.counted_at) < Date.parse(out.oldest)
+		)
+			out.oldest = e.counted_at;
+	}
+	return out;
+}
+
+// promotionWorkloads is the workloads a promotion submits, as
+// promotionIds names them.
+export function promotionWorkloads(
+	p: Partition,
+	optedIn: ReadonlySet<string>,
+): Workload[] {
+	return [
+		...p.included,
+		...p.unsynced
+			.filter((u) => optedIn.has(u.workload.id))
+			.map((u) => u.workload),
+	];
+}
+
 // --- enforcing outside the review ---------------------------------------------
 
 // WorkloadEvidence is one workload's verdict as the review composes it

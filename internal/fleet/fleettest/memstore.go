@@ -59,6 +59,9 @@ type MemStore struct {
 	// Effective is the inbound effective state each workload's agent last
 	// reported, as the read model serves it, set by a test.
 	Effective map[identity.WorkloadID]*readmodel.EffectiveDirection
+	// Estimates is the promotion estimate each workload's agent last
+	// reported, as the read model serves it, set by a test.
+	Estimates map[identity.WorkloadID]*readmodel.PromotionEstimate
 
 	// effective is the render's persisted structure (sets, segments,
 	// desired state, label index), derived state that counts as no write;
@@ -810,6 +813,10 @@ func (m *MemStore) record(w *registry.Workload) readmodel.WorkloadRecord {
 	if e := m.Effective[w.ID]; e != nil {
 		c := *e
 		rec.Inbound.Effective = &c
+	}
+	if e := m.Estimates[w.ID]; e != nil {
+		c := *e
+		rec.Inbound.PromotionEstimate = &c
 	}
 	return rec
 }
