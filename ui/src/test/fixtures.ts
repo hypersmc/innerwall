@@ -18,7 +18,8 @@ type Effective = NonNullable<Inbound["effective"]>;
 // desired revision ahead of the effective one is sent and not yet
 // reported unless the options say the agent holds it; zero effective is a
 // kernel that enforces no revision. Options override any field of the
-// effective state, and a null effective option means none reported.
+// effective state, and a null effective option means none reported; the
+// estimate option is the promotion estimate, none when absent.
 export function inbound(
 	effective: number,
 	desired: number,
@@ -26,9 +27,10 @@ export function inbound(
 		renderedAt?: string;
 		desiredMode?: Workload["mode"];
 		reported?: false;
+		estimate?: Inbound["promotion_estimate"];
 	} = {},
 ): Inbound {
-	const { renderedAt, desiredMode, reported, ...rest } = options;
+	const { renderedAt, desiredMode, reported, estimate, ...rest } = options;
 	return {
 		desired:
 			desired === 0
@@ -38,6 +40,7 @@ export function inbound(
 						mode: desiredMode ?? "simulation",
 						rendered_at: renderedAt ?? minutesAgo(60),
 					},
+		promotion_estimate: estimate ?? null,
 		effective:
 			reported === false
 				? null

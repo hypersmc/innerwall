@@ -745,6 +745,8 @@ export interface components {
                     set_id: string;
                 }[];
             } | null;
+            /** @description While the direction is simulated, the agent's estimate of the live connections promotion to enforced would interrupt, reported with its effective state; null when its last report carried none (the direction is not simulated, or no count has completed since its agent started or the direction entered simulation). */
+            promotion_estimate: components["schemas"]["PromotionEstimate"] | null;
         };
         /** @description What rendering the hypothetical set would change, per workload. */
         DryRunResult: {
@@ -953,6 +955,16 @@ export interface components {
              * @enum {string}
              */
             type: "urn:innerwall:problem:unauthenticated" | "urn:innerwall:problem:invalid-credentials" | "urn:innerwall:problem:no-password" | "urn:innerwall:problem:cross-origin" | "urn:innerwall:problem:too-many-attempts" | "urn:innerwall:problem:invalid-request" | "urn:innerwall:problem:invalid-parameter" | "urn:innerwall:problem:validation" | "urn:innerwall:problem:precondition-required" | "urn:innerwall:problem:precondition-failed" | "urn:innerwall:problem:match-count-mismatch" | "urn:innerwall:problem:duplicate-name" | "urn:innerwall:problem:in-use" | "urn:innerwall:problem:already-revoked" | "urn:innerwall:problem:agent-offline" | "urn:innerwall:problem:workload-retired" | "urn:innerwall:problem:not-found" | "urn:innerwall:problem:method-not-allowed" | "urn:innerwall:problem:internal";
+        };
+        /** @description How many live connections enforcement would revoke on a simulated direction, as its agent counted them by running the reconciliation pass with writes off against the installed rules, judged as if enforced. The agent counts after each activation of the direction and at the inventory interval; nothing asks it to. It estimates sessions already open that promotion would interrupt, with no grace period. It is not a guarantee: connections the pass skips (loopback, connections the target opened, connections the kernel rewrites or another connection expected, the management and system mark) are not in it, and neither is a session opened after `counted_at`. It is not the count of new connections enforcement would refuse, which the simulation's would-block evidence describes. */
+        PromotionEstimate: {
+            counted_at: components["schemas"]["Timestamp"];
+            /** @description The scan was cut short by its limit; `revocations` counts only the connections it judged. */
+            incomplete: boolean;
+            /** @description The installed revision the count judged connections against. */
+            revision: number;
+            /** @description Live connections a peer opened that the installed rules, if enforced, would not admit. */
+            revocations: number;
         };
         /**
          * @description A transport protocol.

@@ -22,7 +22,9 @@ import {
 	filterRows,
 	matrixOf,
 	partition,
+	promotionEstimate,
 	promotionIds,
+	promotionWorkloads,
 	type ReviewRollups,
 	recencyOf,
 	resolveSelection,
@@ -964,6 +966,45 @@ describe("promotion", () => {
 		expect(promotionIds(p, new Set([degraded.id, vis.id]))).toEqual([
 			...w.map((x) => x.id),
 			degraded.id,
+		]);
+	});
+
+	it("sums the promotion estimates of the workloads it moves, with the oldest instant", () => {
+		const est = (n: number, m: number, incomplete = false) =>
+			workload({
+				mode: "simulation",
+				sync: {
+					inbound: inbound(4, 4, {
+						estimate: {
+							revision: 4,
+							counted_at: minutesAgo(m),
+							revocations: n,
+							incomplete,
+						},
+					}),
+				},
+			});
+		const a = est(5, 3);
+		const b = est(2, 10, true);
+		const none = workload({ mode: "simulation" });
+		expect(promotionEstimate([a, b, none])).toEqual({
+			sessions: 7,
+			reported: 2,
+			total: 3,
+			oldest: b.sync.inbound.promotion_estimate?.counted_at,
+			incomplete: 1,
+		});
+		expect(promotionEstimate([none])).toEqual({
+			sessions: 0,
+			reported: 0,
+			total: 1,
+			oldest: null,
+			incomplete: 0,
+		});
+		const p = partition(refs, [...w, vis, degraded, done]);
+		expect(promotionWorkloads(p, new Set([degraded.id, vis.id]))).toEqual([
+			...w,
+			degraded,
 		]);
 	});
 });
