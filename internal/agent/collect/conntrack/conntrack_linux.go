@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -36,14 +35,6 @@ import (
 
 	"github.com/innerwall-dev/innerwall/internal/agent/collect"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
-)
-
-// Protocol numbers as the kernel reports them.
-const (
-	protoICMP   = 1
-	protoTCP    = 6
-	protoUDP    = 17
-	protoICMPv6 = 58
 )
 
 // acctPath is where the kernel says whether it accounts bytes per
@@ -340,13 +331,14 @@ func (s *Source) observe(t *sightings, ev ct.Event, now, subscribed time.Time) (
 	if !ok {
 		return collect.Observation{}, false
 	}
-	wouldBlock := o.Decision == innerwallv1.PolicyDecision_POLICY_DECISION_WOULD_BLOCK
+	wouldBlock := logCounted(o.Decision)
 	switch ev.Type {
 	case ct.EventNew:
 		if wouldBlock {
-			// Attempts that simulation would have dropped are counted
-			// by the log path, one per packet, exactly as enforcement
-			// counts drops; conntrack contributes their bytes only.
+			// Attempts that simulation would have dropped, and packets
+			// of a revoked connection, are counted by the log path, one
+			// per packet, exactly as enforcement counts drops; conntrack
+			// contributes their bytes only.
 			return collect.Observation{}, false
 		}
 		if _, ok := t.seen[ev.Flow.ID]; ok {
@@ -413,10 +405,11 @@ func (s *Source) fold(t *sightings, flows []ct.Flow, subscribed time.Time, emit 
 		if _, ok := t.closed[f.ID]; ok {
 			continue
 		}
-		if o.Decision == innerwallv1.PolicyDecision_POLICY_DECISION_WOULD_BLOCK {
+		if logCounted(o.Decision) {
 			// As for a NEW event: the log path counted it when the
 			// terminal rule marked it, which is the only way a
-			// connection carries the would-block mark.
+			// connection carries the would-block mark, and counts every
+			// packet of a revoked one.
 			continue
 		}
 		o.Connections = 1
@@ -433,32 +426,55 @@ func (s *Source) fold(t *sightings, flows []ct.Flow, subscribed time.Time, emit 
 	s.log().Debug("conntrack table dumped", "entries", len(flows)+skipped, "counted", counted, "skipped", skipped)
 }
 
+// logCounted reports whether connections classified as decision are
+// counted by the log path rather than here: would-block connections,
+// which the simulation terminal rule logged as it marked them, and
+// revoked ones, whose packets the revoked refusal logs as it drops them.
+// Only a connection's mark yields either.
+func logCounted(decision innerwallv1.PolicyDecision) bool {
+	return decision == innerwallv1.PolicyDecision_POLICY_DECISION_WOULD_BLOCK || decision == innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED
+}
+
+// ConnFrom normalizes a kernel entry into the agent's connection model.
+func ConnFrom(f *ct.Flow) Conn {
+	return Conn{
+		ID: f.ID, Zone: f.Zone, Mark: f.Mark,
+		Proto: f.TupleOrig.Proto.Protocol, Protocol: protocolOf(f.TupleOrig.Proto.Protocol),
+		Src: f.TupleOrig.IP.SourceAddress.Unmap(), Dst: f.TupleOrig.IP.DestinationAddress.Unmap(),
+		SrcPort: f.TupleOrig.Proto.SourcePort, DstPort: f.TupleOrig.Proto.DestinationPort,
+		ICMPID: f.TupleOrig.Proto.ICMPID, ICMPType: f.TupleOrig.Proto.ICMPType, ICMPCode: f.TupleOrig.Proto.ICMPCode,
+		Translated: translated(f), Related: f.TupleMaster.IP.SourceAddress.IsValid(),
+	}
+}
+
+// translated reports whether f's reply direction is anything but the
+// mirror of its original one: the addresses swapped and, for TCP and UDP,
+// the ports swapped. An entry reported without a reply direction is not
+// taken as translated.
+func translated(f *ct.Flow) bool {
+	o, r := f.TupleOrig, f.TupleReply
+	if !r.IP.SourceAddress.IsValid() || !r.IP.DestinationAddress.IsValid() {
+		return false
+	}
+	if r.IP.SourceAddress.Unmap() != o.IP.DestinationAddress.Unmap() || r.IP.DestinationAddress.Unmap() != o.IP.SourceAddress.Unmap() {
+		return true
+	}
+	if o.Proto.Protocol == protoTCP || o.Proto.Protocol == protoUDP {
+		return r.Proto.SourcePort != o.Proto.DestinationPort || r.Proto.DestinationPort != o.Proto.SourcePort
+	}
+	return false
+}
+
 // inbound maps a flow to an observation without counters, or nothing
-// when it is not an inbound connection to this host.
+// when it is not an inbound connection to this host (Conn.Inbound).
 func (s *Source) inbound(f *ct.Flow, now time.Time) (collect.Observation, bool) {
-	src := f.TupleOrig.IP.SourceAddress.Unmap()
-	dst := f.TupleOrig.IP.DestinationAddress.Unmap()
-	if !src.IsValid() || !dst.IsValid() || src.IsLoopback() || dst.IsLoopback() {
+	c := ConnFrom(f)
+	if !c.Inbound(s.isLocal) {
 		return collect.Observation{}, false
 	}
-	if !s.isLocal(dst) {
-		return collect.Observation{}, false
-	}
-	var proto innerwallv1.Protocol
-	var port uint16
-	switch f.TupleOrig.Proto.Protocol {
-	case protoTCP:
-		proto, port = innerwallv1.Protocol_PROTOCOL_TCP, f.TupleOrig.Proto.DestinationPort
-	case protoUDP:
-		proto, port = innerwallv1.Protocol_PROTOCOL_UDP, f.TupleOrig.Proto.DestinationPort
-	case protoICMP, protoICMPv6:
-		proto = innerwallv1.Protocol_PROTOCOL_ICMP
-	default:
-		return collect.Observation{}, false
-	}
-	o := collect.Observation{At: now, Src: src, Dst: dst, DstPort: port, Protocol: proto, Decision: innerwallv1.PolicyDecision_POLICY_DECISION_OBSERVED}
+	o := collect.Observation{At: now, Src: c.Src, Dst: c.Dst, DstPort: c.Port(), Protocol: c.Protocol, Decision: innerwallv1.PolicyDecision_POLICY_DECISION_OBSERVED}
 	if s.Classify != nil {
-		o.Decision, o.RuleID = s.Classify(f.Mark)
+		o.Decision, o.RuleID = s.Classify(c.Mark)
 	}
 	return o, true
 }
@@ -475,7 +491,7 @@ func (s *Source) refreshLocal() {
 	if s.LocalAddresses != nil {
 		addrs = s.LocalAddresses()
 	} else {
-		addrs = interfaceAddresses()
+		addrs = InterfaceAddresses()
 	}
 	local := make(map[netip.Addr]struct{}, len(addrs))
 	for _, a := range addrs {
@@ -484,20 +500,4 @@ func (s *Source) refreshLocal() {
 	s.mu.Lock()
 	s.local = local
 	s.mu.Unlock()
-}
-
-func interfaceAddresses() []netip.Addr {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil
-	}
-	var out []netip.Addr
-	for _, a := range addrs {
-		if pfx, err := netip.ParsePrefix(a.String()); err == nil {
-			out = append(out, pfx.Addr())
-		} else if addr, err := netip.ParseAddr(a.String()); err == nil {
-			out = append(out, addr)
-		}
-	}
-	return out
 }

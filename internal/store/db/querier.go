@@ -262,7 +262,8 @@ type Querier interface {
 	// A committed activation installed the owned table, so a table recorded
 	// absent is present again (migration 00012). A report with no refusal
 	// resolves the incompatible refusal; one naming unknown features records
-	// it (migration 00021). No row means nothing was written.
+	// it (migration 00021). The reconciliation pass's report is stored with
+	// it (migration 00023). No row means nothing was written.
 	RecordTargetEffectiveState(ctx context.Context, arg RecordTargetEffectiveStateParams) (int64, error)
 	// The Hello also stamps the credential the stream opened on (migration
 	// 00018); a caller that knows of none passes both NULL and leaves the

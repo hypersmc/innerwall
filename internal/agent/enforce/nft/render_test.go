@@ -97,27 +97,49 @@ func TestRenderGolden(t *testing.T) {
 	}
 }
 
-// TestSimulationDiffersOnlyInTerminalRule is the structural statement of
-// the simulation contract: the enforced and simulated renderings of one
-// policy are identical line for line except the terminal rule, so a
-// simulation verdict is evidence about exactly the ruleset enforcement
-// would install.
-func TestSimulationDiffersOnlyInTerminalRule(t *testing.T) {
+// TestSimulationDiffersInTwoLines is the structural statement of the
+// simulation contract (ADR-0020 decision 5 as amended, ADR-0024): the
+// enforced and simulated renderings of one policy differ in exactly two
+// lines, the revoked refusal, which only the enforced chain holds, ahead
+// of the established accept, and the terminal rule; everything else is
+// identical line for line, so a simulation verdict is evidence about
+// exactly the ruleset enforcement would install for a new connection.
+func TestSimulationDiffersInTwoLines(t *testing.T) {
 	enforced := strings.Split(render(t, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), Options{}), "\n")
 	simulated := strings.Split(render(t, multiRule(innerwallv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION), Options{}), "\n")
-	if len(enforced) != len(simulated) {
-		t.Fatalf("line counts differ: %d vs %d", len(enforced), len(simulated))
+	if len(enforced) != len(simulated)+1 {
+		t.Fatalf("line counts: enforced %d, simulated %d; want the enforced rendering one line longer", len(enforced), len(simulated))
 	}
+	// The one line only the enforced rendering holds.
+	extra := -1
+	for i := range simulated {
+		if enforced[i] != simulated[i] && strings.Contains(enforced[i], "innerwall revoked") {
+			extra = i
+			break
+		}
+	}
+	if extra < 0 {
+		t.Fatal("the enforced rendering holds no revoked refusal")
+	}
+	revoked := enforced[extra]
+	if !strings.Contains(revoked, "ct mark & 0xffff0000 == 0xfffd0000") || !strings.Contains(revoked, "drop") ||
+		!strings.Contains(revoked, "log prefix \"innerwall \" group 200") {
+		t.Fatalf("revoked refusal = %q", revoked)
+	}
+	if strings.TrimSpace(enforced[extra-1]) != "iif \"lo\" accept" || strings.TrimSpace(enforced[extra+1]) != "ct state established,related accept" {
+		t.Fatalf("the revoked refusal is not between the loopback accept and the established accept:\n%s", strings.Join(enforced, "\n"))
+	}
+	rest := append(append([]string{}, enforced[:extra]...), enforced[extra+1:]...)
 	var differing []int
-	for i := range enforced {
-		if enforced[i] != simulated[i] {
+	for i := range rest {
+		if rest[i] != simulated[i] {
 			differing = append(differing, i)
 		}
 	}
 	if len(differing) != 1 {
-		t.Fatalf("differing lines = %v, want exactly one", differing)
+		t.Fatalf("beside the revoked refusal, differing lines = %v, want exactly one, the terminal rule", differing)
 	}
-	e, s := enforced[differing[0]], simulated[differing[0]]
+	e, s := rest[differing[0]], simulated[differing[0]]
 	if !strings.Contains(e, "drop") || !strings.Contains(e, "innerwall terminal enforced") {
 		t.Fatalf("enforced terminal line = %q", e)
 	}
@@ -184,6 +206,7 @@ func TestRenderStructure(t *testing.T) {
 	}
 	order := []string{
 		`iif "lo" accept`,
+		"ct mark & 0xffff0000 == 0xfffd0000 log prefix \"innerwall \" group 7 drop comment \"innerwall revoked\"",
 		"ct state established,related accept",
 		"innerwall rule " + ruleWeb + " untracked",
 		"innerwall rule " + ruleWeb + " mark 1",
@@ -191,7 +214,7 @@ func TestRenderStructure(t *testing.T) {
 		"innerwall rule " + ruleDNS + " mark 2",
 		"innerwall rule " + rulePng + " untracked",
 		"innerwall rule " + rulePng + " mark 3",
-		"log prefix \"innerwall \" group 7 drop",
+		"log prefix \"innerwall \" group 7 drop comment \"innerwall terminal enforced\"",
 	}
 	last := -1
 	for _, want := range order {
@@ -329,7 +352,10 @@ func TestMarkWriteMask(t *testing.T) {
 			t.Fatalf("rule %s: want %q once per set and family:\n%s", r.ID, want, script)
 		}
 	}
-	if strings.Count(script, "ct mark & 0x0000ffff") != 8 || strings.Count(script, "ct mark &") != 8 {
+	// Every write masks with the foreign bits; the one other use of the
+	// mark is the revoked refusal's read of the region.
+	if strings.Count(script, "ct mark set (ct mark & 0x0000ffff)") != 8 || strings.Count(script, "ct mark set") != 8 ||
+		strings.Count(script, "ct mark & 0xffff0000 == 0xfffd0000") != 1 {
 		t.Fatalf("a mark write masks with something other than the foreign bits:\n%s", script)
 	}
 	priors := []uint32{0, 0x2a, 0xffff, 0x00010000, 0x00040000, 0x0005002a, 0xfffe0000, 0xffffffff, 0xdeadbeef}
@@ -348,17 +374,24 @@ func TestMarkWriteMask(t *testing.T) {
 // bits 16 through 31, the foreign bits are never part of a mark the agent
 // writes, and reading a mark ignores whatever the foreign bits hold.
 func TestMarkRegion(t *testing.T) {
-	if RuleMark(1) != 0x00010000 || RuleMark(0xfffe) != 0xfffe0000 || WouldBlockMark != 0xffff0000 {
-		t.Fatalf("RuleMark(1)=%#x RuleMark(max)=%#x WouldBlockMark=%#x", RuleMark(1), RuleMark(0xfffe), WouldBlockMark)
+	if RuleMark(1) != 0x00010000 || RuleMark(0xfffc) != 0xfffc0000 || WouldBlockMark != 0xffff0000 || RevokedMark != 0xfffd0000 {
+		t.Fatalf("RuleMark(1)=%#x RuleMark(max)=%#x WouldBlockMark=%#x RevokedMark=%#x", RuleMark(1), RuleMark(0xfffc), WouldBlockMark, RevokedMark)
 	}
-	if RuleMark(1)&ForeignMask != 0 || WouldBlockMark&ForeignMask != 0 {
+	if RuleMark(1)&ForeignMask != 0 || WouldBlockMark&ForeignMask != 0 || RevokedMark&ForeignMask != 0 {
 		t.Fatal("a mark the agent writes touches the foreign bits")
 	}
 	if RuleIndex(RuleMark(7)|0x2a) != 7 || RuleIndex(WouldBlockMark|0xbeef) != WouldBlockIndex || RuleIndex(0x2a) != 0 || RuleIndex(0) != 0 {
 		t.Fatal("RuleIndex does not ignore the foreign bits")
 	}
-	if MaxRules != 0xfffe {
-		t.Fatalf("MaxRules = %d", MaxRules)
+	// Three values are reserved (ADR-0024 decision 13): a policy may carry
+	// 65,532 rules.
+	if MaxRules != 65532 || WouldBlockIndex != 0xffff || SystemIndex != 0xfffe || RevokedIndex != 0xfffd {
+		t.Fatalf("MaxRules = %d, reserved %#x %#x %#x", MaxRules, WouldBlockIndex, SystemIndex, RevokedIndex)
+	}
+	for index := uint32(1); index <= WouldBlockIndex; index++ {
+		if Reserved(index) != (index == WouldBlockIndex || index == SystemIndex || index == RevokedIndex) {
+			t.Fatalf("Reserved(%#x) = %v", index, Reserved(index))
+		}
 	}
 }
 

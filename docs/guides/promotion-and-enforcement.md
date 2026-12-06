@@ -1,13 +1,13 @@
 # Promotion and enforcement
 
-Promotion moves workloads from simulation to enforced: from then on, a new inbound connection no rule admits is dropped. This guide covers what to check before promoting, the promote flow, what enforcement looks like on the host, how it behaves when the control plane is away, and the local kill switch.
+Promotion moves workloads from simulation to enforced: from then on, a new inbound connection no rule admits is dropped, and the agent cuts, best effort, the inbound sessions already open that no rule admits. This guide covers what to check before promoting, the promote flow, what enforcement looks like on the host, what happens to connections already open when policy narrows, how it behaves when the control plane is away, and the local kill switch.
 
 ## Before you promote: admit your management path
 
 > [!CAUTION]
-> Enforcement drops every new inbound connection no rule admits, and that includes yours. A workload that no ruleset's scope matches holds no rules at all: in simulation every inbound connection to it is would-block, the operator's own SSH or management traffic included, and enforced, every one is dropped. Before promoting, make sure a rule admits the path you manage the host by (a CIDR or address-group peer for your administration network or bastion, on the port you use), and that it appears as `allowed`, not would-block, in the review.
+> Enforcement drops every new inbound connection no rule admits, and that includes yours. It also cuts the inbound sessions already open that no rule admits, so an SSH session you hold to the host while you promote it ends unless a rule admits it ([connections already open](#connections-already-open)). A workload that no ruleset's scope matches holds no rules at all: in simulation every inbound connection to it is would-block, the operator's own SSH or management traffic included, and enforced, every one is dropped. Before promoting, make sure a rule admits the path you manage the host by (a CIDR or address-group peer for your administration network or bastion, on the port you use), and that it appears as `allowed`, not would-block, in the review.
 
-The agent's own connection to the control plane is never at risk: the agent only dials out, and the return traffic of a connection the host opened is accepted before any rule. Outbound traffic is not filtered at all in this version (ADR-0010).
+The agent's own connection to the control plane is never at risk: the agent only dials out, the return traffic of a connection the host opened is accepted before any rule, and the agent never revokes a connection the host opened. Outbound traffic is not filtered at all in this version (ADR-0010).
 
 ## The promote flow
 
@@ -21,42 +21,71 @@ Promotion starts from a ruleset's simulation review ([reading a simulation revie
 
 ![The promote dialog over a review that is not safe: the cost restated, the workloads included and skipped, and the acknowledgment the enforce button waits on](../img/console/04-simulation-review-promote-dialog-dark.png "Promoting past an unsafe verdict: the cost is restated, and enforcing waits on the acknowledgment.")
 
-**Rolling back is the same action in reverse:** change the workloads' mode back to simulation (the fleet's **Change mode for selected…**, the **change…** beside the mode on the workload page, or `innerwall workload set-mode <workload-id> simulation`). Nothing is dropped from the moment the agent applies it.
+**Rolling back is the same action in reverse:** change the workloads' mode back to simulation (the fleet's **Change mode for selected…**, the **change…** beside the mode on the workload page, or `innerwall workload set-mode <workload-id> simulation`). Nothing is dropped from the moment the agent applies it, and the agent deletes the connection-tracking entry of every session it had revoked, so each such session's next packet is judged afresh. A TCP session that was cut has usually been given up by its ends by then; a rollback does not bring it back.
 
 > [!WARNING]
 > The console gates every change to enforced, wherever it starts. The fleet's **Change mode for selected…** and the **change…** beside the mode on the workload page give each workload the change would move the verdict the review composes for that workload alone, over the review's default range (the last 24 hours), and when any of them is not safe or never simulated, the dialog counts them ("No simulation evidence for N of M selected", "Not safe to enforce for N of M selected"), names the workloads behind each count, and enforces only after the same explicit acknowledgment a promotion past an unsafe verdict takes. It is the deliberate way to enforce what the review would not offer, such as a re-enrolled host whose previous identity earned enforcement; promote through the review otherwise. Changes to visibility or simulation stay one step. The gate is the console's: `innerwall workload set-mode` and `POST /api/v1/mode-changes` set any mode, enforced included, in one step. A change to enforced through either is not checked against any evidence and asks for no acknowledgment, even for a workload with no simulation evidence at all, and each says so in its help and its description. A server-side evidence guard is on the [roadmap](../../ROADMAP.md).
 
 ## What enforcement looks like on the host
 
-The agent owns one nftables table, `inet innerwall`, and touches nothing outside it (ADR-0003, ADR-0020). Every policy it receives is written durably to its state directory first, then applied to the kernel as one transaction, and acknowledged as applied only when both succeeded. A full apply replaces the table as a unit; a change that only moves a rule's peers updates that rule's sets inside the table, in one transaction. No mixture of versions is ever installed.
+The agent owns one nftables table, `inet innerwall`, and touches nothing outside it (ADR-0003, ADR-0020, ADR-0024). Every piece of desired state it receives is written durably to its state directory first, then applied to the kernel in place, one transaction at a time, and acknowledged with the effective state it reads back from the kernel. A change of structure refills the chain and changes the sets it references in one transaction; a change of membership alone updates the sets' elements and nothing else. No mixture of revisions is ever installed.
 
 In outline, the table an enforced workload holds:
 
 ```text title="inet innerwall (outline)"
 table inet innerwall {
-	set r_<rule-id>_v4 { type ipv4_addr; flags interval; elements = { <peer CIDRs> } }
-	set r_<rule-id>_v6 { type ipv6_addr; flags interval; elements = { <peer CIDRs> } }
+	map generations { … }
+	map directions { … }
+	set s_<set-key>_v4 { type ipv4_addr; elements = { <peer addresses> } }
+	set s_<set-key>_v6 { type ipv6_addr; elements = { <peer addresses> } }
 	chain inbound {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept
+		ct mark & 0xffff0000 == 0xfffd0000 log prefix "innerwall " group 200 drop comment "innerwall revoked"
 		ct state established,related accept
-		ip saddr @r_<rule-id>_v4 tcp dport { 5432 } ct state untracked accept
-		ip saddr @r_<rule-id>_v4 tcp dport { 5432 } ct mark set (ct mark & 0x0000ffff) | <rule mark> accept
-		ip6 saddr @r_<rule-id>_v6 tcp dport { 5432 } ct state untracked accept
-		ip6 saddr @r_<rule-id>_v6 tcp dport { 5432 } ct mark set (ct mark & 0x0000ffff) | <rule mark> accept
+		ip saddr @s_<set-key>_v4 tcp dport { 5432 } ct state untracked accept
+		ip saddr @s_<set-key>_v4 tcp dport { 5432 } ct mark set (ct mark & 0x0000ffff) | <rule mark> accept
+		ip6 saddr @s_<set-key>_v6 tcp dport { 5432 } ct state untracked accept
+		ip6 saddr @s_<set-key>_v6 tcp dport { 5432 } ct mark set (ct mark & 0x0000ffff) | <rule mark> accept
 		log prefix "innerwall " group 200 drop
 	}
 }
 ```
 
-- **Loopback and established traffic** are accepted before any rule, so a connection that was open before enforcement keeps working, and so does the return traffic of every connection the host opens.
-- **Each rule** has two interval sets of peer addresses, one per address family, and matches its protocol and ports. Workload peers resolve to the addresses their workloads report and follow them as they change.
+- **Loopback** is accepted first.
+- **Revoked connections** are refused next, every packet, logged as the terminal rule logs: a connection the agent revoked because policy no longer admits it ([connections already open](#connections-already-open)). Only an enforced chain holds this line.
+- **Established traffic** is accepted before any rule, so the return traffic of every connection the host opens keeps working, and so does an inbound connection policy still admits.
+- **Each set** holds peers, one kernel set per address family, shared by every rule that names the same peers. Host addresses go in plain sets and prefixes in interval sets. Workload peers resolve to the addresses their workloads report and follow them as they change. The `generations` map records which generation of each set the kernel holds.
 - **Untracked traffic.** Each rule's accept is paired with one that admits the same traffic when the kernel does not track it, without marking it. The kernel never tracks IPv6 neighbor discovery, and a host's own `notrack` rules can exempt more; a mark write cannot complete for such a packet, so without the pair it would fall through to the terminal rule. Admitted untracked traffic has no connection to attribute and leaves no flow record.
-- **Attribution.** An admitted connection's connection-tracking mark carries the rule that admitted it, in bits 16 to 31 (mask `0xffff0000`). The low sixteen bits are left exactly as found, so a host tool that marks connections there keeps working; one that uses the high bits conflicts with the agent. `nft list` prints the write as `ct mark & 0x000Nffff | 0x000N0000`, its own reading of the kernel's mask-and-xor form; it is the same write as the rendered `(ct mark & 0x0000ffff) | 0x000N0000`, because the or sets the extra bits the printed mask keeps.
-- **The terminal rule** logs every new inbound connection no rule admitted to netlink log group 200 and, enforced, drops it. In simulation the same rule accepts instead (and marks the connection as would-block); in visibility the table holds a single `observe` chain that engages connection tracking and accepts everything.
+- **Attribution.** An admitted connection's connection-tracking mark carries the rule that admitted it, in bits 16 to 31 (mask `0xffff0000`). Three values there are reserved and never given to a rule: `0xffff` would-block, `0xfffe` management and system, `0xfffd` revoked; a policy may therefore carry 65,532 rules. The low sixteen bits are left exactly as found, so a host tool that marks connections there keeps working; one that uses the high bits conflicts with the agent. `nft list` prints the write as `ct mark & 0x000Nffff | 0x000N0000`, its own reading of the kernel's mask-and-xor form; it is the same write as the rendered `(ct mark & 0x0000ffff) | 0x000N0000`, because the or sets the extra bits the printed mask keeps.
+- **The terminal rule** logs every new inbound connection no rule admitted to netlink log group 200 and, enforced, drops it. In simulation the same rule accepts instead (and marks the connection as would-block), and the revoked refusal is absent: those are the two lines simulation and enforcement differ in. In visibility the table holds a single `observe` chain that engages connection tracking and accepts everything.
 - **The host's own firewall** is untouched. The chain runs at input priority `filter + 10`, after the host's own filter chains, and a packet must be accepted by both.
 
 Inspect it with `sudo nft list table inet innerwall`. The kernel prints its own formatting of the same rules.
+
+## Connections already open
+
+Established traffic is accepted before any rule, so a change that takes a permission away refuses only new connections by itself. What reaches the sessions already open is the agent's reconciliation pass (ADR-0024 decision 11). It is best effort.
+
+**When it runs.** After the agent applies a restrictive change to a workload that is enforced: a peer leaving a rule's set (a retired workload, a label change, an address that moved, an edited selector), a rule removed or narrowed, or the move to enforced itself. Policy distribution never waits for it, and changes that arrive while it runs are coalesced into the next pass. The agent records the pending work durably before it applies the change, so a restart resumes it.
+
+**What it does.** It reads the host's tracked connections and judges each against the rules the agent installed; it evaluates no selector or label. A connection a peer opened that no rule admits any more is marked revoked and left in place, and the revoked refusal drops its packets from then on, whichever end talks next. Each dropped packet is logged and reported as a `blocked` attempt. Another peer's sessions on the same rule are untouched. A revoked connection that policy admits again, because the permission was restored, has its connection-tracking entry deleted, and so does every revoked connection when the workload leaves enforced mode; the session's next packet is then judged afresh.
+
+**What it never touches.** Connections the host itself opened (the agent's own stream to the control plane among them), loopback, connections with no local address or with both ends local, connections carrying the management and system mark value, connections whose addresses or ports the host's kernel rewrites (a published container port, a local port redirect), connections another connection expected (a protocol helper's data channel), and anything whose protocol, direction or peer it cannot establish. It skips and counts each. A session through a rewritten address or port is therefore never cut by the pass: it ends when it ends, and new connections are judged by the rules as always.
+
+**What it reports.** The workload's effective state carries the pass apart from activation: activation says the rules are applied, the pass says what was done with connections already open. The pass reports its state (pending, running, complete, incomplete), the revision it judged against, when it started and finished, why it is incomplete, and how many connections it examined, retained, skipped as system, skipped as ambiguous and revoked, how many revocations failed, and how many deletions it attempted, and of those how many succeeded and failed. A workload whose rules are applied reads synced while its pass is still pending.
+
+**Its limits.**
+
+- Between the rule change and the pass, sessions already open continue.
+- Neither end of a cut session is told: there is no reset. A cut session ends when its ends time out. Outbound is not enforced in this version, so the workload's own packets still leave; only the peer's packets are dropped.
+- A pass judges at most 1,048,576 tracked connections; one cut short at that limit is reported incomplete, and the connections past it are not reviewed until the next pass.
+- The mark write cannot be made conditional on the connection's identity, so a new connection that reuses the same addresses and ports between the pass's read and its write is revoked wrongly, until the next pass clears it.
+- A deletion names the connection's kernel id, but the id is not proof of identity: on some kernels a new connection on a reused address and port pair is given the id of the one just removed.
+- A start that rebuilds the table after a reboot, or after the kill switch with the daemon restarted, runs no pass for it; connections opened while the table was absent are reviewed by the next restrictive change. A running daemon that reinstalls the table after the kill switch runs a full pass. The upgrade to this release runs no pass either; the first restrictive change afterwards reviews every connection on the host, including ones admitted by rules removed long before.
+- The behaviour was measured on kernels 5.14, 6.8, 6.18 and 7.2 with nftables 1.0.9, in IPv4 and IPv6. Kernels and distributions other than those are not checked.
+
+The pass guarantees that restrictive rules are installed and that matching connections were targeted, as far as its scan reached. It does not guarantee that every affected session has ended.
 
 ## Fail static
 
@@ -64,7 +93,7 @@ An agent fails static: never open, never closed (ADR-0011).
 
 - **The control plane goes away:** nothing changes on any host. Enforcement continues from the installed table; flow windows are held in a bounded buffer and delivered when the control plane returns.
 - **The agent restarts or the host reboots:** the daemon restores its persisted desired state from disk before it dials anything, so the host is enforcing before it is connected. The persisted revision and mode survive.
-- **The control plane returns:** agents reconnect by themselves, with exponential backoff and full jitter (at most five minutes between attempts), and each new stream begins with a snapshot of the workload's current policy. No operator action is needed.
+- **The control plane returns:** agents reconnect by themselves, with exponential backoff and full jitter (at most five minutes between attempts), and each new stream begins with a snapshot of the workload's current desired state. No operator action is needed.
 - **The daemon stops:** the kernel rules stay in place, still enforcing. Only the kill switch removes them.
 
 ## The kill switch

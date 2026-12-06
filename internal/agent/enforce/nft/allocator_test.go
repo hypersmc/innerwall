@@ -156,3 +156,54 @@ func sealMarks(t *testing.T, f marksFile) []byte {
 	}
 	return data
 }
+
+// TestReservedValuesRefused covers the reserved values (ADR-0024 decision
+// 13): a fresh allocation never hands out one, an allocation persisted
+// with a rule holding one is refused, and one persisted by a release that
+// reserved fewer values, having handed every value out once with no rule
+// holding a reserved one, loads and hands out none of them.
+func TestReservedValuesRefused(t *testing.T) {
+	a := NewAllocator()
+	ids := make([]string, MaxRules)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("r%05d/tcp", i)
+	}
+	marks, err := a.AllocateIDs(ids, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, m := range marks {
+		if m == 0 || Reserved(m) {
+			t.Fatalf("rule %s given %#x", id, m)
+		}
+	}
+	if _, err := a.AllocateIDs(append(ids[1:], "one-more/tcp"), ids); !errors.Is(err, ErrMarksExhausted) {
+		t.Fatalf("a rule past the region, with every value held: %v", err)
+	}
+
+	dir := t.TempDir()
+	for _, mark := range []uint32{RevokedIndex, SystemIndex, WouldBlockIndex} {
+		p := filepath.Join(dir, fmt.Sprintf("reserved-%x", mark))
+		if err := os.WriteFile(p, sealMarks(t, marksFile{Next: WouldBlockIndex, Generation: 1, Rules: []marksRule{{ID: "a/tcp", Mark: mark, Generation: 1}}}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadAllocator(p); !errors.Is(err, ErrReservedMark) {
+			t.Fatalf("an allocation holding %#x: %v", mark, err)
+		}
+	}
+
+	p := filepath.Join(dir, "earlier-exhausted")
+	if err := os.WriteFile(p, sealMarks(t, marksFile{Next: WouldBlockIndex, Generation: 2, Rules: []marksRule{{ID: "a/tcp", Mark: 7, Generation: 2}}}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadAllocator(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every value has been handed out, so a new rule takes the one freed
+	// longest ago, never a reserved one.
+	got, err := b.AllocateIDs([]string{"b/tcp"}, nil)
+	if err != nil || got["b/tcp"] != 7 {
+		t.Fatalf("after loading an exhausted earlier allocation: %v, %v", got, err)
+	}
+}

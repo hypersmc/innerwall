@@ -84,7 +84,14 @@ type daemonOptions struct {
 	// sources replaces the flow sources (the connection tracker and the
 	// terminal rule's log) when non-nil.
 	sources collect.Source
+	// connections is the connection-tracking table the reconciliation
+	// pass reads and writes; the kernel's when nil.
+	connections reconcile.Connections
 }
+
+// passWorkers bounds the targets running a reconciliation pass at once.
+// This release programs one target.
+const passWorkers = 2
 
 // daemon runs the agent as runDaemon describes, from validated options.
 func daemon(ctx context.Context, o daemonOptions) error {
@@ -157,6 +164,7 @@ func daemon(ctx context.Context, o daemonOptions) error {
 	defer cancel()
 	errc := make(chan error, 2)
 	go func() { errc <- daemon.Run(ctx) }()
+	go enf.host.RunPasses(ctx)
 	go func() { errc <- renewer.Run(ctx) }()
 	// The collection loops return only when ctx ends; a failing source
 	// is restarted inside them and reported, never fatal.
@@ -202,6 +210,9 @@ func restoreEnforcement(ctx context.Context, o daemonOptions, gaps *collect.Gaps
 	if runner == nil {
 		runner = nft.ExecRunner{}
 	}
+	if o.connections == nil {
+		o.connections = &conntrack.Table{}
+	}
 	e := &enforcement{}
 	// What the sources, the open window, and the buffer know they lost is
 	// recorded as evidence gaps and shipped with the windows; so is the
@@ -222,6 +233,13 @@ func restoreEnforcement(ctx context.Context, o daemonOptions, gaps *collect.Gaps
 		Table:     o.table, NflogGroup: o.nflogGroup, Features: features,
 		OnApplied: e.presence.MarkInstalled,
 		Log:       log.With("loop", "reconcile"),
+		// The reconciliation pass over tracked connections after a
+		// restrictive change (ADR-0024 decision 11): one worker per target
+		// from a bounded pool, its pending work recorded beside the
+		// desired state.
+		Connections: o.connections,
+		PendingPath: reconcile.PendingPath(o.stateDir, reconcile.HostTarget),
+		Pool:        reconcile.NewPool(passWorkers),
 	})
 	e.host = reconcile.NewHost(e.rec)
 

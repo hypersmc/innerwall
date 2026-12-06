@@ -295,6 +295,7 @@ type TargetEffectiveState struct {
 	InstalledSets            []byte
 	RefusedSetChanges        []byte
 	Refused                  []byte
+	InboundReconciliation    []byte
 }
 
 type Workload struct {

@@ -15,8 +15,10 @@
 // is written in the same transaction as the set it describes, and it is
 // what the agent reads back to say which generation of each set the
 // kernel holds, so that answer survives a crash and never comes from the
-// agent's memory. The chain accepts loopback, accepts established and
-// related traffic, then for every rule, every set it references and every
+// agent's memory. The chain accepts loopback; when enforced, refuses
+// every packet of a connection carrying the revoked value, logging it as
+// the terminal rule does; accepts established and related traffic; then
+// for every rule, every set it references and every
 // address family accepts what the rule permits (source in the set, the
 // rule's protocol and ports) while marking the connection with the rule's
 // one stable value from the Allocator, admitting the same traffic unmarked
@@ -25,9 +27,10 @@
 // chain ends in a terminal rule that decides what the policy did not
 // permit: in enforced mode it logs the packet and drops it; in simulation
 // mode it logs the packet, marks the connection as one enforcement would
-// have dropped, and accepts it. Everything else is identical between the
-// two modes, so a simulation verdict is evidence about exactly the
-// ruleset enforcement would install.
+// have dropped, and accepts it. The terminal rule and the revoked refusal
+// are the two lines that differ between the two modes; everything else is
+// identical, so a simulation verdict is evidence about exactly the ruleset
+// enforcement would install for a new connection.
 //
 // The table is changed in place. An activation is one `nft -f`
 // transaction that touches the chain, the sets it references and the
@@ -105,24 +108,42 @@ const (
 	MarkMask uint32 = 0xffff0000
 	// ForeignMask selects the bits the agent never writes.
 	ForeignMask uint32 = 0x0000ffff
+	// Three region values are reserved and never given to a rule
+	// (ADR-0024 decision 13). Marks attribute and never authorize; the
+	// revoked value only denies.
+	//
 	// WouldBlockIndex is the region value the simulation terminal rule
 	// sets: the connection is one enforcement would have dropped.
 	WouldBlockIndex uint32 = 0xffff
+	// SystemIndex marks management and system connections. Nothing writes
+	// it yet; the reconciliation pass never touches a connection carrying
+	// it.
+	SystemIndex uint32 = 0xfffe
+	// RevokedIndex marks a connection policy no longer admits: the
+	// reconciliation pass writes it, and an enforced chain refuses every
+	// packet on such a connection ahead of the established accept.
+	RevokedIndex uint32 = 0xfffd
 	// MaxRules is how many rules one policy can carry, one region value
-	// each, leaving WouldBlockIndex free.
-	MaxRules = int(WouldBlockIndex) - 1
+	// each, from 1 up to the first reserved value: 65,532.
+	MaxRules = int(RevokedIndex) - 1
 )
 
 // WouldBlockMark is the region value of a would-block connection, in
 // place: the mark with all region bits set and the foreign bits clear.
 const WouldBlockMark uint32 = WouldBlockIndex << MarkShift
 
+// RevokedMark is the revoked value in place, the foreign bits clear.
+const RevokedMark uint32 = RevokedIndex << MarkShift
+
+// Reserved reports whether a region value is one no rule is given.
+func Reserved(index uint32) bool { return index >= RevokedIndex }
+
 // RuleMark returns the mark value, in place, of region value index (from
 // 1, as the Allocator hands them out), with the foreign bits clear.
 func RuleMark(index uint32) uint32 { return index << MarkShift }
 
 // RuleIndex reads the region out of a connection mark: the value of the
-// rule that accepted the connection, WouldBlockIndex, or 0 when the agent
+// rule that accepted the connection, a reserved value, or 0 when the agent
 // never marked it. The foreign bits are ignored.
 func RuleIndex(mark uint32) uint32 { return (mark & MarkMask) >> MarkShift }
 
@@ -271,16 +292,23 @@ func chainRules(in *Inbound, group uint16) []string {
 		// policy is accept, so no packet is dropped or altered.
 		return []string{"ct state new counter accept comment \"innerwall observation visibility\""}
 	}
-	rules := []string{
-		"iif \"lo\" accept",
-		// Established and related traffic is accepted before any rule.
-		// With inbound-only scope (ADR-0010) this is what makes it
-		// impossible for the agent to sever its own control-plane stream:
-		// that stream is an outbound connection the agent initiated, its
-		// return traffic is established, and nothing after this line can
-		// touch it.
-		"ct state established,related accept",
+	rules := []string{"iif \"lo\" accept"}
+	if in.Mode == innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED {
+		// A connection the reconciliation pass revoked is refused, every
+		// packet, ahead of the established accept, with the terminal
+		// rule's log and drop, so traffic cut by revocation reaches the
+		// flow evidence as blocked attempts. The match reads the region
+		// alone; nothing is evaluated again (ADR-0024 decisions 11, 13).
+		rules = append(rules, revokedRule(group))
 	}
+	// Established and related traffic is accepted before any per-rule
+	// accept. With inbound-only scope (ADR-0010) this is what makes it
+	// impossible for the agent to sever its own control-plane stream: that
+	// stream is an outbound connection the agent initiated, its return
+	// traffic is established, the reconciliation pass never revokes a
+	// connection this host originated, and nothing after this line can
+	// touch it.
+	rules = append(rules, "ct state established,related accept")
 	for _, r := range in.Rules {
 		match := l4Match(r)
 		for _, id := range r.Sets {
@@ -302,6 +330,11 @@ func chainRules(in *Inbound, group uint16) []string {
 		// Handled above.
 	}
 	return rules
+}
+
+// revokedRule is the enforced chain's refusal of a revoked connection.
+func revokedRule(group uint16) string {
+	return fmt.Sprintf("ct mark & 0x%08x == 0x%08x log prefix \"%s\" group %d drop comment \"innerwall revoked\"", MarkMask, RevokedMark, LogPrefix, group)
 }
 
 // admit renders one rule's two accepts for one set and address family.

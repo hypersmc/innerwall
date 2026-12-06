@@ -394,3 +394,79 @@ func TestOverrunResubscribesAtOnce(t *testing.T) {
 		t.Fatal("Run did not return on a stream failure")
 	}
 }
+
+// TestRevokedCountedByTheLogPath covers a connection the reconciliation
+// pass revoked (ADR-0024 decision 13): its mark classifies as BLOCKED, the
+// revoked refusal logs each of its packets, so neither its NEW event nor
+// the dump counts it as a connection, and its close carries its bytes onto
+// the blocked record.
+func TestRevokedCountedByTheLogPath(t *testing.T) {
+	const revokedMark = 0xfffd0000
+	s := localSource()
+	s.Classify = func(mark uint32) (innerwallv1.PolicyDecision, string) {
+		if mark&0xffff0000 == revokedMark {
+			return innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED, ""
+		}
+		return innerwallv1.PolicyDecision_POLICY_DECISION_OBSERVED, ""
+	}
+	now := time.Now()
+	if o, ok := s.classify(ct.Event{Type: ct.EventNew, Flow: flow("10.0.0.20", "10.0.0.10", protoTCP, 80, revokedMark, 0, 0)}, now); ok {
+		t.Fatalf("a revoked NEW event was counted: %+v", o)
+	}
+	o, ok := s.classify(ct.Event{Type: ct.EventDestroy, Flow: withID(flow("10.0.0.20", "10.0.0.10", protoTCP, 80, revokedMark|0x2a, 100, 50), 9)}, now)
+	if !ok || o.Connections != 0 || o.Bytes != 150 || o.Decision != innerwallv1.PolicyDecision_POLICY_DECISION_BLOCKED {
+		t.Fatalf("revoked close = %+v, %v", o, ok)
+	}
+	var e emitted
+	tr := newSightings(100)
+	s.fold(tr, []ct.Flow{*withID(flow("10.0.0.20", "10.0.0.10", protoTCP, 80, revokedMark, 0, 0), 11)}, now, e.add)
+	if got := e.take(); len(got) != 0 {
+		t.Fatalf("the dump counted a revoked connection: %+v", got)
+	}
+}
+
+// TestConnFromNamesTranslationAndExpectation covers what the pass skips
+// on: an entry whose reply direction is not the mirror of its original
+// one is translated, by address or by port alone; one with a master was
+// expected by another connection; an entry reported without a reply
+// direction is neither.
+func TestConnFromNamesTranslationAndExpectation(t *testing.T) {
+	mirror := func(f *ct.Flow) {
+		f.TupleReply.IP.SourceAddress = f.TupleOrig.IP.DestinationAddress
+		f.TupleReply.IP.DestinationAddress = f.TupleOrig.IP.SourceAddress
+		f.TupleReply.Proto.Protocol = f.TupleOrig.Proto.Protocol
+		f.TupleReply.Proto.SourcePort = f.TupleOrig.Proto.DestinationPort
+		f.TupleReply.Proto.DestinationPort = f.TupleOrig.Proto.SourcePort
+	}
+	plain := flow("10.0.0.2", "10.0.0.10", 6, 80, 0, 0, 0)
+	if c := ConnFrom(plain); c.Translated || c.Related {
+		t.Fatalf("no reply direction: %+v", c)
+	}
+	mirror(plain)
+	if c := ConnFrom(plain); c.Translated || c.Related {
+		t.Fatalf("mirrored reply: %+v", c)
+	}
+	forwarded := flow("10.0.0.2", "10.0.0.10", 6, 8080, 0, 0, 0)
+	mirror(forwarded)
+	forwarded.TupleReply.IP.SourceAddress = netip.MustParseAddr("172.17.0.2")
+	if c := ConnFrom(forwarded); !c.Translated {
+		t.Fatal("a rewritten destination address is not named translated")
+	}
+	redirected := flow("10.0.0.2", "10.0.0.10", 17, 53, 0, 0, 0)
+	mirror(redirected)
+	redirected.TupleReply.Proto.SourcePort = 5353
+	if c := ConnFrom(redirected); !c.Translated {
+		t.Fatal("a rewritten destination port is not named translated")
+	}
+	ping := flow("fd00::2", "fd00::10", 58, 0, 0, 0, 0)
+	mirror(ping)
+	if c := ConnFrom(ping); c.Translated {
+		t.Fatal("an ICMP entry with mirrored addresses is named translated")
+	}
+	expected := flow("10.0.0.2", "10.0.0.10", 6, 2021, 0, 0, 0)
+	mirror(expected)
+	expected.TupleMaster.IP.SourceAddress = netip.MustParseAddr("10.0.0.2")
+	if c := ConnFrom(expected); !c.Related || c.Translated {
+		t.Fatalf("an entry with a master: %+v", c)
+	}
+}

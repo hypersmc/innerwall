@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/identity"
@@ -105,5 +106,51 @@ func TestAckAndApplyFailureInstants(t *testing.T) {
 	unknown, _ := identity.NewWorkloadID()
 	if _, err := s.RecordEffective(ctx, unknown, stream, storetest.Committed(1), at); !errors.Is(err, registry.ErrWorkloadUnknown) {
 		t.Fatalf("unknown err = %v", err)
+	}
+}
+
+// TestReconciliationStored covers the reconciliation pass's report
+// (ADR-0024 decision 11, migration 00023): it is stored with the
+// effective state it arrived in and reads back field for field, and a
+// later report that carries none clears it, since each report replaces
+// the one before.
+func TestReconciliationStored(t *testing.T) {
+	s := storetest.Open(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id := enrollWorkload(t, s)
+	at := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	r := storetest.Committed(4)
+	r.Effective.Inbound.Mode = innerwallv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED
+	r.Effective.Inbound.Reconciliation = &innerwallv1.Reconciliation{
+		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE, Revision: 4,
+		StartedAt: timestamppb.New(at.Add(-1500 * time.Millisecond)), FinishedAt: timestamppb.New(at.Add(-250 * time.Millisecond)),
+		Reason: "the scan was cut short", Examined: 120, Retained: 100, SkippedSystem: 2, SkippedAmbiguous: 3, Revoked: 11,
+		DeletionsAttempted: 4, DeletionsSucceeded: 3, DeletionsFailed: 1, RevocationsFailed: 2,
+	}
+	stream, err := storetest.Report(ctx, s, id, r, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetEffectiveState(ctx, id, "host")
+	if err != nil || stored == nil || !proto.Equal(stored.Effective, r.Effective) {
+		t.Fatalf("stored effective state = %+v, %v; want %+v", stored, err, r.Effective)
+	}
+
+	pending := storetest.Committed(5)
+	pending.Effective.Inbound.Reconciliation = &innerwallv1.Reconciliation{State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_PENDING, Revision: 5}
+	if written, err := s.RecordEffective(ctx, id, stream, pending, at.Add(time.Second)); err != nil || !written {
+		t.Fatalf("recording pending: %v %v", written, err)
+	}
+	if stored, err = s.GetEffectiveState(ctx, id, "host"); err != nil || !proto.Equal(stored.Effective, pending.Effective) {
+		t.Fatalf("stored pending = %+v, %v", stored, err)
+	}
+
+	if written, err := s.RecordEffective(ctx, id, stream, storetest.Committed(5), at.Add(2*time.Second)); err != nil || !written {
+		t.Fatalf("recording without reconciliation: %v %v", written, err)
+	}
+	if stored, err = s.GetEffectiveState(ctx, id, "host"); err != nil || stored.Effective.GetInbound().GetReconciliation() != nil {
+		t.Fatalf("a report without a pass left %+v, %v", stored.Effective.GetInbound().GetReconciliation(), err)
 	}
 }

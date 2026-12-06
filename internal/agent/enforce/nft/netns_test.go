@@ -397,7 +397,9 @@ type child struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	ready chan string
-	done  chan error
+	// results carries the child's RESULT lines, without the prefix.
+	results chan string
+	done    chan error
 }
 
 func newChild(t *testing.T, cmd *exec.Cmd, role string) *child {
@@ -415,7 +417,7 @@ func newChild(t *testing.T, cmd *exec.Cmd, role string) *child {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	c := &child{t: t, cmd: cmd, stdin: stdin, ready: make(chan string, 16), done: make(chan error, 1)}
+	c := &child{t: t, cmd: cmd, stdin: stdin, ready: make(chan string, 16), results: make(chan string, 256), done: make(chan error, 1)}
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
@@ -423,6 +425,9 @@ func newChild(t *testing.T, cmd *exec.Cmd, role string) *child {
 			t.Logf("[%s] %s", role, line)
 			if rest, ok := strings.CutPrefix(line, "READY "); ok {
 				c.ready <- rest
+			}
+			if rest, ok := strings.CutPrefix(line, "RESULT "); ok {
+				c.results <- rest
 			}
 		}
 	}()
@@ -449,6 +454,14 @@ func (c *child) expectReady(phase string) {
 func (c *child) proceed() {
 	c.t.Helper()
 	if _, err := io.WriteString(c.stdin, "go\n"); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// say sends the child one line before it proceeds.
+func (c *child) say(line string) {
+	c.t.Helper()
+	if _, err := io.WriteString(c.stdin, line+"\n"); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -513,6 +526,8 @@ func TestNetnsRole(t *testing.T) {
 		if present, err := nft.TablePresent(context.Background(), nil, tableName); err != nil || !present {
 			t.Fatalf("table present after the convergence = %v, %v", present, err)
 		}
+	case "revoke":
+		runRevoke(t)
 	case "inplace":
 		runInPlace(t)
 	case "inplace-restart":

@@ -203,6 +203,71 @@ func (ActivationState) EnumDescriptor() ([]byte, []int) {
 	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{2}
 }
 
+// Where a direction's reconciliation pass stands.
+type ReconciliationState int32
+
+const (
+	ReconciliationState_RECONCILIATION_STATE_UNSPECIFIED ReconciliationState = 0
+	// A restrictive change was applied and its pass has not started. The
+	// pending work is recorded durably before the change is applied, so a
+	// restart resumes it.
+	ReconciliationState_RECONCILIATION_STATE_PENDING ReconciliationState = 1
+	// A pass is reviewing tracked connections.
+	ReconciliationState_RECONCILIATION_STATE_RUNNING ReconciliationState = 2
+	// The last pass reviewed every tracked connection it was handed.
+	ReconciliationState_RECONCILIATION_STATE_COMPLETE ReconciliationState = 3
+	// The last pass ended before it reviewed every tracked connection: the
+	// scan was cut short by a resource limit, or a newer desired state
+	// superseded the one it ran against (a pass for that one follows). The
+	// reason says which.
+	ReconciliationState_RECONCILIATION_STATE_INCOMPLETE ReconciliationState = 4
+)
+
+// Enum value maps for ReconciliationState.
+var (
+	ReconciliationState_name = map[int32]string{
+		0: "RECONCILIATION_STATE_UNSPECIFIED",
+		1: "RECONCILIATION_STATE_PENDING",
+		2: "RECONCILIATION_STATE_RUNNING",
+		3: "RECONCILIATION_STATE_COMPLETE",
+		4: "RECONCILIATION_STATE_INCOMPLETE",
+	}
+	ReconciliationState_value = map[string]int32{
+		"RECONCILIATION_STATE_UNSPECIFIED": 0,
+		"RECONCILIATION_STATE_PENDING":     1,
+		"RECONCILIATION_STATE_RUNNING":     2,
+		"RECONCILIATION_STATE_COMPLETE":    3,
+		"RECONCILIATION_STATE_INCOMPLETE":  4,
+	}
+)
+
+func (x ReconciliationState) Enum() *ReconciliationState {
+	p := new(ReconciliationState)
+	*p = x
+	return p
+}
+
+func (x ReconciliationState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReconciliationState) Descriptor() protoreflect.EnumDescriptor {
+	return file_innerwall_v1_desired_proto_enumTypes[3].Descriptor()
+}
+
+func (ReconciliationState) Type() protoreflect.EnumType {
+	return &file_innerwall_v1_desired_proto_enumTypes[3]
+}
+
+func (x ReconciliationState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReconciliationState.Descriptor instead.
+func (ReconciliationState) EnumDescriptor() ([]byte, []int) {
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{3}
+}
+
 // A content-addressed list of resolved rules. Two targets with the same
 // rules hold the same segment, so it is stored once and sent by id.
 type Segment struct {
@@ -993,8 +1058,15 @@ type DirectionEffective struct {
 	SetsBehindFloor []*SetBehindFloor `protobuf:"bytes,8,rep,name=sets_behind_floor,json=setsBehindFloor,proto3" json:"sets_behind_floor,omitempty"`
 	// The segments the desired revision names that the agent does not hold.
 	MissingSegmentIds []string `protobuf:"bytes,9,rep,name=missing_segment_ids,json=missingSegmentIds,proto3" json:"missing_segment_ids,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The reconciliation pass over tracked connections that follows a
+	// restrictive change while the direction is enforced (ADR-0024 decision
+	// 11). It is reported apart from activation: activation says the rules
+	// are applied, this says what the pass did with connections that were
+	// already open. Unset when the agent has run no pass and has none
+	// pending since it started.
+	Reconciliation *Reconciliation `protobuf:"bytes,10,opt,name=reconciliation,proto3" json:"reconciliation,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DirectionEffective) Reset() {
@@ -1090,6 +1162,189 @@ func (x *DirectionEffective) GetMissingSegmentIds() []string {
 	return nil
 }
 
+func (x *DirectionEffective) GetReconciliation() *Reconciliation {
+	if x != nil {
+		return x.Reconciliation
+	}
+	return nil
+}
+
+// What one reconciliation pass did. A pass is best effort: it guarantees
+// that restrictive rules are installed and that matching tracked
+// connections were targeted, subject to the completeness of its scan,
+// never that every affected session has ended (ADR-0024 decision 11).
+type Reconciliation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State ReconciliationState    `protobuf:"varint,1,opt,name=state,proto3,enum=innerwall.v1.ReconciliationState" json:"state,omitempty"`
+	// The installed revision the pass judged connections against. A change
+	// of membership alone does not advance it, so two passes may report the
+	// same revision; started_at tells them apart.
+	Revision uint64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// When the pass started; unset while it is pending.
+	StartedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// When the pass ended; unset while it is pending or running. The
+	// pass's duration is finished_at less started_at.
+	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	// Why the pass is incomplete; empty otherwise.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Tracked connections the pass read and judged. Every one is counted
+	// in exactly one of the counts below, so examined is their sum.
+	Examined uint64 `protobuf:"varint,6,opt,name=examined,proto3" json:"examined,omitempty"`
+	// Connections left as they are: policy still admits them, or the
+	// target originated them, which the inbound direction does not judge.
+	Retained uint64 `protobuf:"varint,7,opt,name=retained,proto3" json:"retained,omitempty"`
+	// Connections carrying the management and system mark value, never
+	// touched.
+	SkippedSystem uint64 `protobuf:"varint,8,opt,name=skipped_system,json=skippedSystem,proto3" json:"skipped_system,omitempty"`
+	// Connections whose direction or peer the pass could not establish
+	// (loopback and connections with no local endpoint on the target
+	// included), never touched.
+	SkippedAmbiguous uint64 `protobuf:"varint,9,opt,name=skipped_ambiguous,json=skippedAmbiguous,proto3" json:"skipped_ambiguous,omitempty"`
+	// Connections a peer originated that policy no longer admits, carrying
+	// the revoked mark value when the pass ended: marked by this pass, or
+	// already. They stay tracked, and the chain refuses their packets.
+	Revoked uint64 `protobuf:"varint,10,opt,name=revoked,proto3" json:"revoked,omitempty"`
+	// Deletions by connection id: revoked connections policy admits again,
+	// and every revoked connection once the direction leaves enforced mode,
+	// so the session's next packet is judged afresh.
+	DeletionsAttempted uint64 `protobuf:"varint,11,opt,name=deletions_attempted,json=deletionsAttempted,proto3" json:"deletions_attempted,omitempty"`
+	DeletionsSucceeded uint64 `protobuf:"varint,12,opt,name=deletions_succeeded,json=deletionsSucceeded,proto3" json:"deletions_succeeded,omitempty"`
+	DeletionsFailed    uint64 `protobuf:"varint,13,opt,name=deletions_failed,json=deletionsFailed,proto3" json:"deletions_failed,omitempty"`
+	// Revoked-mark writes that failed, almost always because the connection
+	// ended between the pass's read and its write.
+	RevocationsFailed uint64 `protobuf:"varint,14,opt,name=revocations_failed,json=revocationsFailed,proto3" json:"revocations_failed,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *Reconciliation) Reset() {
+	*x = Reconciliation{}
+	mi := &file_innerwall_v1_desired_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Reconciliation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Reconciliation) ProtoMessage() {}
+
+func (x *Reconciliation) ProtoReflect() protoreflect.Message {
+	mi := &file_innerwall_v1_desired_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Reconciliation.ProtoReflect.Descriptor instead.
+func (*Reconciliation) Descriptor() ([]byte, []int) {
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Reconciliation) GetState() ReconciliationState {
+	if x != nil {
+		return x.State
+	}
+	return ReconciliationState_RECONCILIATION_STATE_UNSPECIFIED
+}
+
+func (x *Reconciliation) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *Reconciliation) GetFinishedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FinishedAt
+	}
+	return nil
+}
+
+func (x *Reconciliation) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Reconciliation) GetExamined() uint64 {
+	if x != nil {
+		return x.Examined
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetRetained() uint64 {
+	if x != nil {
+		return x.Retained
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetSkippedSystem() uint64 {
+	if x != nil {
+		return x.SkippedSystem
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetSkippedAmbiguous() uint64 {
+	if x != nil {
+		return x.SkippedAmbiguous
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetRevoked() uint64 {
+	if x != nil {
+		return x.Revoked
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetDeletionsAttempted() uint64 {
+	if x != nil {
+		return x.DeletionsAttempted
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetDeletionsSucceeded() uint64 {
+	if x != nil {
+		return x.DeletionsSucceeded
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetDeletionsFailed() uint64 {
+	if x != nil {
+		return x.DeletionsFailed
+	}
+	return 0
+}
+
+func (x *Reconciliation) GetRevocationsFailed() uint64 {
+	if x != nil {
+		return x.RevocationsFailed
+	}
+	return 0
+}
+
 // The generation of one set as the kernel holds it.
 type InstalledSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1106,7 +1361,7 @@ type InstalledSet struct {
 
 func (x *InstalledSet) Reset() {
 	*x = InstalledSet{}
-	mi := &file_innerwall_v1_desired_proto_msgTypes[10]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1118,7 +1373,7 @@ func (x *InstalledSet) String() string {
 func (*InstalledSet) ProtoMessage() {}
 
 func (x *InstalledSet) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_desired_proto_msgTypes[10]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1131,7 +1386,7 @@ func (x *InstalledSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstalledSet.ProtoReflect.Descriptor instead.
 func (*InstalledSet) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{10}
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *InstalledSet) GetSetId() string {
@@ -1163,7 +1418,7 @@ type RefusedSetChange struct {
 
 func (x *RefusedSetChange) Reset() {
 	*x = RefusedSetChange{}
-	mi := &file_innerwall_v1_desired_proto_msgTypes[11]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1430,7 @@ func (x *RefusedSetChange) String() string {
 func (*RefusedSetChange) ProtoMessage() {}
 
 func (x *RefusedSetChange) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_desired_proto_msgTypes[11]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1443,7 @@ func (x *RefusedSetChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefusedSetChange.ProtoReflect.Descriptor instead.
 func (*RefusedSetChange) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{11}
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RefusedSetChange) GetSetId() string {
@@ -1238,7 +1493,7 @@ type RefusedDesired struct {
 
 func (x *RefusedDesired) Reset() {
 	*x = RefusedDesired{}
-	mi := &file_innerwall_v1_desired_proto_msgTypes[12]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1505,7 @@ func (x *RefusedDesired) String() string {
 func (*RefusedDesired) ProtoMessage() {}
 
 func (x *RefusedDesired) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_desired_proto_msgTypes[12]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1518,7 @@ func (x *RefusedDesired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefusedDesired.ProtoReflect.Descriptor instead.
 func (*RefusedDesired) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{12}
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RefusedDesired) GetRevision() uint64 {
@@ -1313,7 +1568,7 @@ type EffectiveState struct {
 
 func (x *EffectiveState) Reset() {
 	*x = EffectiveState{}
-	mi := &file_innerwall_v1_desired_proto_msgTypes[13]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1580,7 @@ func (x *EffectiveState) String() string {
 func (*EffectiveState) ProtoMessage() {}
 
 func (x *EffectiveState) ProtoReflect() protoreflect.Message {
-	mi := &file_innerwall_v1_desired_proto_msgTypes[13]
+	mi := &file_innerwall_v1_desired_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1338,7 +1593,7 @@ func (x *EffectiveState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectiveState.ProtoReflect.Descriptor instead.
 func (*EffectiveState) Descriptor() ([]byte, []int) {
-	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{13}
+	return file_innerwall_v1_desired_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EffectiveState) GetTarget() string {
@@ -1433,7 +1688,7 @@ const file_innerwall_v1_desired_proto_rawDesc = "" +
 	"\x0eSetBehindFloor\x12\x15\n" +
 	"\x06set_id\x18\x01 \x01(\tR\x05setId\x12\x14\n" +
 	"\x05floor\x18\x02 \x01(\x04R\x05floor\x12'\n" +
-	"\x0fheld_generation\x18\x03 \x01(\x04R\x0eheldGeneration\"\xd5\x03\n" +
+	"\x0fheld_generation\x18\x03 \x01(\x04R\x0eheldGeneration\"\x9b\x04\n" +
 	"\x12DirectionEffective\x125\n" +
 	"\tdirection\x18\x01 \x01(\x0e2\x17.innerwall.v1.DirectionR\tdirection\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x04R\brevision\x121\n" +
@@ -1445,7 +1700,27 @@ const file_innerwall_v1_desired_proto_rawDesc = "" +
 	"\factivated_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vactivatedAt\x12)\n" +
 	"\x10desired_revision\x18\a \x01(\x04R\x0fdesiredRevision\x12H\n" +
 	"\x11sets_behind_floor\x18\b \x03(\v2\x1c.innerwall.v1.SetBehindFloorR\x0fsetsBehindFloor\x12.\n" +
-	"\x13missing_segment_ids\x18\t \x03(\tR\x11missingSegmentIds\"E\n" +
+	"\x13missing_segment_ids\x18\t \x03(\tR\x11missingSegmentIds\x12D\n" +
+	"\x0ereconciliation\x18\n" +
+	" \x01(\v2\x1c.innerwall.v1.ReconciliationR\x0ereconciliation\"\xd7\x04\n" +
+	"\x0eReconciliation\x127\n" +
+	"\x05state\x18\x01 \x01(\x0e2!.innerwall.v1.ReconciliationStateR\x05state\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x04R\brevision\x129\n" +
+	"\n" +
+	"started_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12;\n" +
+	"\vfinished_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"finishedAt\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x1a\n" +
+	"\bexamined\x18\x06 \x01(\x04R\bexamined\x12\x1a\n" +
+	"\bretained\x18\a \x01(\x04R\bretained\x12%\n" +
+	"\x0eskipped_system\x18\b \x01(\x04R\rskippedSystem\x12+\n" +
+	"\x11skipped_ambiguous\x18\t \x01(\x04R\x10skippedAmbiguous\x12\x18\n" +
+	"\arevoked\x18\n" +
+	" \x01(\x04R\arevoked\x12/\n" +
+	"\x13deletions_attempted\x18\v \x01(\x04R\x12deletionsAttempted\x12/\n" +
+	"\x13deletions_succeeded\x18\f \x01(\x04R\x12deletionsSucceeded\x12)\n" +
+	"\x10deletions_failed\x18\r \x01(\x04R\x0fdeletionsFailed\x12-\n" +
+	"\x12revocations_failed\x18\x0e \x01(\x04R\x11revocationsFailed\"E\n" +
 	"\fInstalledSet\x12\x15\n" +
 	"\x06set_id\x18\x01 \x01(\tR\x05setId\x12\x1e\n" +
 	"\n" +
@@ -1481,7 +1756,13 @@ const file_innerwall_v1_desired_proto_rawDesc = "" +
 	"\x1bACTIVATION_STATE_VALIDATING\x10\x01\x12\x1e\n" +
 	"\x1aACTIVATION_STATE_COMMITTED\x10\x02\x12\"\n" +
 	"\x1eACTIVATION_STATE_NOT_ACTIVATED\x10\x03\x12\x1c\n" +
-	"\x18ACTIVATION_STATE_UNKNOWN\x10\x04BJZHgithub.com/innerwall-dev/innerwall/internal/gen/innerwall/v1;innerwallv1b\x06proto3"
+	"\x18ACTIVATION_STATE_UNKNOWN\x10\x04*\xc7\x01\n" +
+	"\x13ReconciliationState\x12$\n" +
+	" RECONCILIATION_STATE_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cRECONCILIATION_STATE_PENDING\x10\x01\x12 \n" +
+	"\x1cRECONCILIATION_STATE_RUNNING\x10\x02\x12!\n" +
+	"\x1dRECONCILIATION_STATE_COMPLETE\x10\x03\x12#\n" +
+	"\x1fRECONCILIATION_STATE_INCOMPLETE\x10\x04BJZHgithub.com/innerwall-dev/innerwall/internal/gen/innerwall/v1;innerwallv1b\x06proto3"
 
 var (
 	file_innerwall_v1_desired_proto_rawDescOnce sync.Once
@@ -1495,65 +1776,71 @@ func file_innerwall_v1_desired_proto_rawDescGZIP() []byte {
 	return file_innerwall_v1_desired_proto_rawDescData
 }
 
-var file_innerwall_v1_desired_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_innerwall_v1_desired_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_innerwall_v1_desired_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_innerwall_v1_desired_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_innerwall_v1_desired_proto_goTypes = []any{
 	(SetElementType)(0),           // 0: innerwall.v1.SetElementType
 	(Reach)(0),                    // 1: innerwall.v1.Reach
 	(ActivationState)(0),          // 2: innerwall.v1.ActivationState
-	(*Segment)(nil),               // 3: innerwall.v1.Segment
-	(*SegmentRule)(nil),           // 4: innerwall.v1.SegmentRule
-	(*PeerSet)(nil),               // 5: innerwall.v1.PeerSet
-	(*PeerSetChange)(nil),         // 6: innerwall.v1.PeerSetChange
-	(*DirectionDesired)(nil),      // 7: innerwall.v1.DirectionDesired
-	(*TargetDesiredState)(nil),    // 8: innerwall.v1.TargetDesiredState
-	(*DesiredSnapshot)(nil),       // 9: innerwall.v1.DesiredSnapshot
-	(*DesiredUpdate)(nil),         // 10: innerwall.v1.DesiredUpdate
-	(*SetBehindFloor)(nil),        // 11: innerwall.v1.SetBehindFloor
-	(*DirectionEffective)(nil),    // 12: innerwall.v1.DirectionEffective
-	(*InstalledSet)(nil),          // 13: innerwall.v1.InstalledSet
-	(*RefusedSetChange)(nil),      // 14: innerwall.v1.RefusedSetChange
-	(*RefusedDesired)(nil),        // 15: innerwall.v1.RefusedDesired
-	(*EffectiveState)(nil),        // 16: innerwall.v1.EffectiveState
-	nil,                           // 17: innerwall.v1.DirectionDesired.BarrierEntry
-	(Protocol)(0),                 // 18: innerwall.v1.Protocol
-	(*PortRange)(nil),             // 19: innerwall.v1.PortRange
-	(Direction)(0),                // 20: innerwall.v1.Direction
-	(EnforcementMode)(0),          // 21: innerwall.v1.EnforcementMode
-	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
+	(ReconciliationState)(0),      // 3: innerwall.v1.ReconciliationState
+	(*Segment)(nil),               // 4: innerwall.v1.Segment
+	(*SegmentRule)(nil),           // 5: innerwall.v1.SegmentRule
+	(*PeerSet)(nil),               // 6: innerwall.v1.PeerSet
+	(*PeerSetChange)(nil),         // 7: innerwall.v1.PeerSetChange
+	(*DirectionDesired)(nil),      // 8: innerwall.v1.DirectionDesired
+	(*TargetDesiredState)(nil),    // 9: innerwall.v1.TargetDesiredState
+	(*DesiredSnapshot)(nil),       // 10: innerwall.v1.DesiredSnapshot
+	(*DesiredUpdate)(nil),         // 11: innerwall.v1.DesiredUpdate
+	(*SetBehindFloor)(nil),        // 12: innerwall.v1.SetBehindFloor
+	(*DirectionEffective)(nil),    // 13: innerwall.v1.DirectionEffective
+	(*Reconciliation)(nil),        // 14: innerwall.v1.Reconciliation
+	(*InstalledSet)(nil),          // 15: innerwall.v1.InstalledSet
+	(*RefusedSetChange)(nil),      // 16: innerwall.v1.RefusedSetChange
+	(*RefusedDesired)(nil),        // 17: innerwall.v1.RefusedDesired
+	(*EffectiveState)(nil),        // 18: innerwall.v1.EffectiveState
+	nil,                           // 19: innerwall.v1.DirectionDesired.BarrierEntry
+	(Protocol)(0),                 // 20: innerwall.v1.Protocol
+	(*PortRange)(nil),             // 21: innerwall.v1.PortRange
+	(Direction)(0),                // 22: innerwall.v1.Direction
+	(EnforcementMode)(0),          // 23: innerwall.v1.EnforcementMode
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
 }
 var file_innerwall_v1_desired_proto_depIdxs = []int32{
-	4,  // 0: innerwall.v1.Segment.rules:type_name -> innerwall.v1.SegmentRule
-	18, // 1: innerwall.v1.SegmentRule.protocol:type_name -> innerwall.v1.Protocol
-	19, // 2: innerwall.v1.SegmentRule.ports:type_name -> innerwall.v1.PortRange
+	5,  // 0: innerwall.v1.Segment.rules:type_name -> innerwall.v1.SegmentRule
+	20, // 1: innerwall.v1.SegmentRule.protocol:type_name -> innerwall.v1.Protocol
+	21, // 2: innerwall.v1.SegmentRule.ports:type_name -> innerwall.v1.PortRange
 	0,  // 3: innerwall.v1.PeerSet.element_type:type_name -> innerwall.v1.SetElementType
 	1,  // 4: innerwall.v1.PeerSet.reach:type_name -> innerwall.v1.Reach
-	20, // 5: innerwall.v1.DirectionDesired.direction:type_name -> innerwall.v1.Direction
-	21, // 6: innerwall.v1.DirectionDesired.mode:type_name -> innerwall.v1.EnforcementMode
-	17, // 7: innerwall.v1.DirectionDesired.barrier:type_name -> innerwall.v1.DirectionDesired.BarrierEntry
-	7,  // 8: innerwall.v1.TargetDesiredState.inbound:type_name -> innerwall.v1.DirectionDesired
-	8,  // 9: innerwall.v1.DesiredSnapshot.desired:type_name -> innerwall.v1.TargetDesiredState
-	3,  // 10: innerwall.v1.DesiredSnapshot.segments:type_name -> innerwall.v1.Segment
-	5,  // 11: innerwall.v1.DesiredSnapshot.sets:type_name -> innerwall.v1.PeerSet
-	9,  // 12: innerwall.v1.DesiredUpdate.snapshot:type_name -> innerwall.v1.DesiredSnapshot
-	3,  // 13: innerwall.v1.DesiredUpdate.segment:type_name -> innerwall.v1.Segment
-	5,  // 14: innerwall.v1.DesiredUpdate.set:type_name -> innerwall.v1.PeerSet
-	6,  // 15: innerwall.v1.DesiredUpdate.set_change:type_name -> innerwall.v1.PeerSetChange
-	8,  // 16: innerwall.v1.DesiredUpdate.desired:type_name -> innerwall.v1.TargetDesiredState
-	20, // 17: innerwall.v1.DirectionEffective.direction:type_name -> innerwall.v1.Direction
-	21, // 18: innerwall.v1.DirectionEffective.mode:type_name -> innerwall.v1.EnforcementMode
+	22, // 5: innerwall.v1.DirectionDesired.direction:type_name -> innerwall.v1.Direction
+	23, // 6: innerwall.v1.DirectionDesired.mode:type_name -> innerwall.v1.EnforcementMode
+	19, // 7: innerwall.v1.DirectionDesired.barrier:type_name -> innerwall.v1.DirectionDesired.BarrierEntry
+	8,  // 8: innerwall.v1.TargetDesiredState.inbound:type_name -> innerwall.v1.DirectionDesired
+	9,  // 9: innerwall.v1.DesiredSnapshot.desired:type_name -> innerwall.v1.TargetDesiredState
+	4,  // 10: innerwall.v1.DesiredSnapshot.segments:type_name -> innerwall.v1.Segment
+	6,  // 11: innerwall.v1.DesiredSnapshot.sets:type_name -> innerwall.v1.PeerSet
+	10, // 12: innerwall.v1.DesiredUpdate.snapshot:type_name -> innerwall.v1.DesiredSnapshot
+	4,  // 13: innerwall.v1.DesiredUpdate.segment:type_name -> innerwall.v1.Segment
+	6,  // 14: innerwall.v1.DesiredUpdate.set:type_name -> innerwall.v1.PeerSet
+	7,  // 15: innerwall.v1.DesiredUpdate.set_change:type_name -> innerwall.v1.PeerSetChange
+	9,  // 16: innerwall.v1.DesiredUpdate.desired:type_name -> innerwall.v1.TargetDesiredState
+	22, // 17: innerwall.v1.DirectionEffective.direction:type_name -> innerwall.v1.Direction
+	23, // 18: innerwall.v1.DirectionEffective.mode:type_name -> innerwall.v1.EnforcementMode
 	2,  // 19: innerwall.v1.DirectionEffective.activation:type_name -> innerwall.v1.ActivationState
-	22, // 20: innerwall.v1.DirectionEffective.activated_at:type_name -> google.protobuf.Timestamp
-	11, // 21: innerwall.v1.DirectionEffective.sets_behind_floor:type_name -> innerwall.v1.SetBehindFloor
-	12, // 22: innerwall.v1.EffectiveState.inbound:type_name -> innerwall.v1.DirectionEffective
-	13, // 23: innerwall.v1.EffectiveState.installed_sets:type_name -> innerwall.v1.InstalledSet
-	14, // 24: innerwall.v1.EffectiveState.refused_set_changes:type_name -> innerwall.v1.RefusedSetChange
-	15, // 25: innerwall.v1.EffectiveState.refused:type_name -> innerwall.v1.RefusedDesired
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	24, // 20: innerwall.v1.DirectionEffective.activated_at:type_name -> google.protobuf.Timestamp
+	12, // 21: innerwall.v1.DirectionEffective.sets_behind_floor:type_name -> innerwall.v1.SetBehindFloor
+	14, // 22: innerwall.v1.DirectionEffective.reconciliation:type_name -> innerwall.v1.Reconciliation
+	3,  // 23: innerwall.v1.Reconciliation.state:type_name -> innerwall.v1.ReconciliationState
+	24, // 24: innerwall.v1.Reconciliation.started_at:type_name -> google.protobuf.Timestamp
+	24, // 25: innerwall.v1.Reconciliation.finished_at:type_name -> google.protobuf.Timestamp
+	13, // 26: innerwall.v1.EffectiveState.inbound:type_name -> innerwall.v1.DirectionEffective
+	15, // 27: innerwall.v1.EffectiveState.installed_sets:type_name -> innerwall.v1.InstalledSet
+	16, // 28: innerwall.v1.EffectiveState.refused_set_changes:type_name -> innerwall.v1.RefusedSetChange
+	17, // 29: innerwall.v1.EffectiveState.refused:type_name -> innerwall.v1.RefusedDesired
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_innerwall_v1_desired_proto_init() }
@@ -1575,8 +1862,8 @@ func file_innerwall_v1_desired_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_innerwall_v1_desired_proto_rawDesc), len(file_innerwall_v1_desired_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   15,
+			NumEnums:      4,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
