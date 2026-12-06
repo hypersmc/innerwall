@@ -545,7 +545,16 @@ function ReconciliationValue({ r }: { r: Pass | null }) {
 			{r.finished_at && (r.state === "complete" || r.state === "incomplete") ? (
 				<>
 					<div className={note} data-testid="reconciliation-counts">
-						{countsText(r.counts)}
+						{/* countsText's words, each count and its comma kept on one line */}
+						{r.counts.map((c, i) => (
+							<span key={c.name}>
+								<span className="whitespace-nowrap">
+									{countsText([c])}
+									{i < r.counts.length - 1 ? "," : null}
+								</span>
+								{i < r.counts.length - 1 ? " " : null}
+							</span>
+						))}
 					</div>
 					<div className={note}>
 						Best effort: matching connections were targeted, not confirmed
