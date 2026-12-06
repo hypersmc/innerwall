@@ -154,7 +154,10 @@ func runEstimate(t *testing.T) {
 	est := d.rec.RunEstimate(ctx)
 	fmt.Printf("estimate: %v\n", est)
 	// Per family the removed peer holds two sessions of each protocol.
-	want := uint64(4 * len(fams))
+	var want uint64
+	for range fams {
+		want += 4
+	}
 	if est.GetRevocations() != want || est.GetIncomplete() {
 		t.Fatalf("estimate = %v, want %d complete", est, want)
 	}
