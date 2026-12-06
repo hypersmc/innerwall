@@ -133,6 +133,66 @@ func printDirection(out io.Writer, name string, d *readmodel.DirectionSync, now 
 	for _, seg := range e.MissingSegmentIDs {
 		p("%swaiting for segment %s\n", pad, shortID(seg))
 	}
+	printReconciliation(out, pad, d.Reconciliation, now)
+}
+
+// printReconciliation writes a direction's reconciliation pass in the
+// read model's words: its state, the revision it ran against, when it
+// ran and for how long, why it is incomplete, and its counts by name. The
+// pass is reported apart from activation and never changes the sync
+// state; it is best effort, so nothing here says that sessions ended
+// (ADR-0024 decisions 11, 16).
+func printReconciliation(out io.Writer, pad string, r *readmodel.Reconciliation, now time.Time) {
+	p := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format, a...) }
+	if r == nil {
+		p("%sreconciliation none reported\n", pad)
+		return
+	}
+	line := fmt.Sprintf("%sreconciliation %s against revision %d", pad, r.State, r.Revision)
+	switch {
+	case r.FinishedAt != nil:
+		line += ", finished " + ago(r.FinishedAt, now)
+		if d, ok := r.Duration(); ok {
+			line += ", took " + durationText(d.Milliseconds())
+		}
+	case r.StartedAt != nil:
+		line += ", started " + ago(r.StartedAt, now)
+	}
+	if r.Reason != "" {
+		line += ": " + r.Reason
+	}
+	p("%s\n", line)
+	switch r.State {
+	case readmodel.ReconciliationPending:
+		p("%s  connections already open continue until the pass runs\n", pad)
+	case readmodel.ReconciliationComplete, readmodel.ReconciliationIncomplete:
+		if r.FinishedAt != nil {
+			p("%s  %s\n", pad, countsText(r.Counts))
+			p("%s  best effort: matching connections were targeted, not confirmed ended\n", pad)
+		}
+	case readmodel.ReconciliationRunning, readmodel.ReconciliationUnknown:
+	}
+}
+
+// countsText lists a pass's counts as the console does: each count's name
+// with its underscores read as spaces, then the number the agent
+// reported.
+func countsText(counts []readmodel.ReconciliationCount) string {
+	parts := make([]string, 0, len(counts))
+	for _, c := range counts {
+		parts = append(parts, fmt.Sprintf("%s %d", strings.ReplaceAll(c.Name, "_", " "), c.Value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// durationText is a pass's duration as the console prints it: whole
+// milliseconds under a second, seconds with tenths, truncated, from there.
+// Integer arithmetic keeps the two surfaces' digits identical.
+func durationText(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%d ms", ms)
+	}
+	return fmt.Sprintf("%d.%d s", ms/1000, ms%1000/100)
 }
 
 // shortID is a set or segment id as the console shows it: its first 12

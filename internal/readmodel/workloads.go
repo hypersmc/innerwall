@@ -177,10 +177,10 @@ type SyncStatus struct {
 // DirectionSync is one direction of a workload's sync status: what the
 // control plane wants the direction to enforce, and what the agent last
 // reported its kernel holding. The two are reported side by side and
-// never folded into one number. Further per-direction facts the agent
-// reports with its effective state (the reconciliation of tracked
-// connections after a restrictive change) are fields of their own here,
-// beside these two, and never change what State means.
+// never folded into one number. The reconciliation of tracked
+// connections after a restrictive change, which the agent reports with
+// its effective state, is a field of its own beside these two, and never
+// changes what State means (ADR-0024 decision 16).
 type DirectionSync struct {
 	// Desired is nil when no desired state has been rendered for the
 	// direction.
@@ -189,6 +189,11 @@ type DirectionSync struct {
 	// It is the latest report and outlives the stream that sent it: an
 	// offline workload's is what its kernel held when last heard from.
 	Effective *EffectiveDirection
+	// Reconciliation is the direction's reconciliation pass as the agent
+	// last reported it with its effective state; nil when the report
+	// carried none (the agent has run no pass and has none pending since
+	// it started).
+	Reconciliation *Reconciliation
 }
 
 // clone copies d deeply, so a read that names what a set holds never
@@ -216,6 +221,7 @@ func (d DirectionSync) clone() DirectionSync {
 		e.MissingSegmentIDs = append([]string{}, d.Effective.MissingSegmentIDs...)
 		out.Effective = &e
 	}
+	out.Reconciliation = d.Reconciliation.clone()
 	return out
 }
 

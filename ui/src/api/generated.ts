@@ -704,7 +704,7 @@ export interface components {
             /** @description Stored records. */
             flow_count: number;
         };
-        /** @description One direction's desired state against the effective state the agent last reported for it. */
+        /** @description One direction's desired state against the effective state the agent last reported for it, and the reconciliation pass reported with that effective state. The reconciliation pass is a field of its own: the sync state never reads it, so a workload whose effective state equals its desired state is synced while its pass is pending, running, incomplete or unknown. */
         DirectionSync: {
             /** @description The direction's desired state as rendered; null when none has been rendered. Its revision advances when the direction's rules, its mode or the floor of a set it references changes, and at no other time; a change of a set's members alone advances that set's generation. */
             desired: {
@@ -744,6 +744,31 @@ export interface components {
                     peers: components["schemas"]["SetPeers"] | null;
                     set_id: string;
                 }[];
+            } | null;
+            /** @description The reconciliation pass over tracked connections that follows a restrictive change (a set member removed, a rule removed or narrowed, a move to enforced) while the direction is enforced, as the agent last reported it; null when the agent has run no pass and has none pending since it started. Rules applied (`effective.activation`) and reconciliation complete are reported apart. A pass is best effort: it says that restrictive rules are installed and that matching connections were targeted, subject to the completeness of its scan; it never says that every affected session has ended. Sessions end by timeout, not reset, and between the rule change and the pass existing sessions continue. */
+            reconciliation: {
+                /** @description The pass's counts as the agent reported them, in a fixed order: examined (tracked connections read and judged; every one is counted in exactly one of the others, so examined is their sum), retained (left as they are), skipped_system (carrying the management and system mark value), skipped_ambiguous (direction or peer not established, loopback and connections with no local endpoint on the target included), revoked (carrying the revoked mark value when the pass ended), revocations_failed (revoked-mark writes that failed, almost always because the connection had ended), deletions_attempted, deletions_succeeded and deletions_failed (deletions by connection id of revoked connections policy admits again, or of every revoked connection once the direction leaves enforced mode). Zero while the pass is pending or running. Read counts by name: a count the agent stops reporting is left out. */
+                counts: {
+                    name: string;
+                    value: number;
+                }[];
+                /** @description How long the pass ran, `finished_at` less `started_at`, in whole milliseconds; null until it has finished. */
+                duration_ms: number | null;
+                /**
+                 * Format: date-time
+                 * @description When the pass ended; null while it is pending or running.
+                 */
+                finished_at: string | null;
+                /** @description Why the pass is incomplete, in the agent's words; empty otherwise. */
+                reason: string;
+                /** @description The installed revision the pass judged connections against, or, while pending, the one it will judge against. A change of membership alone does not advance it, so two passes may name the same revision; `started_at` tells them apart. */
+                revision: number;
+                /**
+                 * Format: date-time
+                 * @description When the pass started; null while it is pending.
+                 */
+                started_at: string | null;
+                state: components["schemas"]["ReconciliationState"];
             } | null;
         };
         /** @description What rendering the hypothetical set would change, per workload. */
@@ -976,6 +1001,11 @@ export interface components {
             state: components["schemas"]["TokenState"];
             use_count: number;
         };
+        /**
+         * @description Where a direction's reconciliation pass over tracked connections stands, as the agent last reported it. pending — a restrictive change was applied on an enforced direction and its pass has not started; running — a pass is reviewing tracked connections; complete — the last pass reviewed every tracked connection it was handed; incomplete — the last pass ended before it had, and `reason` says why (the scan was cut short at its limit, a newer installed state superseded it and a pass against that one follows, or the connections could not be read); unknown — the report names no state this release knows.
+         * @enum {string}
+         */
+        ReconciliationState: "pending" | "running" | "complete" | "incomplete" | "unknown";
         /** @description A workload's persisted desired state read as configuration: its segments' rules with each set resolved to its members when read. `version` is the desired revision. */
         RenderedPolicy: {
             mode: components["schemas"]["Mode"];

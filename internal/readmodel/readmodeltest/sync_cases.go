@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/innerwall-dev/innerwall/internal/compiler"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
@@ -27,7 +29,33 @@ type SyncCase struct {
 	// WaitsFor are the sets the inbound direction waits for, in report
 	// order; Group is the address group one of them stands for.
 	WaitsFor []string
+	// Reconciliation is the inbound reconciliation pass's state name,
+	// empty when the agent has reported none.
+	Reconciliation string
 }
+
+// The reconciliation passes the cases report, as the agent sends them.
+var (
+	// PassComplete reviewed every tracked connection: examined is the sum
+	// of the others, as the agent counts them.
+	PassComplete = &innerwallv1.Reconciliation{
+		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_COMPLETE, Revision: 4,
+		Examined: 120, Retained: 101, SkippedAmbiguous: 4, Revoked: 12, RevocationsFailed: 1,
+		DeletionsAttempted: 2, DeletionsSucceeded: 2,
+	}
+	// PassScanIncomplete was cut short at its limit.
+	PassScanIncomplete = &innerwallv1.Reconciliation{
+		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE, Revision: 4,
+		Reason:   "the scan was cut short at its limit: 1000 of 1500 tracked connections judged",
+		Examined: 1000, Retained: 990, SkippedSystem: 2, SkippedAmbiguous: 1, Revoked: 7,
+	}
+	// PassFailed could not read the tracked connections at all: the agent
+	// reports it incomplete with its reason, and judged nothing.
+	PassFailed = &innerwallv1.Reconciliation{
+		State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_INCOMPLETE, Revision: 4,
+		Reason: "reading the tracked connections: netlink receive: operation not permitted",
+	}
+)
 
 // SyncCaseGroup is the address group a set in the waiting case stands
 // for.
@@ -39,7 +67,11 @@ var SyncCaseGroup = policy.AddressGroup{ID: uuid.MustParse("6f1c2c7e-3a51-4c58-9
 // selector's and one an address group's; degraded, not activated with a
 // reason; degraded with the effective state unknown; offline, with the
 // last report kept; and degraded by a contract version refusal before
-// anything was reported.
+// anything was reported. Five more are synced with a reconciliation pass
+// beside the effective state, which never changes the sync state
+// (ADR-0024 decision 16): pending, running, complete with its counts, cut
+// short at its scan limit, and failed to read the connections; the
+// synced case itself is the one with none reported.
 func SyncCases(now time.Time) []SyncCase {
 	rendered := now.Add(-10 * time.Minute)
 	reported := now.Add(-30 * time.Second)
@@ -96,7 +128,32 @@ func SyncCases(now time.Time) []SyncCase {
 	refused.LastAckedAt = nil
 	refused.Refusal = &registry.SyncRefusal{Kind: registry.RefusalContractVersion, At: failed, AgentContract: 0, ControlPlaneContract: 1}
 
+	started := now.Add(-50 * time.Second)
+	finished := started.Add(1250 * time.Millisecond)
+	pass := func(rc *innerwallv1.Reconciliation, ran bool) *readmodel.Reconciliation {
+		rc = proto.Clone(rc).(*innerwallv1.Reconciliation) //nolint:forcetypeassert // Clone returns its argument's type
+		if ran {
+			rc.StartedAt = timestamppb.New(started)
+		}
+		if ran && rc.GetState() != innerwallv1.ReconciliationState_RECONCILIATION_STATE_RUNNING {
+			rc.FinishedAt = timestamppb.New(finished)
+		}
+		return readmodel.ReconciliationOf(rc)
+	}
+	reconciled := func(host string, rc *readmodel.Reconciliation) readmodel.WorkloadRecord {
+		return record(host, innerwallv1.SyncState_SYNC_STATE_SYNCED, enforced, readmodel.DirectionSync{
+			Desired: desired(4, enforced), Effective: effective(4, enforced, readmodel.ActivationCommitted, "", 4), Reconciliation: rc,
+		})
+	}
+	pending := &innerwallv1.Reconciliation{State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_PENDING, Revision: 4}
+	running := &innerwallv1.Reconciliation{State: innerwallv1.ReconciliationState_RECONCILIATION_STATE_RUNNING, Revision: 4}
+
 	return []SyncCase{
+		{Name: "synced, pass pending", State: "synced", Activation: "committed", Reconciliation: "pending", Record: reconciled("web-pass-pending", pass(pending, false))},
+		{Name: "synced, pass running", State: "synced", Activation: "committed", Reconciliation: "running", Record: reconciled("web-pass-running", pass(running, true))},
+		{Name: "synced, pass complete", State: "synced", Activation: "committed", Reconciliation: "complete", Record: reconciled("web-pass-complete", pass(PassComplete, true))},
+		{Name: "synced, scan incomplete", State: "synced", Activation: "committed", Reconciliation: "incomplete", Record: reconciled("web-scan-incomplete", pass(PassScanIncomplete, true))},
+		{Name: "synced, pass failed", State: "synced", Activation: "committed", Reconciliation: "incomplete", Record: reconciled("web-pass-failed", pass(PassFailed, true))},
 		{Name: "synced", State: "synced", Activation: "committed", Record: record("web-synced", innerwallv1.SyncState_SYNC_STATE_SYNCED, enforced, readmodel.DirectionSync{
 			Desired: desired(4, enforced), Effective: effective(4, enforced, readmodel.ActivationCommitted, "", 4),
 		})},

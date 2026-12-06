@@ -26,10 +26,13 @@ export function inbound(
 		renderedAt?: string;
 		desiredMode?: Workload["mode"];
 		reported?: false;
+		reconciliation?: Inbound["reconciliation"];
 	} = {},
 ): Inbound {
-	const { renderedAt, desiredMode, reported, ...rest } = options;
+	const { renderedAt, desiredMode, reported, reconciliation, ...rest } =
+		options;
 	return {
+		reconciliation: reconciliation ?? null,
 		desired:
 			desired === 0
 				? null
@@ -172,4 +175,96 @@ export function token(
 		last_used_at: minutesAgo(3 * 24 * 60),
 		...overrides,
 	};
+}
+
+type Pass = NonNullable<Inbound["reconciliation"]>;
+
+// passCounts are a pass's counts in the order the surface sends them,
+// zero unless given.
+export function passCounts(given: Record<string, number> = {}): Pass["counts"] {
+	return [
+		"examined",
+		"retained",
+		"skipped_system",
+		"skipped_ambiguous",
+		"revoked",
+		"revocations_failed",
+		"deletions_attempted",
+		"deletions_succeeded",
+		"deletions_failed",
+	].map((name) => ({ name, value: given[name] ?? 0 }));
+}
+
+// passCases are the reconciliation passes the read model's shared cases
+// report (internal/readmodel/readmodeltest/sync_cases.go), against
+// revision 4, a finished pass having run 1250 ms ending 48 s ago (clear of
+// the second's edge, so a slow test still reads 48 s): pending,
+// running, complete with its counts, cut short at its scan limit, failed
+// to read the connections, and none reported.
+export function passCases(): { name: string; pass: Pass | null }[] {
+	const started = new Date(Date.now() - 50_000).toISOString();
+	const finished = new Date(Date.now() - 48_300).toISOString();
+	const ran = (p: Partial<Pass>): Pass => ({
+		state: "complete",
+		revision: 4,
+		started_at: started,
+		finished_at: finished,
+		duration_ms: 1250,
+		reason: "",
+		counts: passCounts(),
+		...p,
+	});
+	return [
+		{
+			name: "pending",
+			pass: ran({
+				state: "pending",
+				started_at: null,
+				finished_at: null,
+				duration_ms: null,
+			}),
+		},
+		{
+			name: "running",
+			pass: ran({ state: "running", finished_at: null, duration_ms: null }),
+		},
+		{
+			name: "complete",
+			pass: ran({
+				counts: passCounts({
+					examined: 120,
+					retained: 101,
+					skipped_ambiguous: 4,
+					revoked: 12,
+					revocations_failed: 1,
+					deletions_attempted: 2,
+					deletions_succeeded: 2,
+				}),
+			}),
+		},
+		{
+			name: "scan incomplete",
+			pass: ran({
+				state: "incomplete",
+				reason:
+					"the scan was cut short at its limit: 1000 of 1500 tracked connections judged",
+				counts: passCounts({
+					examined: 1000,
+					retained: 990,
+					skipped_system: 2,
+					skipped_ambiguous: 1,
+					revoked: 7,
+				}),
+			}),
+		},
+		{
+			name: "failed",
+			pass: ran({
+				state: "incomplete",
+				reason:
+					"reading the tracked connections: netlink receive: operation not permitted",
+			}),
+		},
+		{ name: "none reported", pass: null },
+	];
 }

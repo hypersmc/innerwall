@@ -298,12 +298,50 @@ type syncJSON struct {
 	Refusal *refusalJSON `json:"refusal"`
 }
 
-// directionSyncJSON is one direction of the sync object. Per-direction
-// facts the agent adds to its effective state later are fields beside
-// these two.
+// directionSyncJSON is one direction of the sync object: desired against
+// effective, and the reconciliation pass the agent reported with its
+// effective state, a field of its own that the sync state never reads.
 type directionSyncJSON struct {
-	Desired   *desiredDirectionJSON   `json:"desired"`
-	Effective *effectiveDirectionJSON `json:"effective"`
+	Desired        *desiredDirectionJSON   `json:"desired"`
+	Effective      *effectiveDirectionJSON `json:"effective"`
+	Reconciliation *reconciliationJSON     `json:"reconciliation"`
+}
+
+// reconciliationJSON is a direction's reconciliation pass (ADR-0024
+// decision 11), as the agent reported it.
+type reconciliationJSON struct {
+	State      string  `json:"state"`
+	Revision   uint64  `json:"revision"`
+	StartedAt  *string `json:"started_at"`
+	FinishedAt *string `json:"finished_at"`
+	// DurationMS is finished_at less started_at in whole milliseconds;
+	// null until the pass has finished.
+	DurationMS *int64                    `json:"duration_ms"`
+	Reason     string                    `json:"reason"`
+	Counts     []reconciliationCountJSON `json:"counts"`
+}
+
+type reconciliationCountJSON struct {
+	Name  string `json:"name"`
+	Value uint64 `json:"value"`
+}
+
+func reconciliation(r *readmodel.Reconciliation) *reconciliationJSON {
+	if r == nil {
+		return nil
+	}
+	out := &reconciliationJSON{
+		State: string(r.State), Revision: r.Revision, StartedAt: optionalTimestamp(r.StartedAt), FinishedAt: optionalTimestamp(r.FinishedAt),
+		Reason: r.Reason, Counts: make([]reconciliationCountJSON, 0, len(r.Counts)),
+	}
+	if d, ok := r.Duration(); ok {
+		ms := d.Milliseconds()
+		out.DurationMS = &ms
+	}
+	for _, c := range r.Counts {
+		out.Counts = append(out.Counts, reconciliationCountJSON{Name: c.Name, Value: c.Value})
+	}
+	return out
 }
 
 type desiredDirectionJSON struct {
@@ -411,6 +449,7 @@ func directionSync(d *readmodel.DirectionSync) directionSyncJSON {
 		}
 		out.Effective = ej
 	}
+	out.Reconciliation = reconciliation(d.Reconciliation)
 	return out
 }
 

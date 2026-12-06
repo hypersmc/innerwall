@@ -96,7 +96,7 @@ func (s *Store) ListWorkloadPage(ctx context.Context, q readmodel.WorkloadPageQu
 			return nil, err
 		}
 		rec := readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: r.LastRenewedAt, ListeningServices: children.services[r.ID], SyncRank: r.SyncRank, SeenKey: r.SeenKey,
-			Inbound: readmodel.DirectionSync{Desired: desiredDirection(r.DesiredRevision, r.DesiredMode, r.DesiredRenderedAt), Effective: effective[r.ID]}}
+			Inbound: effective[r.ID].inbound(desiredDirection(r.DesiredRevision, r.DesiredMode, r.DesiredRenderedAt))}
 		out = append(out, rec)
 	}
 	return out, nil
@@ -133,7 +133,7 @@ func (s *Store) GetWorkloadRecord(ctx context.Context, id identity.WorkloadID) (
 		return nil, err
 	}
 	rec := &readmodel.WorkloadRecord{Workload: *w, LastRenewedAt: row.Workload.LastRenewedAt, ListeningServices: children.services[row.Workload.ID],
-		Inbound: readmodel.DirectionSync{Desired: desiredDirection(row.DesiredRevision, row.DesiredMode, row.DesiredRenderedAt), Effective: effective[row.Workload.ID]}}
+		Inbound: effective[row.Workload.ID].inbound(desiredDirection(row.DesiredRevision, row.DesiredMode, row.DesiredRenderedAt))}
 	return rec, nil
 }
 
