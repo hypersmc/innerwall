@@ -6,6 +6,7 @@ import {
 	hoursFromNow,
 	inbound,
 	minutesAgo,
+	passCases,
 	waitingSet,
 	workload,
 } from "@/test/fixtures";
@@ -617,6 +618,71 @@ describe("workload detail", () => {
 		expect(waits).toHaveTextContent(
 			"address group officeset 0b7d6e5f4a3b · needs generation 4, holds 0",
 		);
+	});
+
+	it("shows the reconciliation pass beside the activation, in the command line's words, and stays synced", async () => {
+		// The lines are the ones `innerwall workload status` prints for the
+		// same cases (TestWorkloadStatusSpeaksTheReadModelsWords).
+		const want: Record<string, string[]> = {
+			pending: [
+				"pendingagainst revision 4",
+				"Connections already open continue until the pass runs.",
+			],
+			running: ["runningagainst revision 4 · started 50s ago"],
+			complete: [
+				"completeagainst revision 4 · finished 48s ago · took 1.2 s",
+				"examined 120, retained 101, skipped system 0, skipped ambiguous 4, revoked 12, revocations failed 1, deletions attempted 2, deletions succeeded 2, deletions failed 0",
+				"Best effort: matching connections were targeted, not confirmed ended.",
+			],
+			"scan incomplete": [
+				"incompleteagainst revision 4 · finished 48s ago · took 1.2 s",
+				"the scan was cut short at its limit: 1000 of 1500 tracked connections judged",
+				"examined 1000, retained 990, skipped system 2",
+			],
+			failed: [
+				"reading the tracked connections: netlink receive: operation not permitted",
+				"examined 0, retained 0",
+			],
+			"none reported": ["none reported"],
+		};
+		for (const c of passCases()) {
+			const synced = {
+				...db,
+				mode: "enforced" as const,
+				sync: {
+					...db.sync,
+					state: "synced" as const,
+					error: "",
+					last_apply_failed_at: null,
+					inbound: inbound(4, 4, {
+						mode: "enforced",
+						desiredMode: "enforced",
+						reconciliation: c.pass,
+					}),
+				},
+			};
+			surface({ workload: () => synced });
+			const { unmount } = renderApp(`/workloads/${db.id}`);
+			expect(await screen.findByTestId("status-card")).toHaveTextContent(
+				/^PolicySynced — revision 4 committed/,
+			);
+			expect(screen.getByTestId("activation")).toHaveTextContent(/^committed$/);
+			const row = screen.getByTestId("reconciliation");
+			for (const line of want[c.name]) {
+				expect(row, c.name).toHaveTextContent(line);
+			}
+			// Nothing on the pass promises that sessions ended, and no
+			// state chip or alert card is raised for it.
+			expect(row.textContent).not.toMatch(
+				/sessions (were |have )?ended|closed|terminated/,
+			);
+			expect(screen.queryAllByTestId(/^alert-/), c.name).toHaveLength(0);
+			const marked = row.querySelector(".text-status-warn-fg");
+			expect(marked !== null, c.name).toBe(
+				c.name === "scan incomplete" || c.name === "failed",
+			);
+			unmount();
+		}
 	});
 
 	it("says each alarm once: the status line only without an alert card, the credential plain beside its card", async () => {

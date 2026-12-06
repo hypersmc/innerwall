@@ -134,3 +134,51 @@ export function stateDetail(w: Workload): string {
 		return `${revision(d.revision)} sent, not yet reported`;
 	return `${revision(e.revision)} committed`;
 }
+
+// The reconciliation pass over tracked connections that follows a
+// restrictive change on an enforced direction (ADR-0024 decision 11), as
+// the agent reported it with its effective state. It is a field of its
+// own: nothing here reads it into the sync state, and a workload is synced
+// while its pass is pending (decision 16). The words are the command
+// line's (printReconciliation in cmd/innerwall/workload_status.go).
+export type Reconciliation = NonNullable<DirectionSync["reconciliation"]>;
+export type ReconciliationState = Reconciliation["state"];
+export type ReconciliationCount = Reconciliation["counts"][number];
+
+// reconciliationLabel is a pass's state as the console words it: the
+// surface's name.
+export const reconciliationLabel: Record<ReconciliationState, string> = {
+	pending: "pending",
+	running: "running",
+	complete: "complete",
+	incomplete: "incomplete",
+	unknown: "unknown",
+};
+
+export function reconciliation(w: Workload): Reconciliation | null {
+	return w.sync.inbound.reconciliation;
+}
+
+// countLabel is a count's name with its underscores read as spaces.
+export function countLabel(name: string): string {
+	return name.replaceAll("_", " ");
+}
+
+// countsText lists a pass's counts in the order the surface sends them,
+// each the agent's number.
+export function countsText(counts: ReconciliationCount[]): string {
+	return counts.map((c) => `${countLabel(c.name)} ${c.value}`).join(", ");
+}
+
+// durationText is a pass's duration: whole milliseconds under a second,
+// seconds with tenths, truncated, from there.
+export function durationText(ms: number): string {
+	if (ms < 1000) return `${ms} ms`;
+	return `${Math.floor(ms / 1000)}.${Math.floor((ms % 1000) / 100)} s`;
+}
+
+// reconciliationText is a pass's state with the revision it ran, or will
+// run, against.
+export function reconciliationText(r: Reconciliation): string {
+	return `${reconciliationLabel[r.state]} against ${revision(r.revision)}`;
+}

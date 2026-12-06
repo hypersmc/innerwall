@@ -249,13 +249,32 @@ func (s *Store) GetEffectiveState(ctx context.Context, id identity.WorkloadID, t
 // (ADR-0024 decision 1).
 const hostTarget = "host"
 
+// inboundReport is what one workload's agent last reported of its inbound
+// direction, as the read model describes it: the effective state, and the
+// reconciliation pass reported with it (nil when it carried none).
+type inboundReport struct {
+	effective      *readmodel.EffectiveDirection
+	reconciliation *readmodel.Reconciliation
+}
+
+// inbound is the read model's direction for a workload: desired beside
+// what its agent reported, nothing reported when r is nil.
+func (r *inboundReport) inbound(desired *readmodel.DesiredDirection) readmodel.DirectionSync {
+	d := readmodel.DirectionSync{Desired: desired}
+	if r != nil {
+		d.Effective, d.Reconciliation = r.effective, r.reconciliation
+	}
+	return d
+}
+
 // inboundEffective returns the inbound direction of the effective state
-// each of ids last reported for its host target, as the read model
-// describes it, by workload; a workload that has reported none is absent.
-// Each set behind its floor carries what the set stands for while it is
-// still persisted, read once for the whole page.
-func (s *Store) inboundEffective(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*readmodel.EffectiveDirection, error) {
-	out := make(map[uuid.UUID]*readmodel.EffectiveDirection, len(ids))
+// each of ids last reported for its host target, with its reconciliation
+// pass, as the read model describes them, by workload; a workload that
+// has reported none is absent. Each set behind its floor carries what the
+// set stands for while it is still persisted, read once for the whole
+// page.
+func (s *Store) inboundEffective(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*inboundReport, error) {
+	out := make(map[uuid.UUID]*inboundReport, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -280,7 +299,15 @@ func (s *Store) inboundEffective(ctx context.Context, ids []uuid.UUID) (map[uuid
 			e.SetsBehindFloor = append(e.SetsBehindFloor, readmodel.SetBehindFloor{SetID: b.SetID, Floor: b.Floor, HeldGeneration: b.Held})
 			setIDs = append(setIDs, b.SetID)
 		}
-		out[r.WorkloadID] = e
+		rep := &inboundReport{effective: e}
+		if r.InboundReconciliation != nil {
+			var rc reconciliationJSON
+			if err := json.Unmarshal(r.InboundReconciliation, &rc); err != nil {
+				return nil, fmt.Errorf("store: decoding reconciliation of %s: %w", r.WorkloadID, err)
+			}
+			rep.reconciliation = readmodel.ReconciliationOf(rc.proto())
+		}
+		out[r.WorkloadID] = rep
 	}
 	if len(setIDs) == 0 {
 		return out, nil
@@ -303,7 +330,8 @@ func (s *Store) inboundEffective(ctx context.Context, ids []uuid.UUID) (map[uuid
 		p := readmodel.SetPeersOf(ident, nil)
 		peers[r.ID] = &p
 	}
-	for _, e := range out {
+	for _, rep := range out {
+		e := rep.effective
 		for i := range e.SetsBehindFloor {
 			e.SetsBehindFloor[i].Peers = peers[e.SetsBehindFloor[i].SetID]
 		}

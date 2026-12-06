@@ -587,7 +587,8 @@ func webSetID() string {
 // activation words are the read model's names (the command line prints
 // the same, TestWorkloadStatusSpeaksTheReadModelsWords), the desired
 // revision stands beside the effective one, a waiting direction names its
-// sets with what they hold, and the per-workload version is gone.
+// sets with what they hold, the reconciliation pass stands beside both
+// without changing the state, and the per-workload version is gone.
 func TestWorkloadSyncStates(t *testing.T) {
 	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
 	st, cases := readmodeltest.SyncCaseStore(now)
@@ -646,10 +647,59 @@ func TestWorkloadSyncStates(t *testing.T) {
 				if c.Name == "contract version refused" && (field(w, "sync.refusal.kind") != readmodel.RefusalContractVersion || field(w, "sync.refusal.agent_contract_version") != float64(0) || field(w, "sync.refusal.control_plane_contract_version") != float64(1)) {
 					t.Fatalf("refusal = %v", field(w, "sync.refusal"))
 				}
+				checkReconciliation(t, c, w)
 				if c.Name == "offline" && field(w, "sync.inbound.effective.reported_at") != "2026-09-13T11:59:30Z" {
 					t.Fatalf("offline effective = %v", field(w, "sync.inbound.effective"))
 				}
 			}
 		})
+	}
+}
+
+// checkReconciliation holds a workload's encoded reconciliation pass to
+// the case: null when none is reported; otherwise the read model's state
+// name, the revision, the instants and the duration, the agent's reason,
+// and every count under the read model's name in its order, with the
+// agent's number.
+func checkReconciliation(t *testing.T, c readmodeltest.SyncCase, w map[string]any) {
+	t.Helper()
+	inbound := field(w, "sync.inbound").(map[string]any)
+	if c.Reconciliation == "" {
+		if !hasNull(inbound, "reconciliation") {
+			t.Fatalf("reconciliation = %v, want null", inbound["reconciliation"])
+		}
+		return
+	}
+	rc := inbound["reconciliation"].(map[string]any)
+	want := c.Record.Inbound.Reconciliation
+	if rc["state"] != c.Reconciliation || rc["state"] != string(want.State) || rc["revision"] != float64(4) || rc["reason"] != want.Reason {
+		t.Fatalf("reconciliation = %v", rc)
+	}
+	switch c.Name {
+	case "synced, pass pending":
+		if !hasNull(rc, "started_at") || !hasNull(rc, "finished_at") || !hasNull(rc, "duration_ms") {
+			t.Fatalf("pending = %v", rc)
+		}
+	case "synced, pass running":
+		if rc["started_at"] != "2026-09-13T11:59:10Z" || !hasNull(rc, "finished_at") || !hasNull(rc, "duration_ms") {
+			t.Fatalf("running = %v", rc)
+		}
+	default:
+		if rc["started_at"] != "2026-09-13T11:59:10Z" || rc["finished_at"] == nil || rc["duration_ms"] != float64(1250) {
+			t.Fatalf("finished = %v", rc)
+		}
+	}
+	counts := rc["counts"].([]any)
+	names := readmodel.ReconciliationCountNames()
+	if len(counts) != len(names) {
+		t.Fatalf("counts = %v, names %v", counts, names)
+	}
+	for i, name := range names {
+		if field(counts[i], "name") != name || field(counts[i], "value") != float64(want.Counts[i].Value) {
+			t.Fatalf("count %d = %v, want %s %d", i, counts[i], name, want.Counts[i].Value)
+		}
+	}
+	if c.Name == "synced, pass complete" && (field(counts[0], "value") != float64(120) || field(counts[5], "name") != "revocations_failed" || field(counts[5], "value") != float64(1)) {
+		t.Fatalf("complete counts = %v", counts)
 	}
 }

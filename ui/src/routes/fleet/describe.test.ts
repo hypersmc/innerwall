@@ -4,6 +4,7 @@ import {
 	hoursFromNow,
 	inbound,
 	minutesAgo,
+	passCases,
 	waitingSet,
 	workload,
 } from "@/test/fixtures";
@@ -30,6 +31,23 @@ describe("sync note", () => {
 		});
 		expect(syncNote(w)).toBe("revision 3 sent, not yet reported");
 		expect(syncNote(workload({ sync: { inbound: inbound(3, 3) } }))).toBe("");
+	});
+
+	it("reads nothing from the reconciliation pass: a synced workload stays synced and quiet", () => {
+		// The fleet keeps its four sync states (ADR-0024 decision 16); a
+		// pass pending, incomplete or failed adds no note, no state and no
+		// attention.
+		for (const c of passCases()) {
+			const w = workload({
+				sync: {
+					state: "synced",
+					inbound: inbound(4, 4, { reconciliation: c.pass }),
+				},
+			});
+			expect(w.sync.state, c.name).toBe("synced");
+			expect(syncNote(w), c.name).toBe("");
+			expect(stateDetail(w), c.name).toBe("revision 4 committed");
+		}
 	});
 
 	it("names the sets a pending direction waits for", () => {

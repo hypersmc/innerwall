@@ -8,7 +8,11 @@ import { SeverityNote, StatusGlyph, tone } from "@/components/StatusGlyph";
 import { Button } from "@/components/ui/button";
 import {
 	activationLabel,
+	countsText,
+	durationText,
 	missingSegments,
+	type Reconciliation as Pass,
+	reconciliationLabel,
 	revision,
 	setPeersText,
 	shortId,
@@ -394,9 +398,10 @@ function headline(w: Workload): string {
 // Direction is the inbound direction's rows: the desired state against
 // the effective state the agent last reported, its activation with the
 // reason, the desired revision the agent holds when it is not the one
-// enforced, and each set the direction waits for, named by what it holds
-// with the generation it needs and the one held. Only the inbound
-// direction has rules in this release.
+// enforced, each set the direction waits for, named by what it holds
+// with the generation it needs and the one held, and the reconciliation
+// pass reported with the effective state. Only the inbound direction has
+// rules in this release.
 function Direction({ w }: { w: Workload }) {
 	const d = w.sync.inbound.desired;
 	const e = w.sync.inbound.effective;
@@ -481,6 +486,80 @@ function Direction({ w }: { w: Workload }) {
 							))}
 						</ul>
 					</dd>
+				</>
+			) : null}
+			{e ? (
+				<>
+					<dt className={field}>reconciliation</dt>
+					<dd className={value} data-testid="reconciliation">
+						<ReconciliationValue r={w.sync.inbound.reconciliation} />
+					</dd>
+				</>
+			) : null}
+		</>
+	);
+}
+
+// ReconciliationValue is the reconciliation pass over tracked connections
+// that follows a restrictive change on an enforced direction, in the
+// command line's words: its state against the revision it judged, when it
+// ran and for how long, the agent's reason when it is incomplete, and its
+// counts. It is reported apart from activation and never changes the
+// sync state, so it carries no alarm; an incomplete pass is marked, not
+// raised. The pass is best effort, and the wording says so: it targets
+// matching connections and never claims that sessions ended.
+function ReconciliationValue({ r }: { r: Pass | null }) {
+	if (r === null) {
+		return <span className="text-tertiary">none reported</span>;
+	}
+	const marked = r.state === "incomplete" || r.state === "unknown";
+	return (
+		<>
+			<span className={marked ? "text-status-warn-fg" : undefined}>
+				{reconciliationLabel[r.state]}
+			</span>
+			<div className={note}>
+				against {revision(r.revision)}
+				{r.finished_at ? (
+					<>
+						{" "}
+						· finished{" "}
+						<time dateTime={r.finished_at}>{ago(r.finished_at)}</time>
+						{r.duration_ms !== null
+							? ` · took ${durationText(r.duration_ms)}`
+							: null}
+					</>
+				) : r.started_at ? (
+					<>
+						{" "}
+						· started <time dateTime={r.started_at}>{ago(r.started_at)}</time>
+					</>
+				) : null}
+			</div>
+			{r.reason ? <div className={note}>{r.reason}</div> : null}
+			{r.state === "pending" ? (
+				<div className={note}>
+					Connections already open continue until the pass runs.
+				</div>
+			) : null}
+			{r.finished_at && (r.state === "complete" || r.state === "incomplete") ? (
+				<>
+					<div className={note} data-testid="reconciliation-counts">
+						{/* countsText's words, each count and its comma kept on one line */}
+						{r.counts.map((c, i) => (
+							<span key={c.name}>
+								<span className="whitespace-nowrap">
+									{countsText([c])}
+									{i < r.counts.length - 1 ? "," : null}
+								</span>
+								{i < r.counts.length - 1 ? " " : null}
+							</span>
+						))}
+					</div>
+					<div className={note}>
+						Best effort: matching connections were targeted, not confirmed
+						ended.
+					</div>
 				</>
 			) : null}
 		</>

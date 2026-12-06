@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"os"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/api"
 	"github.com/innerwall-dev/innerwall/internal/flowstore"
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
+	"github.com/innerwall-dev/innerwall/internal/readmodel/readmodeltest"
 	"github.com/innerwall-dev/innerwall/internal/registry"
 )
 
@@ -320,5 +322,81 @@ func TestWorkloadReadShowsSyncRefusal(t *testing.T) {
 	_, db = s.get(t, "/api/v1/workloads/"+s.fx.db.String())
 	if !hasNull(db["sync"].(map[string]any), "refusal") {
 		t.Fatalf("db-1 sync = %v", db["sync"])
+	}
+}
+
+// TestContractReconciliation checks the reconciliation pass against the
+// contract: the state enumeration is the read model's, and the keys the
+// contract requires of the object and of each count are the ones encoded.
+func TestContractReconciliation(t *testing.T) {
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				ReconciliationState struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"ReconciliationState"`
+				DirectionSync struct {
+					Required   []string `yaml:"required"`
+					Properties struct {
+						Reconciliation struct {
+							Required   []string `yaml:"required"`
+							Properties struct {
+								Counts struct {
+									Items struct {
+										Required []string `yaml:"required"`
+									} `yaml:"items"`
+								} `yaml:"counts"`
+							} `yaml:"properties"`
+						} `yaml:"reconciliation"`
+					} `yaml:"properties"`
+				} `yaml:"DirectionSync"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	raw, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	states := make([]string, 0, len(readmodel.ReconciliationStates))
+	for _, s := range readmodel.ReconciliationStates {
+		states = append(states, string(s))
+	}
+	if got := doc.Components.Schemas.ReconciliationState.Enum; strings.Join(got, "|") != strings.Join(states, "|") {
+		t.Fatalf("ReconciliationState enum = %v, code = %v", got, states)
+	}
+
+	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
+	st, cases := readmodeltest.SyncCaseStore(now)
+	reader := &readmodel.Reader{Store: st, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
+	s := newSurface(t, api.Deps{Reads: reader})
+	s.setPassword(t, "Ada")
+	token, _, err := s.operators.MintToken(context.Background(), "reads", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := &readSurface{surface: s, bearer: map[string]string{"Authorization": "Bearer " + token}}
+	var complete readmodeltest.SyncCase
+	for _, c := range cases {
+		if c.Name == "synced, pass complete" {
+			complete = c
+		}
+	}
+	_, body := rs.get(t, "/api/v1/workloads/"+complete.Record.ID.String())
+	inbound := field(body, "sync.inbound").(map[string]any)
+	rc := inbound["reconciliation"].(map[string]any)
+	ds := doc.Components.Schemas.DirectionSync
+	for what, pair := range map[string][2][]string{
+		"DirectionSync":                      {ds.Required, keys(inbound)},
+		"DirectionSync.reconciliation":       {ds.Properties.Reconciliation.Required, keys(rc)},
+		"DirectionSync.reconciliation.count": {ds.Properties.Reconciliation.Properties.Counts.Items.Required, keys(rc["counts"].([]any)[0].(map[string]any))},
+	} {
+		documented := append([]string(nil), pair[0]...)
+		sort.Strings(documented)
+		if strings.Join(documented, "|") != strings.Join(pair[1], "|") {
+			t.Errorf("%s required = %v, encoded = %v", what, documented, pair[1])
+		}
 	}
 }

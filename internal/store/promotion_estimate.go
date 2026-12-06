@@ -30,3 +30,10 @@ func (s *Store) promotionEstimates(ctx context.Context, ids []uuid.UUID) (map[uu
 	}
 	return out, nil
 }
+
+// withEstimate is d with the promotion estimate its workload's agent last
+// reported, nil when it reported none.
+func withEstimate(d readmodel.DirectionSync, e *readmodel.PromotionEstimate) readmodel.DirectionSync {
+	d.PromotionEstimate = e
+	return d
+}

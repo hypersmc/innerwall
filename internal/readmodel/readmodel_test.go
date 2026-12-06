@@ -470,7 +470,39 @@ func TestSyncStatesFromEffectiveState(t *testing.T) {
 			if strings.Join(waits, ",") != strings.Join(c.WaitsFor, ",") {
 				t.Fatalf("waits for %v, want %v", waits, c.WaitsFor)
 			}
+			rc := w.Sync.Inbound.Reconciliation
+			if c.Reconciliation == "" {
+				if rc != nil {
+					t.Fatalf("reconciliation = %+v, want none reported", rc)
+				}
+			} else if rc == nil || string(rc.State) != c.Reconciliation || rc.Revision != 4 || len(rc.Counts) != len(readmodel.ReconciliationCountNames()) {
+				t.Fatalf("reconciliation = %+v, want %s against revision 4 with every count", rc, c.Reconciliation)
+			}
 			switch c.Name {
+			case "synced, pass pending":
+				if rc.StartedAt != nil || rc.FinishedAt != nil {
+					t.Fatalf("a pending pass ran: %+v", rc)
+				}
+			case "synced, pass complete":
+				if d, ok := rc.Duration(); !ok || d != 1250*time.Millisecond || rc.Reason != "" {
+					t.Fatalf("complete pass = %+v, duration %v", rc, d)
+				}
+				for i, name := range readmodel.ReconciliationCountNames() {
+					if rc.Counts[i].Name != name {
+						t.Fatalf("count %d = %s, want %s", i, rc.Counts[i].Name, name)
+					}
+				}
+				want := map[string]uint64{"examined": 120, "retained": 101, "skipped_system": 0, "skipped_ambiguous": 4, "revoked": 12,
+					"revocations_failed": 1, "deletions_attempted": 2, "deletions_succeeded": 2, "deletions_failed": 0}
+				for _, n := range rc.Counts {
+					if v, ok := want[n.Name]; ok && n.Value != v {
+						t.Fatalf("count %s = %d, want %d as the agent reported it", n.Name, n.Value, v)
+					}
+				}
+			case "synced, scan incomplete", "synced, pass failed":
+				if rc.Reason == "" || rc.FinishedAt == nil {
+					t.Fatalf("incomplete pass = %+v", rc)
+				}
 			case "degraded, not activated", "degraded, unknown":
 				if w.Sync.Error == "" || w.Sync.Error != e.Reason {
 					t.Fatalf("error %q, reason %q", w.Sync.Error, e.Reason)
@@ -486,6 +518,15 @@ func TestSyncStatesFromEffectiveState(t *testing.T) {
 			}
 		})
 	}
+	// Reading the pass writes nothing back into the record read.
+	w, err := r.GetWorkload(ctx, cases[2].Record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Sync.Inbound.Reconciliation.Counts[0].Value = 9999
+	if got := cases[2].Record.Inbound.Reconciliation.Counts[0].Value; got != 120 {
+		t.Fatalf("the read shares the store's counts: %d", got)
+	}
 	// Naming the address group writes nothing back into the record read.
 	for i := range st.Workloads {
 		if e := st.Workloads[i].Inbound.Effective; e != nil {
@@ -495,5 +536,46 @@ func TestSyncStatesFromEffectiveState(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestReconciliationAddsNoFleetState: the fleet keeps its four sync
+// states (ADR-0024 decision 16). Every case with a reconciliation pass is
+// synced, listed under the synced filter and counted synced, whatever its
+// pass says; nothing filters or ranks by the pass.
+func TestReconciliationAddsNoFleetState(t *testing.T) {
+	ctx := context.Background()
+	st, cases := readmodeltest.SyncCaseStore(now)
+	r := &readmodel.Reader{Store: st, Flows: &readmodeltest.MemFlows{}, Now: func() time.Time { return now }}
+	page, err := r.ListWorkloads(ctx, readmodel.WorkloadsRequest{SyncState: innerwallv1.SyncState_SYNC_STATE_SYNCED, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[identity.WorkloadID]bool{}
+	for _, w := range page.Workloads {
+		listed[w.ID] = true
+	}
+	passes := 0
+	for _, c := range cases {
+		if c.Reconciliation == "" {
+			continue
+		}
+		passes++
+		if c.State != "synced" || !listed[c.Record.ID] {
+			t.Errorf("%s: state %s, listed synced %v", c.Name, c.State, listed[c.Record.ID])
+		}
+	}
+	if passes != 5 {
+		t.Fatalf("%d cases report a pass, want 5", passes)
+	}
+	if len(page.Workloads) != passes+1 {
+		t.Fatalf("synced filter lists %d, want the %d with a pass and the one without", len(page.Workloads), passes)
+	}
+	counts, err := r.CountWorkloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.BySync[innerwallv1.SyncState_SYNC_STATE_SYNCED] != int64(passes+1) || len(counts.BySync) > 4 {
+		t.Fatalf("counts = %+v", counts.BySync)
 	}
 }

@@ -35,6 +35,19 @@ Beside the state, each direction reports its **desired** revision and mode again
 
 A set's members change without any revision changing: each change advances the set's generation, and a desired revision names, for each set it references, the lowest generation it needs (its floor). A direction **waiting for a set** is pending and names each such set by what it holds (the workloads a selector matches, an address group, or prefixes) with the generation it needs and the one the agent holds; on the workload page this is the **waiting for** row of the Policy card, and in `workload status` a `waiting for set` line.
 
+**Reconciliation.** After a restrictive change on an enforced direction, the agent's reconciliation pass reviews the connections already open ([connections already open](../guides/promotion-and-enforcement.md#connections-already-open)). Each direction reports the pass apart from its activation: activation says the rules are applied, the pass what was done with the connections already open. On the workload page it is the **reconciliation** row of the Policy card, in `workload status` the `reconciliation` line, and in the API `sync.inbound.reconciliation`, all in the same words.
+
+| Reconciliation | API value | Meaning |
+|---|---|---|
+| none reported | `null` | The agent has run no pass and has none pending since it started. |
+| pending | `pending` | A restrictive change was applied and its pass has not started. Connections already open continue until it runs. |
+| running | `running` | A pass is reviewing the tracked connections. |
+| complete | `complete` | The last pass reviewed every tracked connection it was handed; its counts are shown. |
+| incomplete | `incomplete` | The last pass ended before it had, and says why: the scan was cut short at its limit, a newer installed state superseded it (a pass for that one follows), or the connections could not be read. Its counts cover what it reviewed. |
+| unknown | `unknown` | The report names no state this version knows. |
+
+The counts are the agent's, by name: examined, retained, skipped system, skipped ambiguous, revoked, revocations failed, deletions attempted, deletions succeeded, deletions failed. Every connection examined is counted in exactly one of the others. The pass is best effort: a complete one says that matching connections were targeted, not that the affected sessions have ended. It never changes the sync state: a workload whose rules are applied is **Synced** while its pass is pending, and an incomplete pass is marked in its row but raises no state chip, no alert card and no fleet note.
+
 There is no per-workload policy version any more: the API's `applied_version` and `latest_version` are gone, and the console's Workloads table shows each workload's **Effective** revision (with the desired one beside it, `r4 → r5`, while the two differ) where it showed an applied version.
 
 ![The Workloads table: each workload's labels, mode, sync state with its note, revision, credential, and agent version](../img/console/13-fleet-workloads-dark.png "The Workloads table, in attention order.")

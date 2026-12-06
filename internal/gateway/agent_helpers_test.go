@@ -2,6 +2,8 @@ package gateway_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -109,7 +111,11 @@ func (a *testAgent) connectAt(v uint32, f *innerwallv1.HostFacts) {
 	}(a.msgs, a.errs)
 	if err := stream.Send(&innerwallv1.SyncRequest{Msg: &innerwallv1.SyncRequest_Hello{Hello: &innerwallv1.Hello{
 		Agent: &innerwallv1.AgentInfo{Version: "test"}, Facts: f, ContractVersion: v,
-	}}}); err != nil {
+	}}}); err != nil && !errors.Is(err, io.EOF) {
+		// A stream the control plane refuses at its open (a retired
+		// workload's) may have ended before the Hello is sent: the send
+		// then reports io.EOF, and the refusal's status is what the
+		// reader receives.
 		a.t.Fatal(err)
 	}
 }
