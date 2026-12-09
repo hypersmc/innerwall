@@ -56,6 +56,9 @@ services:
       # Postgres connection string for the control plane.
       INNERWALL_DATABASE_URL: postgres://innerwall:innerwall@postgres:5432/innerwall?sslmode=disable
       INNERWALL_CA_DIR: /var/lib/innerwall/ca
+      # Optional OIDC provider discovery. Does not enable external sign-in.
+      INNERWALL_OIDC_ISSUER: ${INNERWALL_OIDC_ISSUER:-}
+      INNERWALL_OIDC_CLIENT_ID: ${INNERWALL_OIDC_CLIENT_ID:-}
       # The host:port agents reach the agent gateway at, as the console's
       # enroll command prints it. The gateway is published on the host's
       # port 8443 below, and the control plane's certificate names
