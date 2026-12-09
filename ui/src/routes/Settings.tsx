@@ -1,63 +1,156 @@
 import { type ReactNode, useId } from "react";
+import { Navigate, NavLink, useParams } from "react-router";
 import { useMe } from "@/auth/SessionProvider";
+import { OperatorTokens } from "@/routes/settings/OperatorTokens";
+import { settingsGroups, settingsLabel, settingsPath } from "@/routes/settings/sections";
 import { type Theme, useTheme } from "@/theme/ThemeProvider";
 
-// Settings exposes existing console preferences and operator information.
-// Authentication remains the single-operator model of ADR-0021.
-export function Settings() {
-	const me = useMe();
-	const { theme, setTheme } = useTheme();
-	const themeId = useId();
+const descriptions: Record<string, string> = {
+	general: "Installation and operator information.",
+	appearance: "Preferences stored in this browser.",
+	authentication: "Sign-in methods and current authentication capabilities.",
+	users: "Operator accounts and access permissions.",
+	"api-tokens": "Manage credentials for API automation.",
+	certificates: "Control-plane and agent certificate configuration.",
+	retention: "Retention of collected data.",
+	notifications: "Operational alerts and external integrations.",
+	audit: "Review administrative activity.",
+	system: "Control-plane identity and version information.",
+};
 
+const unavailable: Record<string, string> = {
+	users: "This version has a single operator and no role-based permissions. Multi-user management needs backend support.",
+	certificates: "Certificate management is not exposed by this console. Configure certificates on the control-plane host.",
+	retention: "Retention settings are not editable in this console.",
+	notifications: "Notification configuration has not been implemented in this console.",
+	audit: "An administrative audit-log browser has not been implemented in this console.",
+};
+
+export function Settings() {
+	const { section = "general" } = useParams();
+	const title = settingsLabel(section);
+	if (!title) return <Navigate to="/settings" replace />;
 	return (
-		<div className="mx-auto w-full max-w-[880px] space-y-6 px-4 py-5 sm:px-8">
+		<div className="flex min-h-full flex-1 flex-col gap-5 px-4 py-5 sm:px-8">
 			<div className="space-y-1">
 				<h1 className="type-page-title text-primary">Settings</h1>
-				<p className="text-secondary">
-					Manage this browser's console preferences and view operator details.
-				</p>
+				<p className="text-secondary">Administration and console preferences.</p>
 			</div>
-			<Section title="Appearance" description="Preferences for this browser.">
-				<Row label={<label htmlFor={themeId}>Theme</label>}>
-					<select
-						id={themeId}
-						value={theme}
-						onChange={(event) => setTheme(event.target.value as Theme)}
-						className="h-control min-w-[112px] rounded-control border border-strong bg-control-raised px-2 text-primary focus-visible:focus-ring"
-					>
-						<option value="light">Light</option>
-						<option value="dark">Dark</option>
-					</select>
-				</Row>
-			</Section>
-			<Section
-				title="Operator"
-				description="Identity returned by the control plane."
-			>
-				<Row label="Display name">{me.display_name ?? "Operator"}</Row>
+			<div className="flex flex-col items-start gap-6 lg:flex-row">
+				<nav aria-label="Settings sections" className="w-full shrink-0 space-y-4 rounded-panel border border-overlay bg-card p-3 lg:w-[224px]">
+					{settingsGroups.map((group) => (
+						<div key={group.label} className="space-y-1">
+							<h2 className="px-2 type-meta-label text-tertiary">{group.label}</h2>
+							<div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
+								{group.items.map((item) => (
+									<NavLink
+										key={item.id}
+										to={settingsPath(item.id)}
+										end
+										className={() => `rounded-control px-2 py-1.5 type-dense hover:bg-wash-hover focus-visible:focus-ring ${section === item.id ? "bg-wash-selected text-primary" : "text-secondary"}`}
+									>
+										{item.label}
+									</NavLink>
+								))}
+							</div>
+						</div>
+					))}
+				</nav>
+				<div className="w-full min-w-0 max-w-[1280px] flex-1 space-y-4">
+					<header className="space-y-1">
+						<h2 className="type-page-title text-primary">{title}</h2>
+						<p className="text-secondary">{descriptions[section]}</p>
+					</header>
+					<SettingsContent key={section} section={section} />
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function SettingsContent({ section }: { section: string }) {
+	switch (section) {
+		case "general":
+			return <General />;
+		case "appearance":
+			return <Appearance />;
+		case "authentication":
+			return <Authentication />;
+		case "api-tokens":
+			return <OperatorTokens />;
+		case "system":
+			return <SystemInformation />;
+		default:
+			return (
+				<Section title="Not available in the console" description="No changes can be made from this section yet.">
+					<p className="px-4 py-4 text-secondary">{unavailable[section]}</p>
+				</Section>
+			);
+	}
+}
+
+function General() {
+	const me = useMe();
+	return (
+		<>
+			<Section title="Installation" description="Information returned by the control plane.">
 				<Row label="Site">{me.site || "Not specified"}</Row>
 				<Row label="Control plane version">
 					<span className="type-mono-sm">{me.version || "Not reported"}</span>
 				</Row>
 			</Section>
-			<Section
-				title="Authentication"
-				description="Current authentication capabilities."
-			>
-				<Row label="Sign-in method">Local operator password</Row>
+			<Section title="Operator" description="The current authenticated operator.">
+				<Row label="Display name">{me.display_name ?? "Operator"}</Row>
 				<Row label="Authorization">Single operator</Row>
-				<Row label="Delegated sign-on (SSO)">Not supported</Row>
-				<div className="space-y-2 px-4 py-3 text-secondary">
-					<p>
-						To change the operator password, run this command on the
-						control-plane host with the required database access:
-					</p>
-					<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm text-primary">
-						innerwall operator set-password
-					</code>
-				</div>
 			</Section>
-		</div>
+		</>
+	);
+}
+
+function Appearance() {
+	const { theme, setTheme } = useTheme();
+	const themeId = useId();
+	return (
+		<Section title="Theme" description="The preference applies to this browser only.">
+			<Row label={<label htmlFor={themeId}>Theme</label>}>
+				<select
+					id={themeId}
+					value={theme}
+					onChange={(event) => setTheme(event.target.value as Theme)}
+					className="h-control min-w-[112px] rounded-control border border-strong bg-control-raised px-2 text-primary focus-visible:focus-ring"
+				>
+					<option value="light">Light</option>
+					<option value="dark">Dark</option>
+				</select>
+			</Row>
+		</Section>
+	);
+}
+
+function Authentication() {
+	return (
+		<Section title="Sign-in" description="Authentication remains the single-operator model of ADR-0021.">
+			<Row label="Sign-in method">Local operator password</Row>
+			<Row label="Authorization">Single operator</Row>
+			<Row label="Delegated sign-on (SSO)">Not supported</Row>
+			<div className="space-y-2 px-4 py-3 text-secondary">
+				<p>To change the operator password, run this command on the control-plane host with the required database access:</p>
+				<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm text-primary">
+					innerwall operator set-password
+				</code>
+			</div>
+		</Section>
+	);
+}
+
+function SystemInformation() {
+	const me = useMe();
+	return (
+		<Section title="Control plane" description="Metadata from the authenticated identity endpoint.">
+			<Row label="Site">{me.site || "Not specified"}</Row>
+			<Row label="Version"><span className="type-mono-sm">{me.version || "Not reported"}</span></Row>
+			<Row label="Operator API"><span className="type-mono-sm">/api/v1</span></Row>
+		</Section>
 	);
 }
 
@@ -73,7 +166,7 @@ function Section({
 	return (
 		<section className="overflow-hidden rounded-panel border border-overlay bg-card">
 			<div className="space-y-1 border-b border-hairline px-4 py-3">
-				<h2 className="type-dense-strong text-primary">{title}</h2>
+				<h3 className="type-dense-strong text-primary">{title}</h3>
 				<p className="type-caption text-secondary">{description}</p>
 			</div>
 			<div className="divide-y divide-hairline">{children}</div>
