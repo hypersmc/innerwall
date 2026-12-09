@@ -95,6 +95,17 @@ export function AccountPopover() {
 				</div>
 				<button
 					type="button"
+					className="flex h-[38px] cursor-pointer items-center gap-2 border-b border-hairline px-4 text-left type-dense text-primary hover:bg-wash-hover focus-visible:focus-ring-inset"
+					onClick={() => {
+						setOpen(false);
+						navigate("/settings");
+					}}
+				>
+					<Icon name="user" />
+					Settings
+				</button>
+				<button
+					type="button"
 					className="flex h-[38px] cursor-pointer items-center gap-2 rounded-b-dialog px-4 text-left type-dense text-primary hover:bg-wash-hover focus-visible:focus-ring-inset disabled:cursor-default disabled:text-disabled"
 					onClick={signOut}
 					disabled={signingOut}
