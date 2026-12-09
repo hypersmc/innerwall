@@ -129,6 +129,71 @@ security:
   - session: []
   - bearer: []
 paths:
+  /oidc/config:
+    get:
+      operationId: getOIDCConfig
+      tags: [session]
+      summary: Read host-provisioned OIDC discovery settings.
+      responses:
+        "200":
+          description: Configuration status; login remains disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, issuer, client_id, configuration_error, login_enabled]
+                properties:
+                  configured:
+                    type: boolean
+                  issuer:
+                    type: string
+                  client_id:
+                    type: string
+                  configuration_error:
+                    type: string
+                  login_enabled:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /oidc/discovery:
+    post:
+      operationId: testOIDCDiscovery
+      tags: [session]
+      summary: Check discovery metadata at the host-configured issuer.
+      description: Does not authenticate an external user, issue a session or verify application credentials.
+      responses:
+        "200":
+          description: Discovery result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  error:
+                    type: string
+                  metadata:
+                    type: object
+                    required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, pkce_s256_advertised]
+                    properties:
+                      issuer:
+                        type: string
+                      authorization_endpoint:
+                        type: string
+                      token_endpoint:
+                        type: string
+                      jwks_uri:
+                        type: string
+                      pkce_s256_advertised:
+                        type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
   /session:
     post:
       operationId: createSession
