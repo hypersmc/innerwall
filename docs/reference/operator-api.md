@@ -20,6 +20,10 @@ curl -H "Authorization: Bearer $INNERWALL_OPERATOR_TOKEN" https://localhost:8080
 
 A request without a valid credential is `401 unauthenticated`. A request that is not a read is refused as `403 cross-origin` when a browser marks it as coming from another origin. No endpoint sets or resets the password: the command line on the host does that.
 
+## OIDC discovery (experimental fork extension)
+
+Authenticated operators can read host-provisioned issuer/client ID metadata with `GET /oidc/config` and request metadata discovery with `POST /oidc/discovery`. The latter accepts no caller-supplied issuer or credentials. A successful discovery check does not enable SSO or validate app registration credentials. Local sign-in and authorization are unchanged.
+
 ## Conventions
 
 - **Errors** are problem documents (`application/problem+json`) with a stable `type` (a URN under `urn:innerwall:problem:`) a client branches on. A `validation` problem carries `errors`, one finding per field to fix, each with a `path` into the request body, the stable name of the `rule` it breaks, and a `message`.
