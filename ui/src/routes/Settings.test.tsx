@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageKey, ThemeProvider } from "@/theme/ThemeProvider";
 import { Settings } from "./Settings";
@@ -16,30 +17,45 @@ afterEach(() => {
 	localStorage.removeItem(storageKey);
 });
 
+function renderSettings(path = "/settings") {
+	return render(
+		<ThemeProvider>
+			<MemoryRouter initialEntries={[path]}>
+				<Routes>
+					<Route path="/settings/:section?" element={<Settings />} />
+				</Routes>
+			</MemoryRouter>
+		</ThemeProvider>,
+	);
+}
+
 describe("Settings", () => {
-	it("renders actual operator metadata and the current authentication limitation", () => {
-		render(
-			<ThemeProvider>
-				<Settings />
-			</ThemeProvider>,
-		);
+	it("renders actual operator metadata on the general page", () => {
+		renderSettings();
 		expect(screen.getByText("Test operator")).toBeTruthy();
 		expect(screen.getByText("lab")).toBeTruthy();
 		expect(screen.getByText("test-version")).toBeTruthy();
+	});
+
+	it("navigates to authentication and describes the SSO limitation", () => {
+		renderSettings();
+		fireEvent.click(screen.getByRole("link", { name: "Authentication" }));
 		expect(screen.getByText("Not supported")).toBeTruthy();
 	});
 
 	it("changes the existing persisted console theme", () => {
 		localStorage.setItem(storageKey, "light");
-		render(
-			<ThemeProvider>
-				<Settings />
-			</ThemeProvider>,
-		);
+		renderSettings("/settings/appearance");
 		fireEvent.change(screen.getByLabelText("Theme"), {
 			target: { value: "dark" },
 		});
 		expect(localStorage.getItem(storageKey)).toBe("dark");
 		expect(document.documentElement.dataset.theme).toBe("dark");
+	});
+
+	it("clearly labels settings that do not have a backend", () => {
+		renderSettings("/settings/users");
+		expect(screen.getByText("Not available in the console")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 	});
 });
