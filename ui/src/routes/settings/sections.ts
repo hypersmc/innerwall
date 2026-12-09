@@ -26,7 +26,7 @@ export const settingsGroups = [
 	},
 ] as const;
 
-export const settingsSections = settingsGroups.flatMap((group) => [
+export const settingsSections = settingsGroups.flatMap<{ id: string; label: string }>((group) => [
 	...group.items,
 ]);
 
