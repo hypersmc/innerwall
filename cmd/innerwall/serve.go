@@ -28,6 +28,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/gateway"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/ingest"
+	"github.com/innerwall-dev/innerwall/internal/oidcsetup"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
@@ -248,6 +249,10 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	// built from the composition the surface returns, its middleware and
 	// routes registered in order.
 	operatorSurface := api.New(api.Deps{
+		OIDC: oidcsetup.Config{
+			Issuer: os.Getenv("INNERWALL_OIDC_ISSUER"),
+			ClientID: os.Getenv("INNERWALL_OIDC_CLIENT_ID"),
+		},
 		Authenticator:  operator.NewAuthenticator(operators),
 		Operators:      operators,
 		Reads:          reads,
