@@ -1,6 +1,7 @@
 import { type ReactNode, useId } from "react";
 import { Navigate, NavLink, useParams } from "react-router";
 import { useMe } from "@/auth/SessionProvider";
+import { OIDCProvider } from "@/routes/settings/OIDCProvider";
 import { OperatorTokens } from "@/routes/settings/OperatorTokens";
 import { settingsGroups, settingsLabel, settingsPath } from "@/routes/settings/sections";
 import { type Theme, useTheme } from "@/theme/ThemeProvider";
@@ -129,6 +130,7 @@ function Appearance() {
 
 function Authentication() {
 	return (
+		<>
 		<Section title="Sign-in" description="Authentication remains the single-operator model of ADR-0021.">
 			<Row label="Sign-in method">Local operator password</Row>
 			<Row label="Authorization">Single operator</Row>
@@ -140,6 +142,8 @@ function Authentication() {
 				</code>
 			</div>
 		</Section>
+		<OIDCProvider />
+		</>
 	);
 }
 
