@@ -42,7 +42,7 @@ export function App() {
 						<Route path="/workloads/tokens" element={<Fleet tab="tokens" />} />
 						<Route path="/workloads/:id/*" element={<WorkloadRoute />} />
 						<Route path="/policy/*" element={<Policy />} />
-						<Route path="/settings" element={<Settings />} />
+						<Route path="/settings/:section?" element={<Settings />} />
 						<Route path="*" element={<NotFound />} />
 					</Route>
 				</Routes>
