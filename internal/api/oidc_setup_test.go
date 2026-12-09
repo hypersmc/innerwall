@@ -17,7 +17,7 @@ func TestOIDCDiscoveryRequiresAuthentication(t *testing.T) {
 	svc := &operator.Service{Store: operatortest.NewMemStore()}
 	handler := api.New(api.Deps{
 		Authenticator: operator.NewAuthenticator(svc),
-		Operators: svc,
+		Operators:     svc,
 	}).Handler()
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/oidc/config"},
@@ -39,8 +39,8 @@ func TestOIDCConfigurationDoesNotEnableLogin(t *testing.T) {
 	}
 	handler := api.New(api.Deps{
 		Authenticator: operator.NewAuthenticator(svc),
-		Operators: svc,
-		OIDC: oidcsetup.Config{Issuer: "https://login.microsoftonline.com/example/v2.0", ClientID: "test-client"},
+		Operators:     svc,
+		OIDC:          oidcsetup.Config{Issuer: "https://login.microsoftonline.com/example/v2.0", ClientID: "test-client"},
 	}).Handler()
 	req := httptest.NewRequest(http.MethodGet, api.APIPrefix+"/oidc/config", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -50,9 +50,9 @@ func TestOIDCConfigurationDoesNotEnableLogin(t *testing.T) {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
 	var result struct {
-		Configured bool `json:"configured"`
-		ClientID string `json:"client_id"`
-		LoginEnabled bool `json:"login_enabled"`
+		Configured   bool   `json:"configured"`
+		ClientID     string `json:"client_id"`
+		LoginEnabled bool   `json:"login_enabled"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
