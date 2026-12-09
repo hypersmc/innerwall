@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageKey, ThemeProvider } from "@/theme/ThemeProvider";
 import { Settings } from "./Settings";
 
+vi.mock("@/api/oidc", () => ({
+	getOIDCConfig: async () => ({ configured: false, issuer: "", client_id: "", configuration_error: "OIDC issuer is not configured", login_enabled: false }),
+	testOIDCDiscovery: vi.fn(),
+}));
+
 vi.mock("@/auth/SessionProvider", () => ({
+	useSession: () => ({ expire: vi.fn() }),
 	useMe: () => ({
 		display_name: "Test operator",
 		site: "lab",
@@ -37,10 +43,11 @@ describe("Settings", () => {
 		expect(screen.getByText("test-version")).toBeTruthy();
 	});
 
-	it("navigates to authentication and describes the SSO limitation", () => {
+	it("navigates to authentication and describes the SSO limitation", async () => {
 		renderSettings();
 		fireEvent.click(screen.getByRole("link", { name: "Authentication" }));
 		expect(screen.getByText("Not supported")).toBeTruthy();
+		expect(await screen.findByText("OIDC issuer is not configured")).toBeTruthy();
 	});
 
 	it("changes the existing persisted console theme", () => {
