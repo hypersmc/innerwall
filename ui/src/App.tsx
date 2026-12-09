@@ -5,6 +5,7 @@ import { Fleet } from "@/routes/fleet/Fleet";
 import { Login } from "@/routes/Login";
 import { NotFound } from "@/routes/NotFound";
 import { Policy } from "@/routes/policy/Policy";
+import { Settings } from "@/routes/Settings";
 import { SimulationReview } from "@/routes/SimulationReview";
 import { WorkloadRoute } from "@/routes/workload/WorkloadDetail";
 import { Shell } from "@/shell/Shell";
@@ -41,6 +42,7 @@ export function App() {
 						<Route path="/workloads/tokens" element={<Fleet tab="tokens" />} />
 						<Route path="/workloads/:id/*" element={<WorkloadRoute />} />
 						<Route path="/policy/*" element={<Policy />} />
+						<Route path="/settings" element={<Settings />} />
 						<Route path="*" element={<NotFound />} />
 					</Route>
 				</Routes>
