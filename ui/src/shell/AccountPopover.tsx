@@ -101,7 +101,7 @@ export function AccountPopover() {
 						navigate("/settings");
 					}}
 				>
-					<Icon name="user" />
+					<Icon name="settings" />
 					Settings
 				</button>
 				<button
