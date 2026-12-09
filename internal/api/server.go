@@ -16,6 +16,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/buildinfo"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
+	"github.com/innerwall-dev/innerwall/internal/oidcsetup"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
@@ -31,6 +32,8 @@ const maxBodyBytes = 64 << 10
 
 // Deps is what the operator surface is built from.
 type Deps struct {
+	// OIDC is the host-configured provider discovery configuration.
+	OIDC oidcsetup.Config
 	// Authenticator resolves the credentials the surface is presented,
 	// behind the login endpoint and the authentication middleware.
 	Authenticator authn.Authenticator
@@ -73,6 +76,7 @@ type Deps struct {
 // each carries the transport semantics of its endpoint and calls the same
 // domain functions the command line calls, holding no logic of its own.
 type Server struct {
+	oidc          oidcsetup.Config
 	operators     *operator.Service
 	reads         *readmodel.Reader
 	authoring     *policy.Authoring
@@ -97,6 +101,7 @@ func New(d Deps) *Server {
 		d.Now = time.Now
 	}
 	return &Server{
+		oidc:          d.OIDC,
 		operators:     d.Operators,
 		reads:         d.Reads,
 		authoring:     d.Authoring,
@@ -204,6 +209,8 @@ func (s *Server) mount(sf *Surface) {
 	sf.Handle(http.MethodPost, APIPrefix+"/session", s.createSession)
 	sf.Handle(http.MethodDelete, APIPrefix+"/session", s.deleteSession)
 	sf.Handle(http.MethodGet, APIPrefix+"/me", s.getMe)
+	sf.Handle(http.MethodGet, APIPrefix+"/oidc/config", s.oidcConfig)
+	sf.Handle(http.MethodPost, APIPrefix+"/oidc/discovery", s.testOIDC)
 	sf.Handle(http.MethodGet, APIPrefix+"/flows/rollup", s.getFlowsRollup)
 	sf.Handle(http.MethodGet, APIPrefix+"/flows/gaps", s.getFlowGaps)
 	sf.Handle(http.MethodGet, APIPrefix+"/flows", s.getFlows)
