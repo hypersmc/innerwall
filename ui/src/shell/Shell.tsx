@@ -53,6 +53,7 @@ export function useShell(): ShellContext {
 
 // crumbsFor names the screen for the page header.
 function crumbsFor(pathname: string, search: string): Crumb[] {
+	if (pathname === "/settings") return [{ label: "Settings" }];
 	if (pathname.startsWith("/simulation")) {
 		// The ruleset under review, which the review names in the address.
 		const ruleset = new URLSearchParams(search).get("ruleset");
