@@ -10,11 +10,11 @@ import (
 // Discovery is preparatory; it never enables a new login method.
 func (s *Server) oidcConfig(w http.ResponseWriter, _ *http.Request) {
 	result := struct {
-		Configured bool `json:"configured"`
-		Issuer string `json:"issuer"`
-		ClientID string `json:"client_id"`
-		Error string `json:"configuration_error"`
-		LoginEnabled bool `json:"login_enabled"`
+		Configured   bool   `json:"configured"`
+		Issuer       string `json:"issuer"`
+		ClientID     string `json:"client_id"`
+		Error        string `json:"configuration_error"`
+		LoginEnabled bool   `json:"login_enabled"`
 	}{Configured: s.oidc.Issuer != ""}
 	if err := s.oidc.Validate(); err != nil {
 		result.Error = err.Error()
@@ -35,13 +35,13 @@ func (s *Server) testOIDC(w http.ResponseWriter, r *http.Request) {
 	metadata, err := oidcsetup.Discover(r.Context(), s.oidc)
 	if err != nil {
 		writeJSON(w, struct {
-			OK bool `json:"ok"`
+			OK    bool   `json:"ok"`
 			Error string `json:"error"`
 		}{Error: err.Error()})
 		return
 	}
 	writeJSON(w, struct {
-		OK bool `json:"ok"`
+		OK       bool               `json:"ok"`
 		Metadata oidcsetup.Metadata `json:"metadata"`
 	}{OK: true, Metadata: metadata})
 }
