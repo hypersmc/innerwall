@@ -139,7 +139,7 @@ export function RulesCard({
 					className="ml-auto"
 					disabled={locked}
 					title={
-						locked ? "Save or discard the row being edited first" : undefined
+						!canEdit ? "Viewer access is read-only" : locked ? "Save or discard the row being edited first" : undefined
 					}
 					onClick={onAdd}
 				>
