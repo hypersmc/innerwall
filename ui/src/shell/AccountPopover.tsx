@@ -49,7 +49,8 @@ export function AccountPopover() {
 	}
 
 	const name = me.display_name ?? "Operator";
-	const identity = me.site ? `operator · ${me.site}` : "operator";
+	const kind = me.issuer ? "SSO administrator" : "operator";
+	const identity = me.site ? `${kind} · ${me.site}` : kind;
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
