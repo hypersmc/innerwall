@@ -16,6 +16,42 @@ type Principal struct {
 	// empty for the legacy local operator and automation credentials.
 	Issuer string
 	Subject string
+	Role Role
+}
+
+// Role is the effective privilege of an authenticated principal.
+type Role string
+
+const (
+	RoleViewer Role = "viewer"
+	RolePolicyOperator Role = "policy_operator"
+	RoleAdministrator Role = "administrator"
+)
+
+// EffectiveRole preserves the original local operator and API-token privilege.
+// A malformed or unrecognized external identity always fails closed.
+func (p *Principal) EffectiveRole() Role {
+	if p == nil { return "" }
+	if p.Issuer == "" && p.Subject == "" && p.Role == "" { return RoleAdministrator }
+	if p.Issuer == "" || p.Subject == "" { return "" }
+	switch p.Role {
+	case RoleViewer, RolePolicyOperator, RoleAdministrator: return p.Role
+	default: return ""
+	}
+}
+
+func roleRank(r Role) int {
+	switch r {
+	case RoleViewer: return 1
+	case RolePolicyOperator: return 2
+	case RoleAdministrator: return 3
+	default: return 0
+	}
+}
+
+// Allows checks the explicit minimum privilege; unknown requirements deny.
+func (p *Principal) Allows(minimum Role) bool {
+	return roleRank(minimum) > 0 && roleRank(p.EffectiveRole()) >= roleRank(minimum)
 }
 
 // ErrNoPrincipal is a domain function's refusal of a caller whose context
