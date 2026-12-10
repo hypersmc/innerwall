@@ -46,7 +46,7 @@ describe("Settings", () => {
 	it("navigates to authentication and describes the SSO limitation", async () => {
 		renderSettings();
 		fireEvent.click(screen.getByRole("link", { name: "Authentication" }));
-		expect(screen.getByText("Not supported")).toBeTruthy();
+		expect(screen.getByText("Enabled (lab)")).toBeTruthy();
 		expect(await screen.findByText("OIDC issuer is not configured")).toBeTruthy();
 	});
 
@@ -60,9 +60,11 @@ describe("Settings", () => {
 		expect(document.documentElement.dataset.theme).toBe("dark");
 	});
 
-	it("clearly labels settings that do not have a backend", () => {
+	it("shows available application roles and the user management limitation", () => {
 		renderSettings("/settings/users");
-		expect(screen.getByText("Not available in the console")).toBeTruthy();
+		expect(screen.getByText("Innerwall.Admin")).toBeTruthy();
+		expect(screen.getByText("Innerwall.PolicyOperator")).toBeTruthy();
+		expect(screen.getByText("Innerwall.Viewer")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 	});
 });
