@@ -10,6 +10,7 @@ import { countWorkloads } from "@/api/fleet";
 import { listRulesets } from "@/api/policy";
 import type { SyncState, WorkloadCounts } from "@/api/schema";
 import { useSession } from "@/auth/SessionProvider";
+import { PermissionsProvider } from "@/auth/permissions";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useResource } from "@/lib/resource";
 import { settingsLabel } from "@/routes/settings/sections";
@@ -118,7 +119,7 @@ export function Shell() {
 	if (session.status === "anonymous") {
 		return <Navigate to="/login" replace state={{ from: location.pathname }} />;
 	}
-	return <Frame />;
+	return <PermissionsProvider me={session.me}><Frame /></PermissionsProvider>;
 }
 
 function Frame() {
