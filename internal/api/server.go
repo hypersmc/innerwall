@@ -400,12 +400,16 @@ type Me struct {
 	Site           string  `json:"site"`
 	GatewayAddress *string `json:"gateway_address"`
 	Version        string  `json:"version"`
+	Issuer         string  `json:"issuer,omitempty"`
+	Subject        string  `json:"subject,omitempty"`
 }
 
 func (s *Server) me(p *authn.Principal) Me {
 	me := Me{Site: s.site, GatewayAddress: optionalString(s.gateway), Version: buildinfo.Version()}
 	if p != nil {
 		me.DisplayName = p.DisplayName
+		me.Issuer = p.Issuer
+		me.Subject = p.Subject
 	}
 	return me
 }
