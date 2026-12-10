@@ -6,6 +6,12 @@ The first delivery is metadata discovery for an explicitly host-configured HTTPS
 It does not accept ID tokens, authenticate external users, or change authorization.
 The operator password and operator tokens remain unchanged. No agent listener changes.
 
+The second lab delivery adds opt-in OIDC authorization code login for explicitly
+assigned administrators. External sessions are bound to issuer and subject in
+memory, not PostgreSQL; they expire after at most 30 minutes and end on restart.
+The existing local and automation paths are preserved. Granular roles and durable
+identity are still future gates. See [lab deployment](../deploy/oidc-lab.md).
+
 ## Subsequent delivery gates
 
 - Use a maintained OpenID Connect verification library, not hand-written JWT verification.
