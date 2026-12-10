@@ -9,7 +9,7 @@ The operator surface is the control plane's public REST/JSON API: what the conso
 
 ## Authentication
 
-Except for password login and the three explicit public lab OIDC login routes, every endpoint requires a credential. Legacy credentials resolve to the local operator; explicitly admitted lab SSO administrators resolve to their own issuer/subject identity, with full operator access.
+Except for password login and the three explicit public lab OIDC login routes, every endpoint requires a credential. Legacy credentials resolve to the local operator; explicitly admitted lab SSO users resolve to their own issuer/subject identity and assigned role. Administrator, Policy Operator and Viewer permissions are enforced at protected route handlers; insufficient privilege returns 403 forbidden.
 
 - **A session cookie**, set by `POST /api/v1/session` with the operator password. It lives seven days, is never extended, and is stored in Postgres, so it survives a control-plane restart. `DELETE /api/v1/session` ends it.
 - **An operator token**, presented as `Authorization: Bearer <token>`. Tokens are minted on the host (`innerwall operator token mint`) or through `POST /api/v1/operator-tokens`; the plaintext is shown once and only its digest is stored.
