@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { AddressGroup, Service } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ChipView } from "./Chips";
@@ -58,6 +59,7 @@ export function Definitions({
 	data: EditorData;
 	reload: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	const view = definitionViews[kind];
 	const defs: Definition[] = kind === "service" ? data.services : data.groups;
 	// The dialog: closed, creating, or editing one definition by id, read
@@ -77,6 +79,7 @@ export function Definitions({
 					<h1 className="type-page-title">{view.title}</h1>
 					<Button
 						className="ml-auto"
+						disabled={!canEdit}
 						onClick={() => {
 							setNotice(null);
 							setDialog("new");
@@ -140,7 +143,7 @@ export function Definitions({
 				references={
 					editing ? referencesTo(data.rulesets, kind, editing.id).length : 0
 				}
-				open={dialog !== null}
+				open={canEdit && dialog !== null}
 				onOpenChange={(open) => {
 					if (!open) setDialog(null);
 				}}
@@ -189,6 +192,7 @@ function DefinitionRow({
 	references: Reference[];
 	onEdit: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	return (
 		<tr
 			aria-label={def.name}
@@ -260,6 +264,7 @@ function DefinitionRow({
 				<button
 					type="button"
 					onClick={onEdit}
+					disabled={!canEdit}
 					className="cursor-pointer type-caption link"
 					aria-label={`Edit ${def.name}`}
 				>
