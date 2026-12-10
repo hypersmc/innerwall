@@ -15,9 +15,8 @@ info:
 
     ## Authentication
 
-    Every endpoint except `POST /session` requires a credential: the session
-    cookie a login sets, or an operator token as a bearer credential. Both
-    resolve to the one operator; authorization is binary. A request without
+    Every endpoint except `POST /session` and the public OIDC login routes requires a credential: the session
+    cookie a login sets, or an operator token as a bearer credential. Legacy credentials resolve to the local administrator; lab OIDC sessions carry a verified assigned role. Protected endpoints enforce minimum roles and refuse insufficient privilege with 403 forbidden. A request without
     a valid credential is a `401` problem of type `unauthenticated`. Requests
     that are not reads are refused as `403 cross-origin` when a browser marks
     them as coming from another origin.
@@ -129,6 +128,127 @@ security:
   - session: []
   - bearer: []
 paths:
+  /oidc/status:
+    get:
+      operationId: getOIDCLoginStatus
+      tags: [session]
+      summary: Check whether lab OIDC sign-in is configured.
+      security: []
+      responses:
+        "200":
+          description: Login availability only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled:
+                    type: boolean
+  /oidc/start:
+    get:
+      operationId: startOIDCLogin
+      tags: [session]
+      summary: Begin a browser-bound OIDC authorization flow.
+      security: []
+      responses:
+        "303":
+          description: Redirect to the configured provider, or to local login on failure.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+  /oidc/callback:
+    get:
+      operationId: completeOIDCLogin
+      tags: [session]
+      summary: Complete a browser-bound OIDC authorization flow.
+      security: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "303":
+          description: Redirect to the console on success, or to local login on failure.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+  /oidc/config:
+    get:
+      operationId: getOIDCConfig
+      tags: [session]
+      summary: Read host-provisioned OIDC discovery settings.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Host-provisioned configuration and lab login status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, issuer, client_id, configuration_error, login_enabled]
+                properties:
+                  configured:
+                    type: boolean
+                  issuer:
+                    type: string
+                  client_id:
+                    type: string
+                  configuration_error:
+                    type: string
+                  login_enabled:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /oidc/discovery:
+    post:
+      operationId: testOIDCDiscovery
+      tags: [session]
+      summary: Check discovery metadata at the host-configured issuer.
+      description: Does not authenticate an external user, issue a session or verify application credentials.
+      responses:
+        "200":
+          description: Discovery result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  error:
+                    type: string
+                  metadata:
+                    type: object
+                    required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, pkce_s256_advertised]
+                    properties:
+                      issuer:
+                        type: string
+                      authorization_endpoint:
+                        type: string
+                      token_endpoint:
+                        type: string
+                      jwks_uri:
+                        type: string
+                      pkce_s256_advertised:
+                        type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
   /session:
     post:
       operationId: createSession
@@ -211,6 +331,8 @@ paths:
       tags: [session]
       summary: The authenticated operator, the site label, the advertised agent gateway address, and the control plane's version.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The operator.
           content:
@@ -281,6 +403,8 @@ paths:
             default: 200
             maximum: 1000
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The rollup.
           content:
@@ -330,6 +454,8 @@ paths:
             default: 500
             maximum: 5000
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The gaps.
           content:
@@ -375,6 +501,8 @@ paths:
             default: 100
             maximum: 500
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: One page, newest window first.
           content:
@@ -440,6 +568,8 @@ paths:
             default: 100
             maximum: 500
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: One page of workloads.
           content:
@@ -472,6 +602,8 @@ paths:
         workload counts in `retired` alone: in no sync state, not in
         `removed`, and not in `total`.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The fleet's counts.
           content:
@@ -488,6 +620,8 @@ paths:
       tags: [workloads]
       summary: One workload, in the shape the list uses.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The workload.
           content:
@@ -507,6 +641,8 @@ paths:
       summary: The persisted rendered policy of one workload.
       description: Configuration only, no counts; the console pairs it with a rollup. A workload with no persisted policy yet is reported at version zero with no rules.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The rendered policy.
           content:
@@ -525,6 +661,8 @@ paths:
       tags: [workloads]
       summary: A workload's labels, as the resource a label edit is conditioned on.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The labels and their version.
           headers:
@@ -681,6 +819,8 @@ paths:
         returned. A dry run reports the version it computed against, so an
         editor that started from this value can tell when the state moved.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The rulesets.
           content:
@@ -732,6 +872,8 @@ paths:
       tags: [policy]
       summary: One ruleset with its rules.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The ruleset.
           headers:
@@ -844,6 +986,8 @@ paths:
       tags: [policy]
       summary: One rule.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The rule.
           headers:
@@ -912,6 +1056,8 @@ paths:
       tags: [policy]
       summary: Every named service.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The services.
           content:
@@ -960,6 +1106,8 @@ paths:
       tags: [policy]
       summary: One service.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The service.
           headers:
@@ -1032,6 +1180,8 @@ paths:
       tags: [policy]
       summary: Every address group.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The address groups.
           content:
@@ -1081,6 +1231,8 @@ paths:
       tags: [policy]
       summary: One address group.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The address group.
           headers:
@@ -1293,6 +1445,8 @@ paths:
       summary: Every provisioning token, prefix and metadata only.
       description: A secret is never listed; its digest and a listing prefix are stored. A token minted before the prefix was kept lists a null prefix.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The tokens, newest first.
           content:
@@ -1376,6 +1530,8 @@ paths:
       tags: [tokens]
       summary: Every operator token, prefix and metadata only.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The tokens, newest first.
           content:
@@ -1589,8 +1745,14 @@ components:
                 items:
                   type: string
   responses:
+    Forbidden:
+      description: The authenticated operator lacks the required role (`forbidden`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     CrossOrigin:
-      description: A browser marked the request as coming from another origin (`cross-origin`). Every request that is not a read passes the same origin guard, so every unsafe operation can return this.
+      description: A browser marked the request as coming from another origin (`cross-origin`), or the operator lacks the required role (`forbidden`).
       content:
         application/problem+json:
           schema:
@@ -1684,6 +1846,7 @@ components:
           description: The stable identifier of the condition.
           enum:
             - "urn:innerwall:problem:unauthenticated"
+            - "urn:innerwall:problem:forbidden"
             - "urn:innerwall:problem:invalid-credentials"
             - "urn:innerwall:problem:no-password"
             - "urn:innerwall:problem:cross-origin"
@@ -1748,6 +1911,16 @@ components:
       type: object
       required: [display_name, site, gateway_address, version]
       properties:
+        role:
+          type: string
+          enum: [administrator, policy_operator, viewer]
+          description: Effective operator role, including legacy local and automation administrators.
+        issuer:
+          type: string
+          description: Verified external identity issuer; absent for legacy credentials.
+        subject:
+          type: string
+          description: Verified external identity subject; absent for legacy credentials.
         display_name:
           type: [string, "null"]
         site:

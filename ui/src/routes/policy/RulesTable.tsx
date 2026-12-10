@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Rule, Selector } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { Eyebrow, verdicts } from "@/components/fleet/status";
 import { Icon } from "@/components/Icon";
 import { SeverityNote, StatusGlyph } from "@/components/StatusGlyph";
@@ -117,8 +118,9 @@ export function RulesCard({
 	onSave: () => void;
 	onDryRun: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	const editingId = row ? (row.draft.base?.id ?? null) : undefined;
-	const locked = row !== null;
+	const locked = row !== null || !canEdit;
 	return (
 		<section
 			aria-label="Inbound rules"
@@ -137,7 +139,7 @@ export function RulesCard({
 					className="ml-auto"
 					disabled={locked}
 					title={
-						locked ? "Save or discard the row being edited first" : undefined
+						!canEdit ? "Viewer access is read-only" : locked ? "Save or discard the row being edited first" : undefined
 					}
 					onClick={onAdd}
 				>

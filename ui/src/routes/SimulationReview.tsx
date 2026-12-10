@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { Ruleset, Workload } from "@/api/schema";
@@ -154,6 +155,7 @@ function Review({
 	reload: () => void;
 	pick: (name: string) => void;
 }) {
+	const { canEdit } = usePermissions();
 	const ruleset = data.ruleset as Ruleset;
 	const rollups = data.rollups as NonNullable<ReviewData["rollups"]>;
 	const takeParam = params.get("take");
@@ -207,13 +209,14 @@ function Review({
 					<ScopeLine ruleset={ruleset} workloads={data.workloads} />
 					<div className="flex h-tab-row shrink-0 items-center gap-2">
 						<Button variant="secondary" asChild>
-							<Link to={editorPath(ruleset.name)}>Edit ruleset</Link>
+							<Link to={editorPath(ruleset.name)}>{canEdit ? "Edit ruleset" : "View ruleset"}</Link>
 						</Button>
 						{/* The primary style is the view's next step only when the
 						    verdict is safe; while it is not, the button is neutral.
 						    Whether it can be pressed does not change. */}
 						<Button
 							variant={verdict.safe ? "primary" : "secondary"}
+							disabled={!canEdit}
 							onClick={() => setPromoting(true)}
 						>
 							Promote to enforced…
@@ -324,7 +327,7 @@ function Review({
 				) : null}
 			</div>
 			<PromoteDialog
-				open={promoting}
+				open={canEdit && promoting}
 				onOpenChange={setPromoting}
 				ruleset={ruleset}
 				verdict={verdict}
@@ -553,6 +556,7 @@ function Tile({
 
 // Fresh-install state of simulation review (design screen 17).
 function FreshReview() {
+	const { administrator, canEdit } = usePermissions();
 	return (
 		<Centered>
 			<EmptyState
@@ -576,11 +580,11 @@ function FreshReview() {
 				]}
 				actions={
 					<div className="mt-1 flex gap-2">
-						<Button asChild>
+						{administrator ? <Button asChild>
 							<Link to="/workloads/tokens">Open provisioning tokens</Link>
-						</Button>
+						</Button> : null}
 						<Button variant="secondary" asChild>
-							<Link to="/policy">Create a ruleset</Link>
+							<Link to="/policy">{canEdit ? "Create a ruleset" : "View policy"}</Link>
 						</Button>
 					</div>
 				}

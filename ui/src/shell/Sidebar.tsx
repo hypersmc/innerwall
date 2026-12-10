@@ -207,6 +207,14 @@ export function Sidebar({
 				{fleetEmpty ? <FleetSync /> : null}
 				<SidebarMenu>
 					<SidebarMenuItem>
+						<SidebarMenuButton asChild isActive={current("/settings")} tooltip="Settings">
+							<NavLink to="/settings">
+								<Icon name="settings" />
+								<span>Settings</span>
+							</NavLink>
+						</SidebarMenuButton>
+					</SidebarMenuItem>
+					<SidebarMenuItem>
 						<SidebarTrigger />
 					</SidebarMenuItem>
 				</SidebarMenu>

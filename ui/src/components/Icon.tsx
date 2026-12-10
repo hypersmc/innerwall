@@ -21,6 +21,7 @@ import {
 	ScrollText,
 	Search,
 	Server,
+	Settings,
 	Shield,
 	Sun,
 	User,
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
 // severity are StatusGlyph's.
 const icons = {
 	server: Server,
+	settings: Settings,
 	network: Network,
 	"flask-conical": FlaskConical,
 	"scroll-text": ScrollText,

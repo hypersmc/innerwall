@@ -16,6 +16,8 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/buildinfo"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
+	"github.com/innerwall-dev/innerwall/internal/oidclogin"
+	"github.com/innerwall-dev/innerwall/internal/oidcsetup"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
 	"github.com/innerwall-dev/innerwall/internal/readmodel"
@@ -31,6 +33,9 @@ const maxBodyBytes = 64 << 10
 
 // Deps is what the operator surface is built from.
 type Deps struct {
+	// OIDC is the host-configured provider discovery configuration.
+	OIDC oidcsetup.Config
+	OIDCLogin *oidclogin.Manager
 	// Authenticator resolves the credentials the surface is presented,
 	// behind the login endpoint and the authentication middleware.
 	Authenticator authn.Authenticator
@@ -73,6 +78,9 @@ type Deps struct {
 // each carries the transport semantics of its endpoint and calls the same
 // domain functions the command line calls, holding no logic of its own.
 type Server struct {
+	oidc          oidcsetup.Config
+	oidcLogin     *oidclogin.Manager
+	oidcThrottle  *Throttle
 	operators     *operator.Service
 	reads         *readmodel.Reader
 	authoring     *policy.Authoring
@@ -96,7 +104,13 @@ func New(d Deps) *Server {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	if d.OIDCLogin != nil {
+		d.Authenticator = &oidclogin.Authenticator{Authenticator: d.Authenticator, Manager: d.OIDCLogin}
+	}
 	return &Server{
+		oidcLogin: d.OIDCLogin,
+		oidcThrottle: &Throttle{Limit: d.LoginAttempts, Window: d.LoginWindow, Now: d.Now},
+		oidc:          d.OIDC,
 		operators:     d.Operators,
 		reads:         d.Reads,
 		authoring:     d.Authoring,
@@ -202,47 +216,52 @@ func (s *Server) Handler() http.Handler { return s.Surface().Handler() }
 // mount registers every route of the surface.
 func (s *Server) mount(sf *Surface) {
 	sf.Handle(http.MethodPost, APIPrefix+"/session", s.createSession)
-	sf.Handle(http.MethodDelete, APIPrefix+"/session", s.deleteSession)
-	sf.Handle(http.MethodGet, APIPrefix+"/me", s.getMe)
-	sf.Handle(http.MethodGet, APIPrefix+"/flows/rollup", s.getFlowsRollup)
-	sf.Handle(http.MethodGet, APIPrefix+"/flows/gaps", s.getFlowGaps)
-	sf.Handle(http.MethodGet, APIPrefix+"/flows", s.getFlows)
-	sf.Handle(http.MethodGet, APIPrefix+"/workloads", s.getWorkloads)
-	sf.Handle(http.MethodGet, APIPrefix+"/workloads/counts", s.getWorkloadCounts)
-	sf.Handle(http.MethodGet, APIPrefix+"/workloads/{id}", s.getWorkload)
-	sf.Handle(http.MethodGet, APIPrefix+"/workloads/{id}/rendered-policy", s.getRenderedPolicy)
-	sf.Handle(http.MethodGet, APIPrefix+"/workloads/{id}/labels", s.getWorkloadLabels)
-	sf.Handle(http.MethodPut, APIPrefix+"/workloads/{id}/labels", s.putWorkloadLabels)
-	sf.Handle(http.MethodPost, APIPrefix+"/workloads/{id}/resend-snapshot", s.resendSnapshot)
-	sf.Handle(http.MethodPost, APIPrefix+"/workloads/{id}/retire", s.retireWorkload)
-	sf.Handle(http.MethodGet, APIPrefix+"/rulesets", s.listRulesets)
-	sf.Handle(http.MethodPost, APIPrefix+"/rulesets", s.createRuleset)
-	sf.Handle(http.MethodGet, APIPrefix+"/rulesets/{id}", s.getRuleset)
-	sf.Handle(http.MethodPut, APIPrefix+"/rulesets/{id}", s.putRuleset)
-	sf.Handle(http.MethodDelete, APIPrefix+"/rulesets/{id}", s.deleteRuleset)
-	sf.Handle(http.MethodPost, APIPrefix+"/rulesets/{id}/rules", s.createRule)
-	sf.Handle(http.MethodGet, APIPrefix+"/rulesets/{id}/rules/{rule_id}", s.getRule)
-	sf.Handle(http.MethodPut, APIPrefix+"/rulesets/{id}/rules/{rule_id}", s.putRule)
-	sf.Handle(http.MethodDelete, APIPrefix+"/rulesets/{id}/rules/{rule_id}", s.deleteRule)
-	sf.Handle(http.MethodGet, APIPrefix+"/services", s.listServices)
-	sf.Handle(http.MethodPost, APIPrefix+"/services", s.createService)
-	sf.Handle(http.MethodGet, APIPrefix+"/services/{id}", s.getService)
-	sf.Handle(http.MethodPut, APIPrefix+"/services/{id}", s.putService)
-	sf.Handle(http.MethodDelete, APIPrefix+"/services/{id}", s.deleteService)
-	sf.Handle(http.MethodGet, APIPrefix+"/address-groups", s.listAddressGroups)
-	sf.Handle(http.MethodPost, APIPrefix+"/address-groups", s.createAddressGroup)
-	sf.Handle(http.MethodGet, APIPrefix+"/address-groups/{id}", s.getAddressGroup)
-	sf.Handle(http.MethodPut, APIPrefix+"/address-groups/{id}", s.putAddressGroup)
-	sf.Handle(http.MethodDelete, APIPrefix+"/address-groups/{id}", s.deleteAddressGroup)
-	sf.Handle(http.MethodPost, APIPrefix+"/mode-changes", s.createModeChange)
-	sf.Handle(http.MethodPost, APIPrefix+"/selectors/preview", s.previewSelector)
-	sf.Handle(http.MethodPost, APIPrefix+"/policies/render-dryrun", s.renderDryRun)
-	sf.Handle(http.MethodGet, APIPrefix+"/provisioning-tokens", s.listProvisioningTokens)
-	sf.Handle(http.MethodPost, APIPrefix+"/provisioning-tokens", s.mintProvisioningToken)
-	sf.Handle(http.MethodDelete, APIPrefix+"/provisioning-tokens/{id}", s.revokeProvisioningToken)
-	sf.Handle(http.MethodGet, APIPrefix+"/operator-tokens", s.listOperatorTokens)
-	sf.Handle(http.MethodPost, APIPrefix+"/operator-tokens", s.mintOperatorToken)
-	sf.Handle(http.MethodDelete, APIPrefix+"/operator-tokens/{id}", s.revokeOperatorToken)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/session", authn.RoleViewer, s.deleteSession)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/me", authn.RoleViewer, s.getMe)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/oidc/config", authn.RoleAdministrator, s.oidcConfig)
+	sf.Handle(http.MethodGet, APIPrefix+"/oidc/status", s.oidcStatus)
+	sf.Handle(http.MethodGet, APIPrefix+"/oidc/start", s.oidcStart)
+	sf.Handle(http.MethodGet, oidclogin.CallbackPath, s.oidcCallback)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/oidc/discovery", authn.RoleAdministrator, s.testOIDC)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/flows/rollup", authn.RoleViewer, s.getFlowsRollup)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/flows/gaps", authn.RoleViewer, s.getFlowGaps)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/flows", authn.RoleViewer, s.getFlows)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/workloads", authn.RoleViewer, s.getWorkloads)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/workloads/counts", authn.RoleViewer, s.getWorkloadCounts)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/workloads/{id}", authn.RoleViewer, s.getWorkload)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/workloads/{id}/rendered-policy", authn.RoleViewer, s.getRenderedPolicy)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/workloads/{id}/labels", authn.RoleViewer, s.getWorkloadLabels)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/workloads/{id}/labels", authn.RolePolicyOperator, s.putWorkloadLabels)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/workloads/{id}/resend-snapshot", authn.RolePolicyOperator, s.resendSnapshot)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/workloads/{id}/retire", authn.RolePolicyOperator, s.retireWorkload)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/rulesets", authn.RoleViewer, s.listRulesets)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/rulesets", authn.RolePolicyOperator, s.createRuleset)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/rulesets/{id}", authn.RoleViewer, s.getRuleset)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/rulesets/{id}", authn.RolePolicyOperator, s.putRuleset)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/rulesets/{id}", authn.RolePolicyOperator, s.deleteRuleset)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/rulesets/{id}/rules", authn.RolePolicyOperator, s.createRule)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/rulesets/{id}/rules/{rule_id}", authn.RoleViewer, s.getRule)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/rulesets/{id}/rules/{rule_id}", authn.RolePolicyOperator, s.putRule)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/rulesets/{id}/rules/{rule_id}", authn.RolePolicyOperator, s.deleteRule)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/services", authn.RoleViewer, s.listServices)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/services", authn.RolePolicyOperator, s.createService)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/services/{id}", authn.RoleViewer, s.getService)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/services/{id}", authn.RolePolicyOperator, s.putService)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/services/{id}", authn.RolePolicyOperator, s.deleteService)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/address-groups", authn.RoleViewer, s.listAddressGroups)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/address-groups", authn.RolePolicyOperator, s.createAddressGroup)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/address-groups/{id}", authn.RoleViewer, s.getAddressGroup)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/address-groups/{id}", authn.RolePolicyOperator, s.putAddressGroup)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/address-groups/{id}", authn.RolePolicyOperator, s.deleteAddressGroup)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/mode-changes", authn.RolePolicyOperator, s.createModeChange)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/selectors/preview", authn.RoleViewer, s.previewSelector)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/policies/render-dryrun", authn.RoleViewer, s.renderDryRun)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/provisioning-tokens", authn.RoleAdministrator, s.listProvisioningTokens)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/provisioning-tokens", authn.RoleAdministrator, s.mintProvisioningToken)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/provisioning-tokens/{id}", authn.RoleAdministrator, s.revokeProvisioningToken)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/operator-tokens", authn.RoleAdministrator, s.listOperatorTokens)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/operator-tokens", authn.RoleAdministrator, s.mintOperatorToken)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/operator-tokens/{id}", authn.RoleAdministrator, s.revokeOperatorToken)
 }
 
 // Routes lists every method and path pattern the surface serves, in the
@@ -381,12 +400,18 @@ type Me struct {
 	Site           string  `json:"site"`
 	GatewayAddress *string `json:"gateway_address"`
 	Version        string  `json:"version"`
+	Issuer         string  `json:"issuer,omitempty"`
+	Subject        string  `json:"subject,omitempty"`
+	Role           authn.Role `json:"role,omitempty"`
 }
 
 func (s *Server) me(p *authn.Principal) Me {
 	me := Me{Site: s.site, GatewayAddress: optionalString(s.gateway), Version: buildinfo.Version()}
 	if p != nil {
 		me.DisplayName = p.DisplayName
+		me.Issuer = p.Issuer
+		me.Subject = p.Subject
+		me.Role = p.EffectiveRole()
 	}
 	return me
 }

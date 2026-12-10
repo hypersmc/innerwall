@@ -1,4 +1,6 @@
 import { useCallback, useState } from "react";
+import { Navigate } from "react-router";
+import { usePermissions } from "@/auth/permissions";
 import { listProvisioningTokens } from "@/api/fleet";
 import { TabList, UnderlineTab } from "@/components/Tabs";
 import { useResource } from "@/lib/resource";
@@ -11,6 +13,19 @@ import { WorkloadList } from "./WorkloadList";
 // back empty is a fleet of none. The fleet's total has no read, so a
 // fleet with workloads shows no number.
 export function Fleet({ tab }: { tab: "fleet" | "tokens" }) {
+	const { administrator } = usePermissions();
+	if (administrator) return <AdminFleet tab={tab} />;
+	if (tab === "tokens") return <Navigate to="/workloads" replace />;
+	return <ReadFleet />;
+}
+
+function ReadFleet() {
+	const [fresh, setFresh] = useState(false);
+	const onFresh = useCallback((f: boolean) => setFresh(f), []);
+	return <div className="flex min-h-0 flex-1 flex-col"><TabList><UnderlineTab to="/workloads" label="Workloads" count={fresh ? 0 : undefined} end /></TabList><WorkloadList onFresh={onFresh} /></div>;
+}
+
+function AdminFleet({ tab }: { tab: "fleet" | "tokens" }) {
 	const [fresh, setFresh] = useState(false);
 	const onFresh = useCallback((f: boolean) => setFresh(f), []);
 	const { resource: tokens, reload } = useResource(

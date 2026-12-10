@@ -10,8 +10,10 @@ import { countWorkloads } from "@/api/fleet";
 import { listRulesets } from "@/api/policy";
 import type { SyncState, WorkloadCounts } from "@/api/schema";
 import { useSession } from "@/auth/SessionProvider";
+import { PermissionsProvider } from "@/auth/permissions";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useResource } from "@/lib/resource";
+import { settingsLabel } from "@/routes/settings/sections";
 import { type Crumb, PageHeader } from "./PageHeader";
 import { attentionBadge, type Badge, Sidebar } from "./Sidebar";
 
@@ -53,6 +55,13 @@ export function useShell(): ShellContext {
 
 // crumbsFor names the screen for the page header.
 function crumbsFor(pathname: string, search: string): Crumb[] {
+	const settings = matchPath("/settings/:section?", pathname);
+	if (settings) {
+		const label = settingsLabel(settings.params.section ?? "general");
+		return label && label !== "General"
+			? [{ label: "Settings" }, { label }]
+			: [{ label: "Settings" }];
+	}
 	if (pathname.startsWith("/simulation")) {
 		// The ruleset under review, which the review names in the address.
 		const ruleset = new URLSearchParams(search).get("ruleset");
@@ -110,7 +119,7 @@ export function Shell() {
 	if (session.status === "anonymous") {
 		return <Navigate to="/login" replace state={{ from: location.pathname }} />;
 	}
-	return <Frame />;
+	return <PermissionsProvider me={session.me}><Frame /></PermissionsProvider>;
 }
 
 function Frame() {

@@ -158,6 +158,7 @@ func TestWriteEndpointsRequireCredential(t *testing.T) {
 		{http.MethodPost, "/api/v1/mode-changes"}, {http.MethodPost, "/api/v1/selectors/preview"}, {http.MethodPost, "/api/v1/policies/render-dryrun"},
 		{http.MethodGet, "/api/v1/provisioning-tokens"}, {http.MethodPost, "/api/v1/provisioning-tokens"}, {http.MethodDelete, "/api/v1/provisioning-tokens/" + id},
 		{http.MethodGet, "/api/v1/operator-tokens"}, {http.MethodPost, "/api/v1/operator-tokens"}, {http.MethodDelete, "/api/v1/operator-tokens/" + id},
+		{http.MethodGet, "/api/v1/oidc/config"}, {http.MethodPost, "/api/v1/oidc/discovery"},
 	}
 	c := s.client(false)
 	for _, rt := range routes {
@@ -174,6 +175,12 @@ func TestWriteEndpointsRequireCredential(t *testing.T) {
 		covered[rt.method+" "+p] = true
 	}
 	for _, mounted := range api.New(api.Deps{}).Routes() {
+		// These exact public browser login routes have their own tests in
+		// oidc_login_test.go. OIDC configuration and discovery remain protected.
+		switch mounted {
+		case "GET /api/v1/oidc/status", "GET /api/v1/oidc/start", "GET /api/v1/oidc/callback":
+			continue
+		}
 		if strings.Contains(mounted, "/session") || strings.Contains(mounted, "/me") || strings.Contains(mounted, "/flows") || strings.HasSuffix(mounted, "/workloads") || strings.HasSuffix(mounted, "/workloads/{id}") || strings.HasSuffix(mounted, "/workloads/counts") || strings.HasSuffix(mounted, "/rendered-policy") {
 			continue
 		}
