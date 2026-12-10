@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useParams } from "react-router";
@@ -62,6 +63,7 @@ export function WorkloadDetail() {
 	const { id = "" } = useParams();
 	const { pathname } = useLocation();
 	const tab = tabOf(pathname);
+	const { administrator, canEdit } = usePermissions();
 	const shell = useShell();
 	const [range, setRange] = useState<ScreenRange>(() =>
 		screenRange(defaultScreenRange),
@@ -123,7 +125,7 @@ export function WorkloadDetail() {
 
 	const w = wl.data;
 	const rendered = policy.status === "ready" ? policy.data : null;
-	const states = exceptionalStates(w, gaps, range);
+	const states = exceptionalStates(w, gaps, range).map((s) => (s.key === "credential" ? administrator : canEdit) ? s : { ...s, action: undefined });
 	const onRange = (key: ScreenRangeKey) => setRange(screenRange(key));
 	return (
 		<section className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -189,7 +191,7 @@ export function WorkloadDetail() {
 			) : null}
 			<LabelsDialog
 				workload={w}
-				open={editingLabels}
+				open={canEdit && editingLabels}
 				onOpenChange={setEditingLabels}
 				onSaved={() => {
 					setEditingLabels(false);
@@ -199,7 +201,7 @@ export function WorkloadDetail() {
 				}}
 			/>
 			<RetireDialog
-				open={retiring}
+				open={canEdit && retiring}
 				workloads={[w]}
 				onOpenChange={setRetiring}
 				onRetired={() => {
@@ -210,7 +212,7 @@ export function WorkloadDetail() {
 			/>
 			<ModeChangeDialog
 				title="Change mode"
-				open={changing}
+				open={canEdit && changing}
 				workloads={[w]}
 				onOpenChange={setChanging}
 				onChanged={() => {
@@ -242,6 +244,7 @@ function Identity({
 	w: Workload;
 	onChangeMode: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	const gone = retired(w);
 	const removed = enforcementRemoved(w);
 	const health = removed
@@ -299,7 +302,8 @@ function Identity({
 			) : (
 				<button
 					type="button"
-					onClick={onChangeMode}
+					disabled={!canEdit}
+				onClick={onChangeMode}
 					className="shrink-0 type-caption link"
 				>
 					change…
