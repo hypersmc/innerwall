@@ -16,6 +16,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/buildinfo"
 	"github.com/innerwall-dev/innerwall/internal/enroll"
 	"github.com/innerwall-dev/innerwall/internal/fleet"
+	"github.com/innerwall-dev/innerwall/internal/oidclogin"
 	"github.com/innerwall-dev/innerwall/internal/oidcsetup"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
@@ -34,6 +35,7 @@ const maxBodyBytes = 64 << 10
 type Deps struct {
 	// OIDC is the host-configured provider discovery configuration.
 	OIDC oidcsetup.Config
+	OIDCLogin *oidclogin.Manager
 	// Authenticator resolves the credentials the surface is presented,
 	// behind the login endpoint and the authentication middleware.
 	Authenticator authn.Authenticator
@@ -77,6 +79,8 @@ type Deps struct {
 // domain functions the command line calls, holding no logic of its own.
 type Server struct {
 	oidc          oidcsetup.Config
+	oidcLogin     *oidclogin.Manager
+	oidcThrottle  *Throttle
 	operators     *operator.Service
 	reads         *readmodel.Reader
 	authoring     *policy.Authoring
@@ -100,7 +104,12 @@ func New(d Deps) *Server {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	if d.OIDCLogin != nil {
+		d.Authenticator = &oidclogin.Authenticator{Authenticator: d.Authenticator, Manager: d.OIDCLogin}
+	}
 	return &Server{
+		oidcLogin: d.OIDCLogin,
+		oidcThrottle: &Throttle{Limit: d.LoginAttempts, Window: d.LoginWindow, Now: d.Now},
 		oidc:          d.OIDC,
 		operators:     d.Operators,
 		reads:         d.Reads,
@@ -210,6 +219,9 @@ func (s *Server) mount(sf *Surface) {
 	sf.Handle(http.MethodDelete, APIPrefix+"/session", s.deleteSession)
 	sf.Handle(http.MethodGet, APIPrefix+"/me", s.getMe)
 	sf.Handle(http.MethodGet, APIPrefix+"/oidc/config", s.oidcConfig)
+	sf.Handle(http.MethodGet, APIPrefix+"/oidc/status", s.oidcStatus)
+	sf.Handle(http.MethodGet, APIPrefix+"/oidc/start", s.oidcStart)
+	sf.Handle(http.MethodGet, oidclogin.CallbackPath, s.oidcCallback)
 	sf.Handle(http.MethodPost, APIPrefix+"/oidc/discovery", s.testOIDC)
 	sf.Handle(http.MethodGet, APIPrefix+"/flows/rollup", s.getFlowsRollup)
 	sf.Handle(http.MethodGet, APIPrefix+"/flows/gaps", s.getFlowGaps)
