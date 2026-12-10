@@ -15,9 +15,8 @@ info:
 
     ## Authentication
 
-    Every endpoint except `POST /session` requires a credential: the session
-    cookie a login sets, or an operator token as a bearer credential. Both
-    resolve to the one operator; authorization is binary. A request without
+    Every endpoint except `POST /session` and the public OIDC login routes requires a credential: the session
+    cookie a login sets, or an operator token as a bearer credential. Legacy credentials resolve to the local operator; lab OIDC sessions identify an explicitly admitted administrator. Authorization remains full-access for each admitted operator. A request without
     a valid credential is a `401` problem of type `unauthenticated`. Requests
     that are not reads are refused as `403 cross-origin` when a browser marks
     them as coming from another origin.
@@ -1867,6 +1866,12 @@ components:
       type: object
       required: [display_name, site, gateway_address, version]
       properties:
+        issuer:
+          type: string
+          description: Verified external identity issuer; absent for legacy credentials.
+        subject:
+          type: string
+          description: Verified external identity subject; absent for legacy credentials.
         display_name:
           type: [string, "null"]
         site:
