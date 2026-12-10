@@ -28,6 +28,7 @@ import (
 	"github.com/innerwall-dev/innerwall/internal/gateway"
 	innerwallv1 "github.com/innerwall-dev/innerwall/internal/gen/innerwall/v1"
 	"github.com/innerwall-dev/innerwall/internal/ingest"
+	"github.com/innerwall-dev/innerwall/internal/oidclogin"
 	"github.com/innerwall-dev/innerwall/internal/oidcsetup"
 	"github.com/innerwall-dev/innerwall/internal/operator"
 	"github.com/innerwall-dev/innerwall/internal/policy"
@@ -248,11 +249,31 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	// the domain services are injected here, and the listener's handler is
 	// built from the composition the surface returns, its middleware and
 	// routes registered in order.
+	oidcProvider := oidcsetup.Config{
+		Issuer: os.Getenv("INNERWALL_OIDC_ISSUER"),
+		ClientID: os.Getenv("INNERWALL_OIDC_CLIENT_ID"),
+	}
+	oidcCfg := oidclogin.Config{
+		Provider: oidcProvider,
+		Enabled: os.Getenv("INNERWALL_OIDC_ENABLED") == "true",
+		RedirectURI: os.Getenv("INNERWALL_OIDC_REDIRECT_URI"),
+	}
+	if oidcCfg.Enabled {
+		if path := os.Getenv("INNERWALL_OIDC_CLIENT_SECRET_FILE"); path != "" {
+			secret, err := os.ReadFile(path)
+			if err != nil {
+				log.Warn("OIDC secret file could not be read; local login remains available")
+			} else {
+				oidcCfg.ClientSecret = strings.TrimRight(string(secret), "\r\n")
+			}
+		}
+		if err := oidcCfg.Validate(); err != nil {
+			log.Warn("OIDC login not enabled", "reason", err)
+		}
+	}
 	operatorSurface := api.New(api.Deps{
-		OIDC: oidcsetup.Config{
-			Issuer: os.Getenv("INNERWALL_OIDC_ISSUER"),
-			ClientID: os.Getenv("INNERWALL_OIDC_CLIENT_ID"),
-		},
+		OIDC: oidcProvider,
+		OIDCLogin: oidclogin.New(oidcCfg),
 		Authenticator:  operator.NewAuthenticator(operators),
 		Operators:      operators,
 		Reads:          reads,
