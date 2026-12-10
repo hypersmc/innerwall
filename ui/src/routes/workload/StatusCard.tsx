@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { ProblemError } from "@/api/client";
@@ -65,6 +66,7 @@ export function StatusCard({
 	alerts?: readonly ExceptionalState["key"][];
 	onReread: () => void;
 }) {
+	const { administrator, canEdit } = usePermissions();
 	const s = w.sync;
 	// A removed table outranks every sync state: whatever version the
 	// agent acknowledged, the host holds none of it (issue #64).
@@ -131,7 +133,7 @@ export function StatusCard({
 						{s.error}
 					</div>
 				) : null}
-				{gone ? null : <Resend w={w} onReread={onReread} />}
+				{gone || !canEdit ? null : <Resend w={w} onReread={onReread} />}
 			</section>
 			<section aria-labelledby="evidence-card-title" className={card}>
 				<h2 id="evidence-card-title" className={title}>
@@ -198,7 +200,7 @@ export function StatusCard({
 						{w.health.credential.last_error && !gone ? (
 							<div className={note}>{w.health.credential.last_error}</div>
 						) : null}
-						{cred.reenroll ? (
+						{administrator && cred.reenroll ? (
 							<div className="mt-1 type-caption">
 								<Link to="/workloads/tokens" className="link">
 									Mint a provisioning token
