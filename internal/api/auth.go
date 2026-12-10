@@ -21,6 +21,9 @@ const SessionCookie = "innerwall_session"
 // whole list.
 var publicRoutes = map[string]struct{}{
 	http.MethodPost + " " + APIPrefix + "/session": {},
+	http.MethodGet + " " + APIPrefix + "/oidc/status": {},
+	http.MethodGet + " " + APIPrefix + "/oidc/start": {},
+	http.MethodGet + " " + APIPrefix + "/oidc/callback": {},
 }
 
 // sessionKey carries the identifier of the session a request authenticated
