@@ -6,6 +6,12 @@ export type OIDCConfig =
 export type DiscoveryResult =
 	operations["testOIDCDiscovery"]["responses"][200]["content"]["application/json"];
 
+export function getOIDCLoginStatus(): Promise<
+	operations["getOIDCLoginStatus"]["responses"][200]["content"]["application/json"]
+> {
+	return request("GET", "/oidc/status");
+}
+
 export function getOIDCConfig(): Promise<OIDCConfig> {
 	return request("GET", "/oidc/config");
 }
