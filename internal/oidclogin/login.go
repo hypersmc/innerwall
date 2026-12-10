@@ -27,6 +27,8 @@ import (
 const (
 	CallbackPath = "/api/v1/oidc/callback"
 	AdminRole = "Innerwall.Admin"
+	PolicyOperatorRole = "Innerwall.PolicyOperator"
+	ViewerRole = "Innerwall.Viewer"
 	sessionPrefix = "oidc_"
 	maxEntries = 1024
 	transactionTTL = 5 * time.Minute
@@ -197,19 +199,25 @@ type claims struct {
 	AuthorizedParty string `json:"azp"`
 }
 
-// principal accepts only verified, explicitly assigned administrative users.
+// principal accepts only verified users with explicitly assigned application roles.
 // No default role, email matching or automatic admission is permitted.
 func principal(id *oidc.IDToken, c claims, nonce, clientID string) (authn.Principal, error) {
 	if id.Subject == "" || len(id.Subject) > 1024 || len(id.Issuer) > 2048 ||
 		subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 ||
 		len(id.Audience) != 1 || id.Audience[0] != clientID ||
-		(c.AuthorizedParty != "" && c.AuthorizedParty != clientID) ||
-		!slices.Contains(c.Roles, AdminRole) {
+		(c.AuthorizedParty != "" && c.AuthorizedParty != clientID) {
 		return authn.Principal{}, errDenied
+	}
+	var role authn.Role
+	switch {
+	case slices.Contains(c.Roles, AdminRole): role = authn.RoleAdministrator
+	case slices.Contains(c.Roles, PolicyOperatorRole): role = authn.RolePolicyOperator
+	case slices.Contains(c.Roles, ViewerRole): role = authn.RoleViewer
+	default: return authn.Principal{}, errDenied
 	}
 	name := strings.TrimSpace(c.Name)
 	if name == "" || len(name) > 512 { name = id.Subject }
-	return authn.Principal{DisplayName: &name, Issuer: id.Issuer, Subject: id.Subject}, nil
+	return authn.Principal{DisplayName: &name, Issuer: id.Issuer, Subject: id.Subject, Role: role}, nil
 }
 
 // Complete consumes the transaction before exchanging the authorization
@@ -236,7 +244,7 @@ func (m *Manager) Complete(ctx context.Context, state, browser, code string) (st
 	var c claims
 	if err := id.Claims(&c); err != nil { return "", 0, errors.New("OIDC ID token claims invalid") }
 	p, err := principal(id, c, t.nonce, cfg.ClientID)
-	if err != nil { return "", 0, errors.New("OIDC identity, nonce, audience or required administrator role not accepted") }
+	if err != nil { return "", 0, errors.New("OIDC identity, nonce, audience or required application role not accepted") }
 	ttl := min(sessionTTL, time.Until(id.Expiry))
 	if ttl < time.Second { return "", 0, errDenied }
 	return m.mint(p, ttl)
