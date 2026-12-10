@@ -76,3 +76,28 @@ func TestTenantAndRedirectValidation(t *testing.T) {
 	m.config.RedirectURI = "http://innerwall.example/api/v1/oidc/callback"
 	if m.Enabled() { t.Fatal("HTTP redirect accepted") }
 }
+
+func TestAdmissionFailureReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		change func(*oidc.IDToken, *claims)
+		want string
+	}{
+		{"missing subject", func(id *oidc.IDToken, _ *claims) { id.Subject = "" }, "OIDC subject or issuer invalid"},
+		{"nonce", func(id *oidc.IDToken, _ *claims) { id.Nonce = "wrong" }, "OIDC nonce mismatch"},
+		{"audience", func(id *oidc.IDToken, _ *claims) { id.Audience = []string{"other"} }, "OIDC audience mismatch"},
+		{"authorized party", func(_ *oidc.IDToken, c *claims) { c.AuthorizedParty = "other" }, "OIDC authorized party mismatch"},
+		{"missing roles", func(_ *oidc.IDToken, c *claims) { c.Roles = nil }, "OIDC ID token has no roles claim values"},
+		{"unknown roles", func(_ *oidc.IDToken, c *claims) { c.Roles = []string{"Other"} }, "OIDC ID token has no recognized Innerwall application role"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := &oidc.IDToken{Issuer: "https://issuer.example", Subject: "subject", Audience: []string{"client"}, Nonce: "nonce"}
+			c := claims{Roles: []string{AdminRole}}
+			tc.change(id, &c)
+			_, err := principal(id, c, "nonce", "client")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
