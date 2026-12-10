@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { ProblemError } from "@/api/client";
+import { getOIDCLoginStatus } from "@/api/oidc";
 import { ProblemType } from "@/api/schema";
 import { useSession } from "@/auth/SessionProvider";
 import { Icon } from "@/components/Icon";
@@ -131,7 +132,31 @@ export function Login() {
 						</Button>
 					</form>
 				)}
+				<OIDCSignIn failed={new URLSearchParams(location.search).has("oidc_error")} />
 			</div>
+		</div>
+	);
+}
+
+function OIDCSignIn({ failed }: { failed: boolean }) {
+	const [enabled, setEnabled] = useState(false);
+	useEffect(() => {
+		let active = true;
+		getOIDCLoginStatus().then(
+			(result) => { if (active) setEnabled(result.enabled); },
+			() => { if (active) setEnabled(false); },
+		);
+		return () => { active = false; };
+	}, []);
+	if (!enabled && !failed) return null;
+	return (
+		<div className="mt-4 space-y-3 border-t border-hairline pt-4">
+			{failed ? <p role="alert" className="type-caption text-status-critical-fg">SSO sign-in failed. Check your application assignment or ask the administrator. Local sign-in remains available.</p> : null}
+			{enabled ? (
+				<Button asChild variant="secondary" size="block">
+					<a href="/api/v1/oidc/start">Sign in with SSO</a>
+				</Button>
+			) : null}
 		</div>
 	);
 }
