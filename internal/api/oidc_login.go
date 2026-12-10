@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/innerwall-dev/innerwall/internal/oidclogin"
 )
 
 const oidcBrowserCookie = "__Host-innerwall_oidc"
@@ -45,7 +44,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	}
 	location, browser, err := s.oidcLogin.Start(r.Context())
 	if err != nil {
-		s.log.Warn("OIDC start refused")
+		s.log.Warn("OIDC start refused", "reason", err)
 		oidcFailure(w, r)
 		return
 	}
@@ -72,7 +71,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ttl, err := s.oidcLogin.Complete(r.Context(), q.Get("state"), cookie.Value, q.Get("code"))
 	if err != nil {
-		s.log.Warn("OIDC callback refused")
+		s.log.Warn("OIDC callback refused", "reason", err)
 		oidcFailure(w, r)
 		return
 	}
@@ -89,5 +88,3 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/simulation", http.StatusSeeOther)
 }
 
-// Keep the callback path shared with the host-configured redirect validator.
-var _ = oidclogin.CallbackPath
