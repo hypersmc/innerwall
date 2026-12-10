@@ -20,7 +20,7 @@ const descriptions: Record<string, string> = {
 };
 
 const unavailable: Record<string, string> = {
-	users: "This version has a single operator and no role-based permissions. Multi-user management needs backend support.",
+	users: "Lab SSO identifies admitted administrators individually. Persistent user management and granular roles are not implemented yet.",
 	certificates: "Certificate management is not exposed by this console. Configure certificates on the control-plane host.",
 	retention: "Retention settings are not editable in this console.",
 	notifications: "Notification configuration has not been implemented in this console.",
@@ -102,7 +102,9 @@ function General() {
 			</Section>
 			<Section title="Operator" description="The current authenticated operator.">
 				<Row label="Display name">{me.display_name ?? "Operator"}</Row>
-				<Row label="Authorization">Single operator</Row>
+				<Row label="Authorization">{me.issuer ? "SSO administrator" : "Local operator"}</Row>
+				{me.issuer ? <Row label="Identity issuer">{me.issuer}</Row> : null}
+				{me.subject ? <Row label="Identity subject"><span className="type-mono-sm">{me.subject}</span></Row> : null}
 			</Section>
 		</>
 	);
@@ -131,10 +133,10 @@ function Appearance() {
 function Authentication() {
 	return (
 		<>
-		<Section title="Sign-in" description="Authentication remains the single-operator model of ADR-0021.">
+		<Section title="Sign-in" description="Local emergency sign-in remains available. SSO is an opt-in lab feature.">
 			<Row label="Sign-in method">Local operator password</Row>
-			<Row label="Authorization">Single operator</Row>
-			<Row label="Delegated sign-on (SSO)">Not supported</Row>
+			<Row label="Authorization">Full operator access</Row>
+			<Row label="Role-based access">Not supported</Row>
 			<div className="space-y-2 px-4 py-3 text-secondary">
 				<p>To change the operator password, run this command on the control-plane host with the required database access:</p>
 				<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm text-primary">
