@@ -152,7 +152,7 @@ func (m *Manager) oauthConfig(metadata oidcsetup.Metadata) oauth2.Config {
 func (m *Manager) Start(ctx context.Context) (location, browser string, err error) {
 	if !m.Enabled() { return "", "", errDenied }
 	metadata, err := oidcsetup.Discover(ctx, m.config.Provider)
-	if err != nil { return "", "", errDenied }
+	if err != nil { return "", "", errors.New("OIDC discovery failed") }
 	state, err := randomSecret()
 	if err != nil { return "", "", err }
 	browser, err = randomSecret()
@@ -217,26 +217,26 @@ func principal(id *oidc.IDToken, c claims, nonce, clientID string) (authn.Princi
 func (m *Manager) Complete(ctx context.Context, state, browser, code string) (string, time.Duration, error) {
 	if !m.Enabled() { return "", 0, errDenied }
 	t, err := m.consume(state, browser)
-	if err != nil || code == "" || len(code) > 8192 { return "", 0, errDenied }
+	if err != nil || code == "" || len(code) > 8192 { return "", 0, errors.New("OIDC state, browser binding or code invalid") }
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	ctx = oidc.ClientContext(ctx, m.client)
 	cfg := m.oauthConfig(t.metadata)
 	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(t.verifier))
-	if err != nil { return "", 0, errDenied }
+	if err != nil { return "", 0, errors.New("OIDC authorization code exchange failed") }
 	raw, ok := token.Extra("id_token").(string)
-	if !ok || len(raw) > 64<<10 { return "", 0, errDenied }
+	if !ok || len(raw) > 64<<10 { return "", 0, errors.New("OIDC response missing a usable ID token") }
 	keys := oidc.NewRemoteKeySet(ctx, t.metadata.JWKSURI)
 	verifier := oidc.NewVerifier(m.config.Provider.Issuer, keys, &oidc.Config{
 		ClientID: m.config.Provider.ClientID,
 		SupportedSigningAlgs: []string{"RS256"},
 	})
 	id, err := verifier.Verify(ctx, raw)
-	if err != nil { return "", 0, errDenied }
+	if err != nil { return "", 0, errors.New("OIDC ID token verification failed") }
 	var c claims
-	if err := id.Claims(&c); err != nil { return "", 0, errDenied }
+	if err := id.Claims(&c); err != nil { return "", 0, errors.New("OIDC ID token claims invalid") }
 	p, err := principal(id, c, t.nonce, cfg.ClientID)
-	if err != nil { return "", 0, err }
+	if err != nil { return "", 0, errors.New("OIDC identity, nonce, audience or required administrator role not accepted") }
 	ttl := min(sessionTTL, time.Until(id.Expiry))
 	if ttl < time.Second { return "", 0, errDenied }
 	return m.mint(p, ttl)
