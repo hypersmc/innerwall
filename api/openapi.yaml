@@ -16,7 +16,7 @@ info:
     ## Authentication
 
     Every endpoint except `POST /session` and the public OIDC login routes requires a credential: the session
-    cookie a login sets, or an operator token as a bearer credential. Legacy credentials resolve to the local operator; lab OIDC sessions identify an explicitly admitted administrator. Authorization remains full-access for each admitted operator. A request without
+    cookie a login sets, or an operator token as a bearer credential. Legacy credentials resolve to the local administrator; lab OIDC sessions carry a verified assigned role. Protected endpoints enforce minimum roles and refuse insufficient privilege with 403 forbidden. A request without
     a valid credential is a `401` problem of type `unauthenticated`. Requests
     that are not reads are refused as `403 cross-origin` when a browser marks
     them as coming from another origin.
@@ -1802,6 +1802,7 @@ components:
           description: The stable identifier of the condition.
           enum:
             - "urn:innerwall:problem:unauthenticated"
+            - "urn:innerwall:problem:forbidden"
             - "urn:innerwall:problem:invalid-credentials"
             - "urn:innerwall:problem:no-password"
             - "urn:innerwall:problem:cross-origin"
@@ -1866,6 +1867,10 @@ components:
       type: object
       required: [display_name, site, gateway_address, version]
       properties:
+        role:
+          type: string
+          enum: [administrator, policy_operator, viewer]
+          description: Effective operator role, including legacy local and automation administrators.
         issuer:
           type: string
           description: Verified external identity issuer; absent for legacy credentials.
