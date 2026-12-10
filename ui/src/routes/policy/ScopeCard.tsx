@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import type { Finding, Selector } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { Eyebrow, modes, syncStates } from "@/components/fleet/status";
 import { Icon } from "@/components/Icon";
 import { count } from "@/lib/format";
@@ -44,6 +45,7 @@ export function ScopeCard({
 	onRefused?: (holds: boolean) => void;
 	footer?: ReactNode;
 }) {
+	const { canEdit } = usePermissions();
 	const keys = Object.keys(scope).sort();
 	return (
 		<section
@@ -72,10 +74,10 @@ export function ScopeCard({
 								/>
 							</Fragment>
 						))}
-						{keys.length > 0 ? (
+						{canEdit && keys.length > 0 ? (
 							<span className="type-control text-tertiary">AND</span>
 						) : null}
-						<AddInput
+						{canEdit ? <AddInput
 							label="Add a scope requirement"
 							placeholder="key = value | value"
 							// A requirement typed and left pending is committed
@@ -94,7 +96,7 @@ export function ScopeCard({
 								onChange(next);
 								return undefined;
 							}}
-						/>
+						/> : null}
 					</div>
 					{keys.map((k) => (
 						<FindingLines key={k} findings={findings.keys[k]} />
@@ -125,6 +127,7 @@ function Requirement({
 	failed: boolean;
 	onRemove: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	return (
 		<span
 			className={cn(
@@ -145,14 +148,14 @@ function Requirement({
 					<span className="text-tertiary">(no values)</span>
 				)}
 			</span>
-			<button
+			{canEdit ? <button
 				type="button"
 				aria-label={`Remove ${k}`}
 				onClick={onRemove}
 				className="group/rm -mr-0.5 inline-flex cursor-pointer items-center rounded-inner"
 			>
 				<Icon name="x" className="size-3.5 group-hover/rm:text-icon-active" />
-			</button>
+			</button> : null}
 		</span>
 	);
 }
