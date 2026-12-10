@@ -202,18 +202,27 @@ type claims struct {
 // principal accepts only verified users with explicitly assigned application roles.
 // No default role, email matching or automatic admission is permitted.
 func principal(id *oidc.IDToken, c claims, nonce, clientID string) (authn.Principal, error) {
-	if id.Subject == "" || len(id.Subject) > 1024 || len(id.Issuer) > 2048 ||
-		subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 ||
-		len(id.Audience) != 1 || id.Audience[0] != clientID ||
-		(c.AuthorizedParty != "" && c.AuthorizedParty != clientID) {
-		return authn.Principal{}, errDenied
+	if id.Subject == "" || len(id.Subject) > 1024 || len(id.Issuer) > 2048 {
+		return authn.Principal{}, errors.New("OIDC subject or issuer invalid")
+	}
+	if subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(nonce)) != 1 {
+		return authn.Principal{}, errors.New("OIDC nonce mismatch")
+	}
+	if len(id.Audience) != 1 || id.Audience[0] != clientID {
+		return authn.Principal{}, errors.New("OIDC audience mismatch")
+	}
+	if c.AuthorizedParty != "" && c.AuthorizedParty != clientID {
+		return authn.Principal{}, errors.New("OIDC authorized party mismatch")
+	}
+	if len(c.Roles) == 0 {
+		return authn.Principal{}, errors.New("OIDC ID token has no roles claim values")
 	}
 	var role authn.Role
 	switch {
 	case slices.Contains(c.Roles, AdminRole): role = authn.RoleAdministrator
 	case slices.Contains(c.Roles, PolicyOperatorRole): role = authn.RolePolicyOperator
 	case slices.Contains(c.Roles, ViewerRole): role = authn.RoleViewer
-	default: return authn.Principal{}, errDenied
+	default: return authn.Principal{}, errors.New("OIDC ID token has no recognized Innerwall application role")
 	}
 	name := strings.TrimSpace(c.Name)
 	if name == "" || len(name) > 512 { name = id.Subject }
@@ -244,7 +253,7 @@ func (m *Manager) Complete(ctx context.Context, state, browser, code string) (st
 	var c claims
 	if err := id.Claims(&c); err != nil { return "", 0, errors.New("OIDC ID token claims invalid") }
 	p, err := principal(id, c, t.nonce, cfg.ClientID)
-	if err != nil { return "", 0, errors.New("OIDC identity, nonce, audience or required application role not accepted") }
+	if err != nil { return "", 0, err }
 	ttl := min(sessionTTL, time.Until(id.Expiry))
 	if ttl < time.Second { return "", 0, errDenied }
 	return m.mint(p, ttl)
