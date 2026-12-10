@@ -85,6 +85,14 @@ func ConsoleHandler(tree fs.FS) http.Handler {
 			writeProblem(w, problemNotFound)
 			return
 		}
+		// Minimal container images may not ship a MIME database for fonts.
+		// Declare their registered types explicitly instead of sniffing bytes.
+		switch strings.ToLower(path.Ext(name)) {
+		case ".woff2":
+			w.Header().Set("Content-Type", "font/woff2")
+		case ".woff":
+			w.Header().Set("Content-Type", "font/woff")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// The tree is embedded, so there is no modification time worth
 		// telling a browser; the entity tag and the immutable marking
