@@ -7,7 +7,7 @@ import (
 )
 
 // oidcConfig reports host-provisioned settings without exposing credentials.
-// Discovery is preparatory; it never enables a new login method.
+// Discovery itself never enables a new login method.
 func (s *Server) oidcConfig(w http.ResponseWriter, _ *http.Request) {
 	result := struct {
 		Configured   bool   `json:"configured"`
@@ -15,7 +15,7 @@ func (s *Server) oidcConfig(w http.ResponseWriter, _ *http.Request) {
 		ClientID     string `json:"client_id"`
 		Error        string `json:"configuration_error"`
 		LoginEnabled bool   `json:"login_enabled"`
-	}{Configured: s.oidc.Issuer != ""}
+	}{Configured: s.oidc.Issuer != "", LoginEnabled: s.oidcLogin.Enabled()}
 	if err := s.oidc.Validate(); err != nil {
 		result.Error = err.Error()
 	} else {
