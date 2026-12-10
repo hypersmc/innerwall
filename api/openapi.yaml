@@ -129,6 +129,60 @@ security:
   - session: []
   - bearer: []
 paths:
+  /oidc/status:
+    get:
+      operationId: getOIDCLoginStatus
+      tags: [session]
+      summary: Check whether lab OIDC sign-in is configured.
+      security: []
+      responses:
+        "200":
+          description: Login availability only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled:
+                    type: boolean
+  /oidc/start:
+    get:
+      operationId: startOIDCLogin
+      tags: [session]
+      summary: Begin a browser-bound OIDC authorization flow.
+      security: []
+      responses:
+        "303":
+          description: Redirect to the configured provider, or to local login on failure.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+  /oidc/callback:
+    get:
+      operationId: completeOIDCLogin
+      tags: [session]
+      summary: Complete a browser-bound OIDC authorization flow.
+      security: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "303":
+          description: Redirect to the console on success, or to local login on failure.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
   /oidc/config:
     get:
       operationId: getOIDCConfig
@@ -136,7 +190,7 @@ paths:
       summary: Read host-provisioned OIDC discovery settings.
       responses:
         "200":
-          description: Configuration status; login remains disabled.
+          description: Host-provisioned configuration and lab login status.
           content:
             application/json:
               schema:
