@@ -17,8 +17,8 @@ const SessionCookie = "innerwall_session"
 
 // publicRoutes are the only requests under the API prefix served without a
 // credential, named explicitly so a new endpoint cannot land on the
-// unauthenticated side by omission (ADR-0021). The login endpoint is the
-// whole list.
+// unauthenticated side by omission. Only password login and the explicit
+// OIDC browser flow and availability routes are public.
 var publicRoutes = map[string]struct{}{
 	http.MethodPost + " " + APIPrefix + "/session": {},
 	http.MethodGet + " " + APIPrefix + "/oidc/status": {},
