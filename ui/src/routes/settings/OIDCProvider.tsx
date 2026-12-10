@@ -35,7 +35,7 @@ export function OIDCProvider() {
 			<div className="space-y-1 border-b border-hairline px-4 py-3">
 				<h3 className="type-dense-strong text-primary">OpenID Connect provider</h3>
 				<p className="type-caption text-secondary">
-					Provider discovery and opt-in lab sign-in. Admission requires the Innerwall.Admin app role.
+					Provider discovery and opt-in lab sign-in. Admission requires an assigned Innerwall.Admin, Innerwall.PolicyOperator or Innerwall.Viewer app role.
 				</p>
 			</div>
 			<div className="space-y-4 p-4">
