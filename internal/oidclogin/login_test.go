@@ -23,7 +23,16 @@ func testManager() *Manager {
 func TestExplicitAdmission(t *testing.T) {
 	id := &oidc.IDToken{Issuer: "https://issuer.example", Subject: "subject", Audience: []string{"client"}, Nonce: "nonce"}
 	p, err := principal(id, claims{Name: "Test", Roles: []string{AdminRole}}, "nonce", "client")
-	if err != nil || p.Subject != "subject" || p.Issuer != id.Issuer { t.Fatalf("principal: %+v %v", p, err) }
+	if err != nil || p.Subject != "subject" || p.Issuer != id.Issuer || p.Role != authn.RoleAdministrator { t.Fatalf("principal: %+v %v", p, err) }
+	for _, tc := range []struct { roles []string; want authn.Role }{
+		{[]string{ViewerRole}, authn.RoleViewer},
+		{[]string{PolicyOperatorRole}, authn.RolePolicyOperator},
+		{[]string{ViewerRole, PolicyOperatorRole}, authn.RolePolicyOperator},
+		{[]string{ViewerRole, AdminRole}, authn.RoleAdministrator},
+	} {
+		p, err := principal(id, claims{Roles: tc.roles}, "nonce", "client")
+		if err != nil || p.Role != tc.want { t.Fatalf("role mapping %v: %+v %v", tc.roles, p, err) }
+	}
 	for _, c := range []claims{{}, {Roles: []string{"Viewer"}}, {Roles: []string{AdminRole}, AuthorizedParty: "other"}} {
 		if _, err := principal(id, c, "nonce", "client"); err == nil { t.Fatal("unauthorized principal accepted") }
 	}
