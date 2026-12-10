@@ -11,8 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Lockup } from "@/shell/Logo";
 
-// The login screen. The password is the only credential a browser
-// presents (ADR-0021); the surface's refusals are rendered inline, and
+// The login screen preserves local password authentication alongside the
+// optional lab SSO flow; the surface's refusals are rendered inline, and
 // the one that means "this control plane has no password yet" replaces
 // the form with the instruction to set one on the host, since no
 // endpoint can.
