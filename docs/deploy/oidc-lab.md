@@ -10,8 +10,8 @@ It is experimental, not a production-ready identity/RBAC implementation.
   Web redirect URI. Use trusted TLS for the operator listener.
 - Define an enabled app role with allowed member types Users/Groups and value
   Innerwall.Admin. In Enterprise applications, require assignment and assign
-  only designated test administrators to this role.
-- A signed ID token without that exact role is refused even if authentication
+  only designated test administrators to this role. Optionally add enabled Users/Groups roles Innerwall.PolicyOperator and Innerwall.Viewer and assign test users to them.
+- A signed ID token without any of the three exact recognized roles is refused even if authentication
   at the identity provider succeeded. No Graph API permissions are needed by
   this implementation; its scopes are openid and profile.
 - Create a short-lived client secret. Mount its value as a read-only file
@@ -37,7 +37,7 @@ state, a browser-bound HttpOnly Secure SameSite=Lax transaction cookie,
 and nonce. Transactions expire after five minutes and are consumed once.
 The callback exchanges the code on the server and uses go-oidc to check
 issuer, audience, signature and expiry; it checks nonce, authorized party,
-subject and the administrator app role before minting an independent session.
+subject and the recognized application role before minting an independent session.
 Identity is the verified issuer and subject, not a mutable email address.
 The external session is process-local, identified by a random cookie whose
 digest is stored, expires after at most 30 minutes or the ID token expiry,
@@ -49,9 +49,7 @@ sessions, and role removal at the provider may take until the external
 session expires. Sign-out ends Innerwall's session, not the provider's
 session. Admitted SSO administrators have full operator permissions,
 including minting persistent operator API tokens. Revoke those tokens
-separately when withdrawing access. There is no granular RBAC, persistent
-external user registry, per-principal administrative revocation or audit
-trail yet. No agent listener or database schema changes are made.
+separately when withdrawing access. The API now enforces three fixed roles: Administrator (all operations), Policy Operator (policy and workload changes), and Viewer (read access, selector previews and policy dry runs). All credential management and OIDC configuration are administrator-only. Multiple recognized role assignments resolve to the highest privilege. There is no custom role editor, persistent external user registry, per-principal administrative revocation or audit trail yet. No agent listener or database schema changes are made.
 
 ## Validation before enabling
 
