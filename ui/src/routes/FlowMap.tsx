@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Centered, EmptyState } from "@/components/EmptyState";
@@ -548,17 +549,18 @@ function NoFlows({
 
 // Fresh-install state of the flow map (design screen 18).
 function FreshMap() {
+	const { administrator } = usePermissions();
 	return (
 		<Centered>
 			<EmptyState
 				title="No flows observed yet"
 				icon="network"
 				width={480}
-				actions={
+				actions={administrator ? (
 					<Button asChild className="self-start">
 						<Link to="/workloads/tokens">Open provisioning tokens</Link>
 					</Button>
-				}
+				) : null}
 			>
 				The map draws inbound traffic between label groups as agents report it.
 				Enroll workloads and give them a few minutes in visibility mode.
