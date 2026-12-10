@@ -35,7 +35,7 @@ export function OIDCProvider() {
 			<div className="space-y-1 border-b border-hairline px-4 py-3">
 				<h3 className="type-dense-strong text-primary">OpenID Connect provider</h3>
 				<p className="type-caption text-secondary">
-					Provider discovery is available for testing. External sign-in is not enabled.
+					Provider discovery and opt-in lab sign-in. Admission requires the Innerwall.Admin app role.
 				</p>
 			</div>
 			<div className="space-y-4 p-4">
@@ -48,6 +48,8 @@ export function OIDCProvider() {
 						<dl className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
 							<dt className="text-secondary">Provider configuration</dt>
 							<dd>{resource.data.configured ? resource.data.configuration_error ? "Invalid" : "Configured on host" : "Not configured"}</dd>
+							<dt className="text-secondary">SSO login</dt>
+							<dd>{resource.data.login_enabled ? "Enabled (lab)" : "Disabled"}</dd>
 							<dt className="text-secondary">Issuer</dt>
 							<dd className="break-all type-mono-sm">{resource.data.issuer || "Not set"}</dd>
 							<dt className="text-secondary">Client ID</dt>
@@ -57,7 +59,7 @@ export function OIDCProvider() {
 							<p className="text-secondary">{resource.data.configuration_error}</p>
 						) : null}
 						<p className="text-secondary">
-							Set INNERWALL_OIDC_ISSUER and optionally INNERWALL_OIDC_CLIENT_ID in the control-plane container environment, then recreate the container. For Microsoft Entra ID use the tenant GUID in the issuer URL.
+							Configure issuer, client ID, HTTPS redirect URI, and client secret file on the control-plane host. Set INNERWALL_OIDC_ENABLED=true only after assigning the required app role. External sessions last at most 30 minutes and end on restart.
 						</p>
 						<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm">https://login.microsoftonline.com/TENANT-GUID/v2.0</code>
 						<Button onClick={test} disabled={busy || !resource.data.configured || Boolean(resource.data.configuration_error)}>
