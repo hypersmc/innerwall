@@ -1,6 +1,7 @@
 import { type ReactNode, useId } from "react";
 import { Navigate, NavLink, useParams } from "react-router";
 import { useMe } from "@/auth/SessionProvider";
+import { permissionsFor } from "@/auth/permissions";
 import { OIDCProvider } from "@/routes/settings/OIDCProvider";
 import { OperatorTokens } from "@/routes/settings/OperatorTokens";
 import { settingsGroups, settingsLabel, settingsPath } from "@/routes/settings/sections";
@@ -30,7 +31,7 @@ export function Settings() {
 	const { section = "general" } = useParams();
 	const title = settingsLabel(section);
 	const me = useMe();
-	const admin = me.role === "administrator" || (!me.issuer && !me.role);
+	const admin = permissionsFor(me).administrator;
 	if (!title) return <Navigate to="/settings" replace />;
 	return (
 		<div className="flex min-h-full flex-1 flex-col gap-5 px-4 py-5 sm:px-8">
@@ -44,7 +45,7 @@ export function Settings() {
 						<div key={group.label} className="space-y-1">
 							<h2 className="px-2 type-meta-label text-tertiary">{group.label}</h2>
 							<div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1">
-								{group.items.map((item) => (
+								{group.items.filter((item) => admin || !["authentication", "api-tokens", "certificates", "retention", "notifications", "audit"].includes(item.id)).map((item) => (
 									<NavLink
 										key={item.id}
 										to={settingsPath(item.id)}
