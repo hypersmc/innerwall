@@ -49,7 +49,9 @@ export function AccountPopover() {
 	}
 
 	const name = me.display_name ?? "Operator";
-	const kind = me.issuer ? "SSO administrator" : "operator";
+	const kind = me.issuer
+		? me.role === "administrator" ? "SSO administrator" : me.role === "policy_operator" ? "SSO policy operator" : me.role === "viewer" ? "SSO viewer" : "SSO operator"
+		: "operator";
 	const identity = me.site ? `${kind} · ${me.site}` : kind;
 
 	return (
