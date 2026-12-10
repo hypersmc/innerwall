@@ -20,7 +20,6 @@ const descriptions: Record<string, string> = {
 };
 
 const unavailable: Record<string, string> = {
-	users: "Lab SSO identifies admitted administrators individually. Persistent user management and granular roles are not implemented yet.",
 	certificates: "Certificate management is not exposed by this console. Configure certificates on the control-plane host.",
 	retention: "Retention settings are not editable in this console.",
 	notifications: "Notification configuration has not been implemented in this console.",
@@ -30,6 +29,8 @@ const unavailable: Record<string, string> = {
 export function Settings() {
 	const { section = "general" } = useParams();
 	const title = settingsLabel(section);
+	const me = useMe();
+	const admin = me.role === "administrator" || (!me.issuer && !me.role);
 	if (!title) return <Navigate to="/settings" replace />;
 	return (
 		<div className="flex min-h-full flex-1 flex-col gap-5 px-4 py-5 sm:px-8">
@@ -62,7 +63,9 @@ export function Settings() {
 						<h2 className="type-page-title text-primary">{title}</h2>
 						<p className="text-secondary">{descriptions[section]}</p>
 					</header>
-					<SettingsContent key={section} section={section} />
+					{!admin && ["authentication", "api-tokens", "certificates", "retention", "notifications", "audit"].includes(section) ? (
+						<Section title="Administrator access required" description="Your current role cannot manage this section."><p className="p-4 text-secondary">Contact your administrator to request access.</p></Section>
+					) : <SettingsContent key={section} section={section} />}
 				</div>
 			</div>
 		</div>
@@ -77,6 +80,8 @@ function SettingsContent({ section }: { section: string }) {
 			return <Appearance />;
 		case "authentication":
 			return <Authentication />;
+		case "users":
+			return <UsersAndRoles />;
 		case "api-tokens":
 			return <OperatorTokens />;
 		case "system":
@@ -102,7 +107,7 @@ function General() {
 			</Section>
 			<Section title="Operator" description="The current authenticated operator.">
 				<Row label="Display name">{me.display_name ?? "Operator"}</Row>
-				<Row label="Authorization">{me.issuer ? "SSO administrator" : "Local operator"}</Row>
+				<Row label="Authorization">{roleLabel(me.role, Boolean(me.issuer))}</Row>
 				{me.issuer ? <Row label="Identity issuer">{me.issuer}</Row> : null}
 				{me.subject ? <Row label="Identity subject"><span className="type-mono-sm">{me.subject}</span></Row> : null}
 			</Section>
@@ -135,8 +140,8 @@ function Authentication() {
 		<>
 		<Section title="Sign-in" description="Local emergency sign-in remains available. SSO is an opt-in lab feature.">
 			<Row label="Sign-in method">Local operator password</Row>
-			<Row label="Authorization">Full operator access</Row>
-			<Row label="Role-based access">Not supported</Row>
+			<Row label="Authorization">Assigned application role</Row>
+			<Row label="Role-based access">Enabled (lab)</Row>
 			<div className="space-y-2 px-4 py-3 text-secondary">
 				<p>To change the operator password, run this command on the control-plane host with the required database access:</p>
 				<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm text-primary">
@@ -145,6 +150,41 @@ function Authentication() {
 			</div>
 		</Section>
 		<OIDCProvider />
+		</>
+	);
+}
+
+function roleLabel(role: string | undefined, external: boolean) {
+	if (role === "administrator" || (!role && !external)) return "Administrator";
+	if (role === "policy_operator") return "Policy Operator";
+	if (role === "viewer") return "Viewer";
+	return "Unknown";
+}
+
+function UsersAndRoles() {
+	const me = useMe();
+	return (
+		<>
+			<Section title="Current identity" description="Effective role enforced by the control plane.">
+				<Row label="Display name">{me.display_name ?? "Operator"}</Row>
+				<Row label="Role">{roleLabel(me.role, Boolean(me.issuer))}</Row>
+				<Row label="Identity source">{me.issuer ? "OpenID Connect" : "Local operator"}</Row>
+			</Section>
+			<Section title="Application roles" description="Assign roles in your identity provider. The highest recognized assigned role wins.">
+				{[
+					["Administrator", "Innerwall.Admin", "Full operator access, including authentication and token management."],
+					["Policy Operator", "Innerwall.PolicyOperator", "Read access, policy and workload changes. No credential management."],
+					["Viewer", "Innerwall.Viewer", "Read access, selector previews and policy dry runs. No configuration changes."],
+				].map(([label, value, detail]) => (
+					<div key={value} className="space-y-1 px-4 py-3">
+						<div className="flex flex-wrap justify-between gap-2"><span className="type-dense-strong">{label}</span><code className="type-mono-sm text-secondary">{value}</code></div>
+						<p className="text-secondary">{detail}</p>
+					</div>
+				))}
+			</Section>
+			<Section title="User management" description="Assignments remain managed by the identity provider.">
+				<p className="p-4 text-secondary">Persistent user records and individual session revocation are not available yet. Sign out and sign in again to apply changed role assignments.</p>
+			</Section>
 		</>
 	);
 }
