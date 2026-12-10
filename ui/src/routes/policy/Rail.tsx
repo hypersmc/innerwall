@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import type { Ruleset } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { Icon } from "@/components/Icon";
 import { cn } from "@/lib/utils";
 import { definitionViews } from "./Definitions";
@@ -27,6 +28,7 @@ export function Rail({
 	services: number | null;
 	groups: number | null;
 }) {
+	const { canEdit } = usePermissions();
 	return (
 		<aside
 			className="flex w-[216px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-hairline bg-canvas px-2 py-4"
@@ -34,7 +36,7 @@ export function Rail({
 		>
 			<div className="flex items-center pr-0.5 pb-2 pl-2">
 				<span className={railHeading}>Rulesets</span>
-				<Link
+				{canEdit ? <Link
 					to="/policy?new=1"
 					className="group/new ml-auto inline-flex h-6 items-center gap-1 rounded-control px-1.5 type-caption text-secondary hover:bg-wash-hover hover:text-primary"
 					aria-label="Start a new ruleset"
@@ -44,7 +46,7 @@ export function Rail({
 						className="size-3.5 group-hover/new:text-icon-active"
 					/>
 					new
-				</Link>
+				</Link> : null}
 			</div>
 			{rulesets === null ? null : rulesets.length === 0 && !creating ? (
 				<p className="p-2 type-caption text-tertiary">No rulesets yet.</p>
