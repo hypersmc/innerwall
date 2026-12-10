@@ -12,6 +12,10 @@ import (
 // renders a fallback when it is nil.
 type Principal struct {
 	DisplayName *string
+	// Issuer and Subject identify a verified external operator. Both are
+	// empty for the legacy local operator and automation credentials.
+	Issuer string
+	Subject string
 }
 
 // ErrNoPrincipal is a domain function's refusal of a caller whose context
