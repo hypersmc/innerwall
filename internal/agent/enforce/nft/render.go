@@ -17,8 +17,10 @@
 // kernel holds, so that answer survives a crash and never comes from the
 // agent's memory. The chain accepts loopback; when enforced, refuses
 // every packet of a connection carrying the revoked value, logging it as
-// the terminal rule does; accepts established and related traffic; then
-// for every rule, every set it references and every
+// the terminal rule does; accepts established and related traffic; gives
+// a packet that connection tracking classes as invalid its verdict,
+// unlogged (InvalidComment); then for every rule, every set it references
+// and every
 // address family accepts what the rule permits (source in the set, the
 // rule's protocol and ports) while marking the connection with the rule's
 // one stable value from the Allocator, admitting the same traffic unmarked
@@ -27,10 +29,11 @@
 // chain ends in a terminal rule that decides what the policy did not
 // permit: in enforced mode it logs the packet and drops it; in simulation
 // mode it logs the packet, marks the connection as one enforcement would
-// have dropped, and accepts it. The terminal rule and the revoked refusal
-// are the two lines that differ between the two modes; everything else is
-// identical, so a simulation verdict is evidence about exactly the ruleset
-// enforcement would install for a new connection.
+// have dropped, and accepts it. The terminal rule, the invalid line and
+// the revoked refusal are the three lines that differ between the two
+// modes; everything else is identical, so a simulation verdict is
+// evidence about exactly the ruleset enforcement would install for a new
+// connection.
 //
 // The table is changed in place. An activation is one `nft -f`
 // transaction that touches the chain, the sets it references and the
@@ -157,6 +160,11 @@ var ErrUnallocatedRule = errors.New("nft: rule has no allocated connection-mark 
 
 // LogPrefix is the prefix on every logged packet.
 const LogPrefix = "nolateral "
+
+// InvalidComment is the comment on the chain's invalid line, which gives
+// a packet that connection tracking classes as invalid its verdict
+// without logging it.
+const InvalidComment = "nolateral invalid"
 
 // Options parameterize a rendering.
 type Options struct {
@@ -307,7 +315,7 @@ func chainRules(in *Inbound, group uint16) []string {
 	// traffic is established, the reconciliation pass never revokes a
 	// connection this host originated, and nothing after this line can
 	// touch it.
-	rules = append(rules, "ct state established,related accept")
+	rules = append(rules, "ct state established,related accept", invalidRule(in.Mode))
 	for _, r := range in.Rules {
 		match := l4Match(r)
 		for _, id := range r.Sets {
@@ -320,15 +328,49 @@ func chainRules(in *Inbound, group uint16) []string {
 		rules = append(rules, fmt.Sprintf("log prefix \"%s\" group %d drop comment \"nolateral terminal enforced\"", LogPrefix, group))
 	case nolateralv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION:
 		// The log and the counter come before the mark write. A packet
-		// with no connection entry (untracked traffic) ends the rule at
-		// the mark write's read of the connection mark, so it is logged
-		// and counted first, then falls to the chain's policy, which is
-		// accept: the same verdict, and the recording stays complete.
+		// with no connection entry ends the rule at the mark write's
+		// read of the connection mark, so it is logged and counted
+		// first, then falls to the chain's policy, which is accept: the
+		// same verdict. The only such packets that reach this rule are
+		// untracked ones no rule admitted, and recording them is
+		// deliberate: they are traffic the policy did not permit.
+		// Packets classed invalid never get here (invalidRule).
 		rules = append(rules, fmt.Sprintf("log prefix \"%s\" group %d counter ct mark set (ct mark & 0x%08x) | 0x%08x accept comment \"nolateral terminal simulation\"", LogPrefix, group, ForeignMask, WouldBlockMark))
 	case nolateralv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY, nolateralv1.EnforcementMode_ENFORCEMENT_MODE_UNSPECIFIED:
 		// Handled above.
 	}
 	return rules
+}
+
+// invalidRule is the line, directly after the established accept, that
+// gives a packet connection tracking classes as invalid its verdict: a
+// packet that belongs to no connection and starts none, such as a late
+// segment of a connection already closed or one outside the window. It
+// is not a connection, so it must not be counted as one. Without this
+// line it would match a rule's addresses and ports and still fall
+// through, because the marking accept reads the connection mark and the
+// kernel ends the rule for a packet with no entry; the untracked accept
+// does not match it either, since it is invalid, not untracked. It would
+// reach the terminal rule, be logged, and be recorded as a blocked or
+// would-block connection, against a peer the policy may well admit.
+//
+// The line changes no packet's verdict in any mode. Enforced, such a
+// packet was dropped by the terminal rule and is dropped here; in
+// simulation the terminal rule's mark write ended it and the chain's
+// policy accepted it, and it is accepted here. Only the log is gone. The
+// counter lets `nft list` show how many such packets a host sees; the
+// agent never reads rules back, and an activation refills the chain, so
+// it takes no part in any comparison. Untracked traffic is not invalid
+// and does not match: an untracked packet no rule admits still reaches
+// the terminal rule and is logged. A revoked connection has an entry, so
+// it is not invalid either, and the revoked refusal ahead of the
+// established accept still sees it first.
+func invalidRule(mode nolateralv1.EnforcementMode) string {
+	verdict := "accept"
+	if mode == nolateralv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED {
+		verdict = "drop"
+	}
+	return fmt.Sprintf("ct state invalid counter %s comment %q", verdict, InvalidComment)
 }
 
 // revokedRule is the enforced chain's refusal of a revoked connection.

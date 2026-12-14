@@ -492,6 +492,8 @@ func TestNetnsRole(t *testing.T) {
 		runVisibility(t)
 	case "untracked":
 		runUntracked(t)
+	case "invalid":
+		runInvalid(t)
 	case "restart":
 		d := newAgentDriver(nil)
 		if err := d.rec.Restore(context.Background()); err != nil {

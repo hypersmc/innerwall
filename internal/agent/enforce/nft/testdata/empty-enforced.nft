@@ -10,6 +10,7 @@ table inet nolateral {
 		iif "lo" accept
 		ct mark & 0xffff0000 == 0xfffd0000 log prefix "nolateral " group 200 drop comment "nolateral revoked"
 		ct state established,related accept
+		ct state invalid counter drop comment "nolateral invalid"
 		log prefix "nolateral " group 200 drop comment "nolateral terminal enforced"
 	}
 }

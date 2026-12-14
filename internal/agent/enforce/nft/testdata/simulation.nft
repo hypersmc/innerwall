@@ -46,6 +46,7 @@ table inet nolateral {
 		type filter hook input priority filter + 10; policy accept;
 		iif "lo" accept
 		ct state established,related accept
+		ct state invalid counter accept comment "nolateral invalid"
 		ip saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v4 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
 		ip saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v4 tcp dport { 80, 443, 8000-8010 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
 		ip6 saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v6 tcp dport { 80, 443, 8000-8010 } ct state untracked accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"

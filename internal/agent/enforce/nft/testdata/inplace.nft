@@ -9,6 +9,7 @@ flush chain inet nolateral inbound
 add rule inet nolateral inbound iif "lo" accept
 add rule inet nolateral inbound ct mark & 0xffff0000 == 0xfffd0000 log prefix "nolateral " group 200 drop comment "nolateral revoked"
 add rule inet nolateral inbound ct state established,related accept
+add rule inet nolateral inbound ct state invalid counter drop comment "nolateral invalid"
 add rule inet nolateral inbound ip saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v4 tcp dport { 443 } ct state untracked accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"
 add rule inet nolateral inbound ip saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v4 tcp dport { 443 } ct mark set (ct mark & 0x0000ffff) | 0x00010000 accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp mark 1"
 add rule inet nolateral inbound ip6 saddr @s_b9e387f000ed22839a221cbf89ebe7b1_v6 tcp dport { 443 } ct state untracked accept comment "nolateral rule 0191e5c0-0000-7000-8000-000000000001/tcp untracked"

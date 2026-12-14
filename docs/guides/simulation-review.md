@@ -4,7 +4,7 @@ The simulation review is where a ruleset is judged before it is enforced: the re
 
 ## What simulation records
 
-A workload in simulation holds exactly the ruleset it would hold enforced, with one difference: the terminal rule, which meets every new inbound connection no rule admitted, accepts and records instead of dropping (ADR-0020). So every connection is still delivered, and each one is recorded with a decision:
+A workload in simulation holds exactly the ruleset it would hold enforced, with one difference in what it does with traffic no rule admits: the terminal rule, which meets every new inbound connection no rule admitted, accepts and records instead of dropping (ADR-0020). So every connection is still delivered, and each one is recorded with a decision. A packet that belongs to no connection, such as a late segment of a session already closed, is accepted in simulation and dropped enforced, as it always was, and recorded in neither: it is not a connection.
 
 | Mode | A connection a rule admits | A connection no rule admits |
 |---|---|---|

@@ -97,14 +97,15 @@ func TestRenderGolden(t *testing.T) {
 	}
 }
 
-// TestSimulationDiffersInTwoLines is the structural statement of the
+// TestSimulationDiffersInThreeLines is the structural statement of the
 // simulation contract (ADR-0020 decision 5 as amended, ADR-0024): the
-// enforced and simulated renderings of one policy differ in exactly two
-// lines, the revoked refusal, which only the enforced chain holds, ahead
-// of the established accept, and the terminal rule; everything else is
-// identical line for line, so a simulation verdict is evidence about
-// exactly the ruleset enforcement would install for a new connection.
-func TestSimulationDiffersInTwoLines(t *testing.T) {
+// enforced and simulated renderings of one policy differ in exactly
+// three lines, the revoked refusal, which only the enforced chain holds,
+// ahead of the established accept, the invalid line, whose verdict is
+// the mode's, and the terminal rule; everything else is identical line
+// for line, so a simulation verdict is evidence about exactly the
+// ruleset enforcement would install for a new connection.
+func TestSimulationDiffersInThreeLines(t *testing.T) {
 	enforced := strings.Split(render(t, multiRule(nolateralv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED), Options{}), "\n")
 	simulated := strings.Split(render(t, multiRule(nolateralv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION), Options{}), "\n")
 	if len(enforced) != len(simulated)+1 {
@@ -136,10 +137,17 @@ func TestSimulationDiffersInTwoLines(t *testing.T) {
 			differing = append(differing, i)
 		}
 	}
-	if len(differing) != 1 {
-		t.Fatalf("beside the revoked refusal, differing lines = %v, want exactly one, the terminal rule", differing)
+	if len(differing) != 2 {
+		t.Fatalf("beside the revoked refusal, differing lines = %v, want exactly two, the invalid line and the terminal rule", differing)
 	}
-	e, s := rest[differing[0]], simulated[differing[0]]
+	ei, si := strings.TrimSpace(rest[differing[0]]), strings.TrimSpace(simulated[differing[0]])
+	if ei != "ct state invalid counter drop comment \"nolateral invalid\"" || si != "ct state invalid counter accept comment \"nolateral invalid\"" {
+		t.Fatalf("invalid lines = %q / %q, want a counted drop enforced and a counted accept simulated", ei, si)
+	}
+	if strings.TrimSpace(simulated[differing[0]-1]) != "ct state established,related accept" {
+		t.Fatalf("the invalid line does not directly follow the established accept:\n%s", strings.Join(simulated, "\n"))
+	}
+	e, s := rest[differing[1]], simulated[differing[1]]
 	if !strings.Contains(e, "drop") || !strings.Contains(e, "nolateral terminal enforced") {
 		t.Fatalf("enforced terminal line = %q", e)
 	}
@@ -149,6 +157,65 @@ func TestSimulationDiffersInTwoLines(t *testing.T) {
 	// Both log to the same group before their verdict.
 	if !strings.Contains(e, "log prefix \"nolateral \" group 200") || !strings.Contains(s, "log prefix \"nolateral \" group 200") {
 		t.Fatalf("terminal lines do not both log: %q / %q", e, s)
+	}
+}
+
+// TestInvalidLine holds the place and shape of the line that gives a
+// packet connection tracking classes as invalid its verdict (issue
+// #324): in every table that carries sets, with or without rules, it
+// directly follows the established accept and precedes every per-rule
+// accept; it counts, never logs and touches no connection state; it
+// drops enforced and accepts in simulation, the verdict the terminal
+// rule and the chain's policy gave such a packet before; nothing else in
+// the chain names the invalid state; and the untracked accepts and the
+// terminal rule are untouched, so an untracked packet no rule admits is
+// still logged. Visibility holds no such line.
+func TestInvalidLine(t *testing.T) {
+	for _, mode := range []nolateralv1.EnforcementMode{nolateralv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED, nolateralv1.EnforcementMode_ENFORCEMENT_MODE_SIMULATION} {
+		for _, c := range []struct {
+			name   string
+			policy *nolateralv1.WorkloadPolicy
+		}{{"rules", multiRule(mode)}, {"no rules", &nolateralv1.WorkloadPolicy{Version: 1, Mode: mode}}} {
+			policy := c.policy
+			t.Run(mode.String()+"/"+c.name, func(t *testing.T) {
+				verdict := "accept"
+				if mode == nolateralv1.EnforcementMode_ENFORCEMENT_MODE_ENFORCED {
+					verdict = "drop"
+				}
+				want := "ct state invalid counter " + verdict + " comment \"" + InvalidComment + "\""
+				script := render(t, policy, Options{})
+				lines := strings.Split(script, "\n")
+				at := -1
+				for i, line := range lines {
+					line = strings.TrimSpace(line)
+					if strings.Contains(line, "invalid") {
+						if line != want || at >= 0 {
+							t.Fatalf("line naming the invalid state = %q, want exactly one, %q:\n%s", line, want, script)
+						}
+						at = i
+					}
+				}
+				if at < 0 {
+					t.Fatalf("no invalid line:\n%s", script)
+				}
+				if strings.TrimSpace(lines[at-1]) != "ct state established,related accept" {
+					t.Fatalf("the invalid line does not directly follow the established accept:\n%s", script)
+				}
+				next := strings.TrimSpace(lines[at+1])
+				if !strings.Contains(next, "nolateral rule ") && !strings.Contains(next, "nolateral terminal ") {
+					t.Fatalf("the invalid line is followed by %q, want the first per-rule accept or the terminal rule", next)
+				}
+				for _, line := range lines[:at] {
+					if strings.Contains(line, "nolateral rule ") {
+						t.Fatalf("a per-rule accept precedes the invalid line:\n%s", script)
+					}
+				}
+			})
+		}
+	}
+	vis := render(t, multiRule(nolateralv1.EnforcementMode_ENFORCEMENT_MODE_VISIBILITY), Options{})
+	if strings.Contains(vis, "invalid") {
+		t.Fatalf("the visibility table names the invalid state:\n%s", vis)
 	}
 }
 
@@ -190,7 +257,8 @@ func TestVisibilityObservesOnly(t *testing.T) {
 
 // TestRenderStructure checks the invariants every enforced full build
 // has: one transaction (declare, delete, create), the layout marker and
-// the generation map, loopback and established accepted before any rule,
+// the generation map, loopback and established accepted and invalid
+// packets given their verdict before any rule,
 // one kernel set per model set and family, host addresses in plain sets
 // and prefixes in interval sets, rules in canonical order carrying the
 // rule id and mark in their comment, and the terminal rule last.
@@ -208,6 +276,7 @@ func TestRenderStructure(t *testing.T) {
 		`iif "lo" accept`,
 		"ct mark & 0xffff0000 == 0xfffd0000 log prefix \"nolateral \" group 7 drop comment \"nolateral revoked\"",
 		"ct state established,related accept",
+		"ct state invalid counter drop comment \"nolateral invalid\"",
 		"nolateral rule " + ruleWeb + " untracked",
 		"nolateral rule " + ruleWeb + " mark 1",
 		"nolateral rule " + ruleDNS + " untracked",
