@@ -18,6 +18,8 @@ Every endpoint except `POST /api/v1/session` requires a credential, and both for
 curl -H "Authorization: Bearer $NOLATERAL_OPERATOR_TOKEN" https://localhost:8080/api/v1/me
 ```
 
+That holds as written with an operator certificate from an authority the host trusts. Against the generated self-signed certificate, fetch the served certificate, check its fingerprint against the logged one, and pass it with `--cacert` ([verifying it from the command line](../deploy/README.md#operator-surface)); turning verification off is not the answer.
+
 A request without a valid credential is `401 unauthenticated`. A request that is not a read is refused as `403 cross-origin` when a browser marks it as coming from another origin. No endpoint sets or resets the password: the command line on the host does that.
 
 ## Conventions

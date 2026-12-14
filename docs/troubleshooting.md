@@ -122,17 +122,26 @@ The new certificate chains to the same root, so agents already enrolled keep tru
 
 ### Flow byte counts are zero
 
-**Symptom.** A workload's flows arrive with connection counts but zero bytes, and the daemon's log at start reads `connection byte accounting is off; flow byte counts will be zero` with `sysctl=net.netfilter.nf_conntrack_acct`.
+**Symptom.** A workload's flows arrive with connection counts but zero bytes, and the daemon's log at start may read `connection byte accounting is off; flow byte counts will be zero` with `sysctl=net.netfilter.nf_conntrack_acct`.
 
 **Cause.** The kernel keeps per-connection byte counters only when connection-tracking accounting is on, and it is off by default on most distributions. The agent reads flows from connection tracking, so without the counters it sees the connections but not their bytes. This is a host setting the agent does not change.
 
-**Remedy.** Turn accounting on:
+**Remedy.** Turn accounting on, once the daemon has started:
 
 ```sh
 sudo sysctl -w net.netfilter.nf_conntrack_acct=1
 ```
 
-Connections opened after that carry byte counts; ones already open stay at zero. To keep the setting across reboots, add the line `net.netfilter.nf_conntrack_acct = 1` to a file in `/etc/sysctl.d/`. The daemon checks the setting each time it starts and repeats the warning while it is off, so a restart after a reboot shows whether the setting held.
+The setting exists only once the kernel's connection tracking is loaded. On a host where nothing else uses connection tracking, the daemon is what loads it, so before the daemon has first run the command can fail because the key does not exist; run it again after the daemon has started. Connections opened after that carry byte counts; ones already open stay at zero.
+
+To keep the setting across reboots, load connection tracking at boot as well as setting the key there. A line in `/etc/sysctl.d/` alone is applied early in boot, when on such a host connection tracking is not loaded yet, so the key is missing and the line has nothing to set. On a systemd host, modules named in `/etc/modules-load.d/` are loaded before the files in `/etc/sysctl.d/` are applied:
+
+```sh
+echo nf_conntrack | sudo tee /etc/modules-load.d/nf_conntrack.conf
+echo 'net.netfilter.nf_conntrack_acct = 1' | sudo tee /etc/sysctl.d/90-nf_conntrack_acct.conf
+```
+
+After a reboot, `sysctl net.netfilter.nf_conntrack_acct` prints `net.netfilter.nf_conntrack_acct = 1` when the setting held. The daemon reads the setting when its connection-tracking source starts and warns while it is off; if connection tracking is not loaded at that moment there is nothing to read and it does not warn, so the `sysctl` line above, not the absence of the warning, is the check.
 
 ### After the kill switch, the console still shows the workload enforced
 
@@ -148,15 +157,30 @@ Connections opened after that carry byte counts; ones already open stay at zero.
 
 **Cause.** The agent and the control plane are of releases with different wire contracts. v0.7.0 speaks contract version 1; an agent that announces none reads as version 0. The two ends synchronize only at the same version, so the control plane ends the stream before sending anything. The agent keeps enforcing what it holds and keeps redialing; its flow reports and renewals still arrive, but no policy change reaches the host.
 
-**Remedy.** Upgrade the agent to the control plane's release ([the agents](guides/upgrading.md#the-agents)). Its next stream is served. A v0.6 agent does not reach a v0.7.0 control plane at all: v0.7.0 is installed fresh, and each host moves by enrolling again ([from v0.6 to v0.7](guides/upgrading.md#from-v06-to-v07)).
+**Remedy.** Upgrade the agent to the control plane's release ([the agents](guides/upgrading.md#the-agents)). Its next stream is served. A v0.6 agent does not reach a v0.7.0 control plane at all: v0.7.0 is installed fresh, and each host moves by enrolling again ([from v0.6 to v0.7](guides/upgrading.md#from-v06-to-v07), [what each release shows the other](guides/upgrading.md#what-each-release-shows-the-other)).
 
-### Enforcement removed on host after a reboot during the move from v0.6
+### Enrollment fails with "provisioning token is malformed"
 
-**Symptom.** A host being moved from v0.6 was rebooted after its earlier agent was removed, and `sudo nft list tables inet` lists neither `nolateral` nor `innerwall`; once the new agent is enrolled, its workload reads **Enforcement removed on host** until its first snapshot is applied.
+**Symptom.** `nolateral-agent enroll` exits with `nolateral-agent: credential: enroll: rpc error: code = Unauthenticated desc = enroll: provisioning token is malformed`. Nothing is enrolled, and the state directory is left as it was.
 
-**Cause.** Kernel rules do not survive a reboot, and the earlier agent that restored its table at start is gone. Until the new agent's first snapshot builds the `nolateral` table, nothing is enforced on the host.
+**Cause.** The gateway reads a provisioning token's form before it looks the token up, and refuses one it cannot read: a v0.7.0 token is `nl_` followed by its encoded secret. Two tokens fail that way in practice:
 
-**Remedy.** Enroll the new agent and let it reach the control plane: its first snapshot builds the table. The new workload starts in visibility, so the host drops nothing until it is simulated and promoted ([from v0.6 to v0.7](guides/upgrading.md#from-v06-to-v07)).
+- **The abbreviated token from the console's enroll command.** The mint dialog shows the full token once, with a **Copy** button, and below it the enroll command with the token shortened around `…`, which does not run as shown.
+- **A token of the other release.** A v0.6 provisioning token (`iw_…`) is never accepted by a v0.7.0 control plane, and a v0.6 gateway refuses a v0.7.0 token the same way ([what each release shows the other](guides/upgrading.md#what-each-release-shows-the-other)).
+
+**Remedy.** Enroll with the full token of the control plane the host enrolls against: the one the dialog's **Copy** button copies, or the line `nolateral token mint` printed. A token whose plaintext was not kept cannot be shown again; mint a new one.
+
+### No table on the host after a reboot during the move from v0.6
+
+**Symptom.** A host being moved from v0.6 was rebooted after its earlier agent was removed and before the new agent applied its first snapshot. `sudo nft list tables inet` lists neither `nolateral` nor `innerwall`, and the new daemon logs at start `no persisted desired state; the host stays as it is until the first snapshot`. The new workload does not read **Enforcement removed on host**; what it reads depends on how far its agent has got:
+
+- **Its agent has not reached the control plane** (the daemon is not running, or the control plane is unreachable from the host): the workload has never connected. `sync.state` is `offline` and the console says "never connected"; `health.owned_table.state` is `unknown`, and `nolateral workload status` prints `owned table     unknown`.
+- **Its agent is connected and has not yet applied the first snapshot**: `sync.state` is `pending` (the stream just began), and the owned table is still `unknown`, because an agent that holds no desired state expects no table and its heartbeat says nothing about one.
+- **Its agent has applied the first snapshot**: the `nolateral` table is in the kernel, the workload reads Synced, and its next heartbeat reports the table `present`.
+
+**Cause.** Kernel rules do not survive a reboot, and the earlier agent that restored its table at start is gone. The new agent has nothing persisted to restore, so until its first snapshot builds the `nolateral` table, nothing is enforced on the host. **Enforcement removed on host** is reported only by an agent that holds desired state and finds its table gone, which this one does not yet.
+
+**Remedy.** Start the new daemon, enabled at boot, and let it reach the control plane: its first snapshot builds the table, and from then on the table is restored at every start. The new workload starts in visibility, so the host drops nothing until it is simulated and promoted ([from v0.6 to v0.7](guides/upgrading.md#from-v06-to-v07)).
 
 ### An `innerwall` table left in place
 

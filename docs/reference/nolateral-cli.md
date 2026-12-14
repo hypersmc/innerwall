@@ -2,6 +2,8 @@
 
 The control-plane binary, `nolateral`, serves the agent gateway and the operator surface, and carries the command line that administers the same database. Every authoring and fleet command calls the same domain functions the operator surface's handlers call, so the two transports admit and write exactly the same things (ADR-0007, ADR-0021).
 
+This reference writes each command as `nolateral <command>`. Under Docker Compose the binary is `/nolateral` in the control-plane container, so the same command is `docker compose exec nolateral /nolateral <command>`, with `-T` after `exec` when there is no terminal ([the quickstart](../../README.md#with-docker-compose)).
+
 ## Conventions
 
 - **Flags go before or after positional arguments.** `nolateral flows list --since 1h <workload-id>` and `nolateral flows list <workload-id> --since 1h` are the same command; this reference writes flags first. `--` ends the flags, and everything after it is positional. A positional argument beyond those the command takes ends its flags too, and the command refuses it with its usage line. `ruleset update` has the one asymmetry: with `-f` before the ruleset, nothing may follow the ruleset, because earlier versions ignored what did ([ruleset](#ruleset)). Flags take one dash or two (`-since` and `--since` are the same flag).

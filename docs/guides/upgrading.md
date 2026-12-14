@@ -71,6 +71,13 @@ A v0.7.0 control plane is a new stack, and state from the earlier release is not
 2. **Set it up as a new control plane.** Set the operator password (`nolateral operator set-password`), author the rulesets, services and address groups, and mint provisioning tokens for the hosts. A token of the earlier release is not accepted.
 3. **Retire the earlier control plane** once every host is moved. Until then it keeps serving the agents that have not moved; the two stacks share nothing. Its database and its `innerwall-state` volume are not read by v0.7.0.
 
+**Two control planes while hosts move.** Until the last host has moved, both control planes run, and nothing passes between them: each has its own database, signing authority, operator password and tokens, and each is driven by its own release's command line, `innerwall` against the v0.6 deployment (`docker compose exec innerwall /innerwall …` in its checkout) and `nolateral` against the v0.7.0 one. Keep them apart:
+
+- **Separate machines** are the plain arrangement. On one Docker host, the two stacks must at least run from separate checkouts under different Compose project names (a directory of another name, or `COMPOSE_PROJECT_NAME` in `.env`), since both name their database volume `pgdata` and Compose keys volumes by project; and they cannot both start as shipped, since each publishes the agent gateway on port 8443 and binds 8080 and 5432 on the host's loopback.
+- **From release binaries**, give each process its own database, its own authority directory (`--ca-dir`), and its own `--listen` and `--operator-listen` addresses.
+- **Hosts move one at a time**, each enrolling against the v0.7.0 gateway ([moving a host](#moving-a-host)). A host not yet moved keeps its v0.6 agent, which keeps enforcing and stays connected to the v0.6 control plane; neither control plane sees the other's hosts.
+- **Retire the v0.6 control plane** when the last host has moved.
+
 ### Moving a host
 
 On each host, with the v0.7.0 control plane reachable:
@@ -86,11 +93,28 @@ On each host, with the v0.7.0 control plane reachable:
 2. **Install `nolateral-agent`** ([versioning and install](../reference/versioning-and-install.md#download-verify-install)) and its unit ([run the agent as a service](../deploy/multi-host-evaluation.md#run-the-agent-as-a-service)).
 3. **Enroll again** against the v0.7.0 control plane with one of its tokens (`nolateral-agent enroll`). The host becomes a new workload, with the labels the token assigns, in visibility like every newly enrolled workload.
 4. **Start the daemon.** At its first snapshot it installs the `nolateral` table, and only once that table is in the kernel does it remove the `innerwall` table, so the host is never left with neither table, and never with a table nothing manages. It removes it only after reading it and recognizing it as the table the earlier agent wrote; every table v0.6 left is recognized. Its log says `the earlier release's table is removed: the owned table is installed`. If it logs instead, at warn level, `a table named innerwall exists that this agent did not recognize as an earlier release's and has left in place`, the table holds something the earlier agent never wrote and may belong to other software ([an innerwall table left in place](../troubleshooting.md#an-innerwall-table-left-in-place)). From then on the host enforces only what its new workload's mode says: a workload in visibility drops nothing, so a host whose earlier table enforced policy is not enforced again until its new workload is simulated and promoted ([promotion and enforcement](promotion-and-enforcement.md)).
-5. **Remove the earlier state directory**, `/var/lib/innerwall-agent`, which nothing reads.
+5. **Remove the earlier state directory**, `/var/lib/innerwall-agent`, which nothing reads. It holds the earlier agent's key, credential and persisted policy, none of which v0.7.0 uses:
 
-**Without a control plane.** `nolateral-agent down` removes the `nolateral` table and, when the host still holds one that it recognizes as the earlier agent's, the `innerwall` table, and says which it removed; an `innerwall` table it does not recognize is left in place and named in one line, and the `nolateral` table goes all the same. It is the way to take a host out of enforcement during the move, or to clear an earlier table from a host that is not being enrolled, without reaching any control plane ([the kill switch](promotion-and-enforcement.md#the-kill-switch)).
+   ```sh
+   sudo rm -rf /var/lib/innerwall-agent
+   ```
 
-**A reboot during the move.** Kernel rules do not survive a reboot. A host rebooted after its earlier agent is removed and before the new agent's first snapshot comes up with no table and enforces nothing until then.
+**Without a control plane.** `nolateral-agent down` removes the `nolateral` table and, when the host still holds one that it recognizes as the earlier agent's, the `innerwall` table, and says which it removed, one line for each; an `innerwall` table it does not recognize is left in place and named in one line, and the `nolateral` table goes all the same ([the lines it prints](promotion-and-enforcement.md#the-kill-switch)). It is the way to take a host out of enforcement during the move, or to clear an earlier table from a host that is not being enrolled, without reaching any control plane ([the kill switch](promotion-and-enforcement.md#the-kill-switch)).
+
+**A reboot during the move.** Kernel rules do not survive a reboot. A host rebooted after its earlier agent is removed and before the new agent's first snapshot comes up with no table and enforces nothing until then. The new workload does not read **Enforcement removed on host** meanwhile: until its agent has applied a snapshot, the table's state is `unknown` ([no table after a reboot during the move](../troubleshooting.md#no-table-on-the-host-after-a-reboot-during-the-move-from-v06)).
+
+### What each release shows the other
+
+A v0.6 control plane, agent or token and a v0.7.0 one do not work together in any combination, and each refusal leaves things as they were: nothing is enrolled, nothing changes on the host, and neither control plane's fleet grows. Each agent trusts only its own release's signing authority, and each control plane reads only its own release's token forms.
+
+| What meets what | What it shows |
+|---|---|
+| A v0.6 agent pointed at a v0.7.0 control plane | The v0.6 agent logs `sync stream ended; reconnecting` with an `error` of gRPC code `Unavailable` (its TLS handshake fails, since the gateway's certificate chains to an authority the agent does not hold) and keeps retrying with its backoff. It keeps enforcing what it holds. The v0.7.0 control plane logs nothing for it. |
+| A v0.7.0 agent pointed at a v0.6 gateway | The same: the daemon logs `sync stream ended; reconnecting` with code `Unavailable`, keeps retrying, and enforces what it holds. |
+| `nolateral-agent enroll` with a v0.6 provisioning token (`iw_…`) | `nolateral-agent: credential: enroll: rpc error: code = Unauthenticated desc = enroll: provisioning token is malformed`, and the state directory is left as it was. A v0.6 gateway refuses a v0.7.0 token (`nl_…`) the same way. |
+| A v0.6 operator token (`iwo_…`) against the v0.7.0 operator API | `401` with a problem of type `urn:nolateral:problem:unauthenticated`, as for any credential the API does not hold. |
+
+Each is the boundary working as designed (ADR-0025): mint tokens on the v0.7.0 control plane, and point a host at it only once its v0.7.0 agent is installed ([moving a host](#moving-a-host)).
 
 ### The operator API and the console
 

@@ -53,6 +53,14 @@ docker compose up -d    # pulls the released control-plane image and starts it w
 
 `.env` (git ignores it) names the image for every later `docker compose` command. Compose keys the stack's volumes by the directory's name, so a clone into a directory named `nolateral` picks up whatever state an earlier `nolateral` stack left behind, even after that clone was deleted. To start clean beside an earlier stack, add a line `COMPOSE_PROJECT_NAME=<a new name>` to `.env` before the first start ([how to tell, and the other way out](docs/troubleshooting.md#a-new-clone-starts-with-an-earlier-installs-state)).
 
+`docker compose up -d` returns before the control plane is ready. It is ready once it logs `control plane serving`, which it writes after applying migrations and binding both listeners:
+
+```sh
+docker compose logs nolateral | grep "control plane serving"
+```
+
+There is no health endpoint and the compose file defines no health check for the control plane. Over HTTPS, an unauthenticated `GET /api/v1/me` that answers `401` with the problem type `urn:nolateral:problem:unauthenticated` says the operator surface is serving ([verifying the certificate from the command line](docs/deploy/README.md#operator-surface)). A restarted container keeps the log of its earlier starts, so after a restart look for the line written since.
+
 Set the operator password (the command line on the host is the only place it can be set):
 
 ```sh
@@ -61,11 +69,15 @@ docker compose exec nolateral /nolateral operator set-password
 
 It prompts twice, without echo: type the password (at least 12 characters) at each prompt. Nothing goes on the command line or into the shell's history. To provision without a terminal, pipe it in on standard input: `docker compose exec -T nolateral /nolateral operator set-password < password-file` reads one line.
 
+Every `docker compose exec` on these pages runs the control plane's command line, `/nolateral` in the container, as `docker compose exec nolateral /nolateral <command>`. Compose gives it a terminal by default, so from a script, or over SSH without a terminal, add `-T` after `exec` to every one of them, not only where input is piped.
+
 Open `https://localhost:8080/` and log in. The certificate is self-signed, so the browser warns once. Before you accept it, compare it with the one the control plane logged: `docker compose logs nolateral | grep "operator listener certificate"` shows its `sha256_fingerprint`, and the browser shows the same value in the certificate's details (open the certificate from the warning page or the address bar; the SHA-256 fingerprint is listed there). A match means the page comes from your control plane and not from something in between, so the password you type next goes only to it.
 
 `docker compose up -d` never builds: it runs the image `.env` names, pulled if it is not already present. Without `NOLATERAL_IMAGE` in `.env`, every `docker compose` command stops with an error that names the line to add.
 
 **Fallback: build the image from the checkout.** `make dev` builds the control-plane image from the checked-out source, console embedded, and starts the stack in the foreground. It ignores `NOLATERAL_IMAGE` and names its build `nolateral:dev`, never a release's image name. Use it for a tree with changes, or a platform the released image does not cover. The plain `docker compose` commands on this page (`exec`, `logs`) still read `.env`, so in a checkout with no release named there, add the line for the dev build first: `echo 'NOLATERAL_IMAGE=nolateral:dev' >> .env`.
+
+`make dev` runs `scripts/dev.sh`, which passes its arguments to `docker compose up --build`, so the same stack starts detached with `scripts/dev.sh -d`. Stop a foreground stack with Ctrl-C, and a detached one with `docker compose stop` in the checkout (`docker compose down` removes the containers too; never add `-v`, which deletes the state). Both read `.env`, so they need the `nolateral:dev` line above.
 
 ### With the release binaries
 
@@ -91,7 +103,7 @@ Use `bin/nolateral` and `bin/nolateral-agent` where this page says `nolateral` a
 
 ### Enroll an agent
 
-The agent runs on Linux as root, with nftables. It needs a provisioning token and the signing authority's certificate, delivered together out of band. Mint a token in the console (**Workloads → Provisioning tokens → Mint token**; the shown-once dialog prints the enroll command with your gateway address filled in) or on the command line, and fetch the certificate:
+The agent runs on Linux as root, with nftables. It needs a provisioning token and the signing authority's certificate, delivered together out of band. Mint a token in the console (**Workloads → Provisioning tokens → Mint token**; the shown-once dialog prints the enroll command with your gateway address filled in and the token abbreviated, so put the token its **Copy** button copies in place of the abbreviation) or on the command line, and fetch the certificate:
 
 ```sh
 # Docker Compose
@@ -124,7 +136,7 @@ sudo /usr/local/bin/nolateral-agent enroll --server localhost:8443 --token <prov
 sudo /usr/local/bin/nolateral-agent daemon --server localhost:8443
 ```
 
-On another host, use the control plane's address in place of `localhost`; the gateway's certificate must name it (`--tls-hosts`, set before the control plane first starts: [docs/deploy/multi-host-evaluation.md](docs/deploy/multi-host-evaluation.md)). The daemon's log warns `connection byte accounting is off; flow byte counts will be zero` on most hosts, because the kernel's per-connection byte accounting is off by default: flows are still counted, with zero bytes. Turn it on with `sudo sysctl -w net.netfilter.nf_conntrack_acct=1`; connections opened after that carry byte counts (keeping it across reboots is in [troubleshooting](docs/troubleshooting.md#flow-byte-counts-are-zero)). The agent stamps its flows with the host's clock, so keep it in sync: a VM on a laptop drifts when the laptop sleeps, and its flows then land at the wrong times until the clock is re-synced ([docs/troubleshooting.md](docs/troubleshooting.md)). The workload appears in the console's fleet, synced, in visibility mode: observed, never blocked. From there the path is the one the console walks: write a ruleset, move workloads to simulation, read the simulation review, and promote. A rule has no destination of its own: the ruleset's scope is the destination, so write one ruleset per tier you protect and let the dry run show which workloads each change reaches ([docs/policy.md](docs/policy.md)). `sudo /usr/local/bin/nolateral-agent down` removes the agent's firewall table at any time without the control plane. Running it in production, with more than one replica, behind load balancers, is in [docs/deploy/README.md](docs/deploy/README.md).
+On another host, use the control plane's address in place of `localhost`; the gateway's certificate must name it (`--tls-hosts`, set before the control plane first starts: [docs/deploy/multi-host-evaluation.md](docs/deploy/multi-host-evaluation.md)). The kernel's per-connection byte accounting is off by default on most hosts: flows are still counted, with zero bytes, and the daemon's log warns `connection byte accounting is off; flow byte counts will be zero` when it starts on a host where connection tracking is already loaded. Turn it on with `sudo sysctl -w net.netfilter.nf_conntrack_acct=1` once the daemon has started: the setting exists only once the kernel's connection tracking is loaded, and on a host where nothing else uses connection tracking the daemon is what loads it, so run before the daemon the command can fail because the key does not exist yet. Connections opened after that carry byte counts (keeping it across reboots is in [troubleshooting](docs/troubleshooting.md#flow-byte-counts-are-zero)). The agent stamps its flows with the host's clock, so keep it in sync: a VM on a laptop drifts when the laptop sleeps, and its flows then land at the wrong times until the clock is re-synced ([docs/troubleshooting.md](docs/troubleshooting.md)). The workload appears in the console's fleet, synced, in visibility mode: observed, never blocked. From there the path is the one the console walks: write a ruleset, move workloads to simulation, read the simulation review, and promote. A rule has no destination of its own: the ruleset's scope is the destination, so write one ruleset per tier you protect and let the dry run show which workloads each change reaches ([docs/policy.md](docs/policy.md)). `sudo /usr/local/bin/nolateral-agent down` removes the agent's firewall table at any time without the control plane. Running it in production, with more than one replica, behind load balancers, is in [docs/deploy/README.md](docs/deploy/README.md).
 
 ## Layout
 
