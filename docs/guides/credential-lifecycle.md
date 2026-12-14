@@ -12,6 +12,28 @@ Every agent proves its identity with a short-lived credential: a certificate car
 
 Renewal needs nothing from the operator. The rest of this guide is about what happens when it cannot reach the control plane in time.
 
+## Changing the lifetime
+
+The lifetime and the [renewal grace](#the-renewal-grace) are flags of `nolateral serve`, `--leaf-ttl` and `--renewal-grace` ([command-line reference](../reference/nolateral-cli.md#serve)); no environment variable sets either. Under Docker Compose the image's entry point is the control-plane binary and the service's `command` is its arguments, so the flags go in the `command` of a `docker-compose.override.yml` beside `docker-compose.yml`, the file [multi-host evaluation](../deploy/multi-host-evaluation.md#name-the-control-plane-before-the-first-start) uses for `--tls-hosts`. For one-hour credentials with a two-hour grace:
+
+```yaml
+services:
+  nolateral:
+    command: ["serve", "--migrate", "--init-ca", "--tls-hosts", "localhost,127.0.0.1,nolateral", "--leaf-ttl", "1h", "--renewal-grace", "2h"]
+```
+
+An override's `command` replaces the one in `docker-compose.yml` whole, so it repeats every flag there. With the multi-host override already in place, add the two flags to the `command` it holds rather than writing a second file. `docker compose up -d` recreates the control plane with them (`make dev` passes the override on as well), and its `control plane serving` log line names the `leaf_ttl` it runs with. Keep the lifetime well above five minutes: an issued credential is valid from five minutes before its issue, and the agent measures two thirds over that whole validity, so a lifetime of a few minutes renews well before two thirds of it, and one under about three and a half minutes can renew back to back (#250).
+
+A new lifetime applies to the credentials issued from then on. An agent keeps the credential it holds until it renews it, at about two thirds of that credential's own lifetime, so a host gets a credential of the new lifetime only at its next renewal: a fleet holding 24-hour credentials takes up to about 16 hours to move to a shorter one. To move a host at once, renew its credential by hand while its daemon is stopped ([rotating a credential by hand](#rotating-a-credential-by-hand)):
+
+```sh
+sudo systemctl stop nolateral-agent
+sudo /usr/local/bin/nolateral-agent renew --server cp.example.internal:8443
+sudo systemctl start nolateral-agent
+```
+
+A new renewal grace needs nothing on the hosts: the control plane judges every expired credential against the grace it runs with.
+
 ## Expiry is never fatal
 
 A credential expires when the control plane was unreachable for the whole stretch between the renewal point and expiry (roughly eight to ten hours), or the agent was stopped across it. The agent does not stop for it:
@@ -38,8 +60,8 @@ The control plane accepts an expired credential for **one thing only, renewal**,
 Past the grace, the renewal is refused too: `workload credential has expired: it expired at …, … ago, beyond the 72h0m0s renewal grace; re-enrollment with a new provisioning token is required`. The daemon still enforces from disk and still retries, and logs that refusal on every attempt; it does not stop by itself, and the control plane never tells it to. The workload reads `past-grace` in `health.credential.lifecycle`. The control plane logs each refusal at warning level, `refused a credential expired beyond the renewal grace`, with the workload, the call refused, and the expiry; a refusal within the grace, which renewal ends, is not logged. It can only be re-enrolled:
 
 <!-- steps -->
-1. **Mint a provisioning token** with the labels the host should carry (the console's **Mint token**, or `nolateral token mint`). The new workload takes the token's labels, not the old workload's.
-2. **Enroll over the expired credential.** On the host, run `nolateral-agent enroll` with the new token, the same `--server` and `--bootstrap-ca` as the first enrollment, and the daemon's `--state-dir`. Enrollment overwrites an expired credential, and says whose: `replaced the expired credential of nolateral://workload/… (expired …)`. It refuses a valid one.
+1. **Mint a provisioning token** with the labels the host should carry (the console's **Mint token**, or `nolateral token mint`). The console's dialog shows the enroll command with the token abbreviated; put the token its **Copy** button copies in its place. The new workload takes the token's labels, not the old workload's.
+2. **Enroll over the expired credential.** On the host, run `nolateral-agent enroll` with the new token, the same `--server` and `--bootstrap-ca` as the first enrollment, and the daemon's `--state-dir`. Enrollment overwrites an expired credential, and says whose: `replaced the expired credential of … (expired …)`, with the old workload's id (the UUID alone, as `nolateral workload list` shows it) and the old credential's expiry in UTC; then `enrolled as …` with the new workload's id. It refuses a valid one.
 3. **Restart the daemon.** A daemon still running over the state directory notices the new key the next time its renewer wakes (within about five minutes while expired), logs that the state directory was enrolled again underneath it, and exits so that its restart runs as the new workload. Restart it, or let the service manager do so.
 4. **Set the mode again.** The new workload starts in visibility, like every new workload: on its first snapshot the host's table becomes the observe-only table, and nothing is enforced until you move it to simulation and promote it again.
 

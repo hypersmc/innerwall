@@ -140,6 +140,21 @@ The owned nftables table "nolateral" was deleted.
 This agent no longer evaluates or drops any inbound connection; every other firewall table on the host is untouched.
 ```
 
+A last line says what becomes of the persisted desired state, as the list below does. On a host that still holds the `innerwall` table of v0.6 beside the `nolateral` table, as during the [move from v0.6](upgrading.md#moving-a-host), `down` removes both and prints a line for each:
+
+```text
+ENFORCEMENT REMOVED FROM THIS HOST.
+The owned nftables table "nolateral" was deleted.
+The earlier release's table "innerwall" was in the kernel and was deleted too.
+This agent no longer evaluates or drops any inbound connection; every other firewall table on the host is untouched.
+```
+
+When it does not recognize the `innerwall` table as that release's, the third line reads instead as below, its `…` saying what did not match, and that table stays exactly as it was:
+
+```text
+The inet table "innerwall" was left in place: …. Inspect it with `nft list table inet innerwall`.
+```
+
 The persisted desired state stays on disk, so the removal lasts only until the agent's next convergence:
 
 - **A running daemon** reinstalls the table on the next piece of desired state it receives, and on any new sync stream, because every stream begins with a snapshot; on an enforced workload a full reconciliation pass follows ([connections already open](#connections-already-open)). **Resend snapshot** on the workload (or `nolateral workload resend-snapshot`) is therefore the way to restore enforcement from the console.

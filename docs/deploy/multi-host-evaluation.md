@@ -60,7 +60,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/linux-amd64/ ./c
 
 ## Enroll the remote host
 
-Mint a token (in the console, **Workloads → Provisioning tokens → Mint token**, or `nolateral token mint`), and copy the signing authority's certificate (`ca.crt`, from `docker compose cp nolateral:/var/lib/nolateral/ca/ca.crt ./ca.crt`) and the token to the host, where the agent is installed at `/usr/local/bin/nolateral-agent` as above. Then, on the host:
+Mint a token (in the console, **Workloads → Provisioning tokens → Mint token**, or `nolateral token mint`). The console's dialog shows the full token once, with a **Copy** button, and below it an enroll command with the token abbreviated, which does not run as shown: the token to use is the one **Copy** copies. Copy the signing authority's certificate (`ca.crt`, from `docker compose cp nolateral:/var/lib/nolateral/ca/ca.crt ./ca.crt`) and the token to the host, where the agent is installed at `/usr/local/bin/nolateral-agent` as above. Then, on the host:
 
 ```sh
 sudo install -D -m 0644 ca.crt /etc/nolateral/ca.crt
