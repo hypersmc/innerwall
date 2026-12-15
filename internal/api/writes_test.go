@@ -159,6 +159,9 @@ func TestWriteEndpointsRequireCredential(t *testing.T) {
 		{http.MethodGet, "/api/v1/provisioning-tokens"}, {http.MethodPost, "/api/v1/provisioning-tokens"}, {http.MethodDelete, "/api/v1/provisioning-tokens/" + id},
 		{http.MethodGet, "/api/v1/operator-tokens"}, {http.MethodPost, "/api/v1/operator-tokens"}, {http.MethodDelete, "/api/v1/operator-tokens/" + id},
 		{http.MethodGet, "/api/v1/oidc/config"}, {http.MethodPost, "/api/v1/oidc/discovery"},
+		{http.MethodGet, "/api/v1/external-users"}, {http.MethodPut, "/api/v1/external-users/" + id},
+		{http.MethodGet, "/api/v1/external-sessions"}, {http.MethodDelete, "/api/v1/external-sessions/" + id},
+		{http.MethodGet, "/api/v1/external-audit"},
 	}
 	c := s.client(false)
 	for _, rt := range routes {
