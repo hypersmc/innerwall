@@ -20,6 +20,7 @@ import (
 	"github.com/nolateral/nolateral/internal/buildinfo"
 	"github.com/nolateral/nolateral/internal/cli"
 	v1 "github.com/nolateral/nolateral/internal/gen/nolateral/v1"
+	"golang.org/x/sys/windows/svc/eventlog"
 )
 
 var version = buildinfo.Version() + "-windows-preview"
@@ -35,7 +36,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nolateral-agent-windows <enroll|renew|daemon|version> [flags]; discovery only")
+		return errors.New("usage: nolateral-agent-windows <enroll|renew|daemon|service|register-event-source|version> [flags]; discovery only")
 	}
 	switch args[0] {
 	case "enroll":
@@ -44,6 +45,13 @@ func run(ctx context.Context, args []string) error {
 		return runRenew(ctx, args[1:])
 	case "daemon":
 		return runDaemon(ctx, args[1:])
+	case "service":
+		return runService(args[1:])
+	case "register-event-source":
+		if len(args) != 1 {
+			return errors.New("register-event-source takes no arguments")
+		}
+		return eventlog.InstallAsEventCreate(serviceName, eventlog.Error|eventlog.Warning|eventlog.Info)
 	case "version":
 		fmt.Println(version)
 		return nil
@@ -69,6 +77,10 @@ func requireStateDir(path string) error {
 }
 
 func runDaemon(ctx context.Context, args []string) error {
+	return runDaemonWithLogger(ctx, args, slog.New(slog.NewTextHandler(os.Stderr, nil)), nil)
+}
+
+func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, ready func()) error {
 	fs := flag.NewFlagSet("nolateral-agent-windows daemon", flag.ContinueOnError)
 	server := fs.String("server", "", "control-plane address, host:port")
 	stateDir := fs.String("state-dir", stateDirDefault(), "pre-provisioned private credential directory")
@@ -86,7 +98,6 @@ func runDaemon(ctx context.Context, args []string) error {
 		return err
 	}
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log.Warn("experimental Windows discovery agent: no policy enforcement or flow collection")
 	renewer := &credential.Renewer{Holder: holder, Server: *server, Log: log}
 	d := agentsync.New(agentsync.Config{
@@ -110,10 +121,18 @@ func runDaemon(ctx context.Context, args []string) error {
 	errc := make(chan error, 2)
 	go func() { errc <- d.Run(ctx) }()
 	go func() { errc <- renewer.Run(ctx) }()
+	if ready != nil {
+		ready()
+	}
+	var result error
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-errc:
-		return err
+		cancel()
+		<-errc
+		<-errc
+	case result = <-errc:
+		cancel()
+		<-errc
 	}
+	return result
 }
