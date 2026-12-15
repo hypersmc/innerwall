@@ -56,6 +56,12 @@ services:
       # Postgres connection string for the control plane.
       NOLATERAL_DATABASE_URL: postgres://nolateral:nolateral@postgres:5432/nolateral?sslmode=disable
       NOLATERAL_CA_DIR: /var/lib/nolateral/ca
+      # Optional OIDC discovery and lab sign-in (disabled by default).
+      NOLATERAL_OIDC_ISSUER: ${NOLATERAL_OIDC_ISSUER:-}
+      NOLATERAL_OIDC_CLIENT_ID: ${NOLATERAL_OIDC_CLIENT_ID:-}
+      NOLATERAL_OIDC_ENABLED: ${NOLATERAL_OIDC_ENABLED:-false}
+      NOLATERAL_OIDC_REDIRECT_URI: ${NOLATERAL_OIDC_REDIRECT_URI:-}
+      NOLATERAL_OIDC_CLIENT_SECRET_FILE: ${NOLATERAL_OIDC_CLIENT_SECRET_FILE:-}
       # The host:port agents reach the agent gateway at, as the console's
       # enroll command prints it. The gateway is published on the host's
       # port 8443 below, and the control plane's certificate names
