@@ -648,3 +648,58 @@ func TestUnpersistablePieceEndsTheStream(t *testing.T) {
 		t.Fatal("expected Hello on the next stream")
 	}
 }
+
+func TestInitialInventoryOnEveryEnabledStream(t *testing.T) {
+	srv, dial := startServer(t)
+	var calls atomic.Int32
+	startDaemon(t, agentsync.Config{
+		Dial: dial,
+		InitialInventory: true,
+		LogInventory: true,
+		Facts: func() *nolateralv1.HostFacts {
+			return &nolateralv1.HostFacts{Hostname: "windows-lab"}
+		},
+		ListeningServices: func() []*nolateralv1.ListeningService {
+			calls.Add(1)
+			return []*nolateralv1.ListeningService{{Protocol: nolateralv1.Protocol_PROTOCOL_TCP, Port: 135}}
+		},
+	})
+	for i := 1; i <= 2; i++ {
+		c := <-srv.conns
+		if c.expect(t).GetHello() == nil {
+			t.Fatal("expected Hello first")
+		}
+		c.send(t, helloAck(0, 300))
+		inv := c.expect(t).GetInventory()
+		if inv == nil || inv.GetFacts().GetHostname() != "windows-lab" || len(inv.GetListeningServices()) != 1 || inv.GetListeningServices()[0].GetPort() != 135 {
+			t.Fatalf("initial inventory = %v", inv)
+		}
+		if calls.Load() != int32(i) {
+			t.Fatalf("inventory collected %d times, want %d", calls.Load(), i)
+		}
+		c.close()
+	}
+}
+
+func TestInitialInventoryRespectsDisabledInterval(t *testing.T) {
+	srv, dial := startServer(t)
+	var calls atomic.Int32
+	startDaemon(t, agentsync.Config{
+		Dial: dial,
+		InitialInventory: true,
+		ListeningServices: func() []*nolateralv1.ListeningService {
+			calls.Add(1)
+			return nil
+		},
+	})
+	c := <-srv.conns
+	c.expect(t)
+	c.send(t, helloAck(0, 0))
+	c.send(t, desiredSnapshot(1))
+	if c.expect(t).GetEffectiveState() == nil {
+		t.Fatal("unexpected message before effective state")
+	}
+	if calls.Load() != 0 {
+		t.Fatal("collected inventory despite disabled interval")
+	}
+}
