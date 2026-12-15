@@ -93,10 +93,10 @@ func (s *Store) PruneExternalSessions(ctx context.Context, now time.Time) (int64
 	return tag.RowsAffected(),err
 }
 
-func (s *Store) ListExternalUsers(ctx context.Context, now time.Time, limit, offset int) ([]oidclogin.User,error) {
+func (s *Store) ListExternalUsers(ctx context.Context, issuer, client string, now time.Time, limit, offset int) ([]oidclogin.User,error) {
 	rows,err:=s.pool.Query(ctx,`SELECT u.id,u.issuer,u.subject,u.display_name,u.role,u.disabled,u.created_at,u.last_login_at,
-		(SELECT count(*) FROM external_operator_sessions sess WHERE sess.operator_id=u.id AND sess.expires_at>$1 AND sess.role=u.role AND NOT u.disabled)
-		FROM external_operators u ORDER BY u.last_login_at DESC,u.id LIMIT $2 OFFSET $3`,now,limit,offset)
+		(SELECT count(*) FROM external_operator_sessions sess WHERE sess.operator_id=u.id AND sess.expires_at>$1 AND sess.role=u.role AND NOT u.disabled AND u.issuer=$4 AND sess.client_id=$5)
+		FROM external_operators u ORDER BY u.last_login_at DESC,u.id LIMIT $2 OFFSET $3`,now,limit,offset,issuer,client)
 	if err!=nil{return nil,err}
 	defer rows.Close()
 	out:=[]oidclogin.User{}
