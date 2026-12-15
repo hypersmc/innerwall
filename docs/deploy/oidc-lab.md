@@ -39,17 +39,15 @@ The callback exchanges the code on the server and uses go-oidc to check
 issuer, audience, signature and expiry; it checks nonce, authorized party,
 subject and the recognized application role before minting an independent session.
 Identity is the verified issuer and subject, not a mutable email address.
-The external session is process-local, identified by a random cookie whose
+The external session is persisted in PostgreSQL, identified by a random cookie whose
 digest is stored, expires after at most 30 minutes or the ID token expiry,
 and is removed on local sign-out. No upstream tokens are persisted.
 The local session database and existing API token behavior are unchanged.
 
-This is single-replica lab functionality. Restart removes all external
-sessions, and role removal at the provider may take until the external
-session expires. Sign-out ends Innerwall's session, not the provider's
+This is single-replica lab functionality for the in-flight OIDC transaction; authenticated sessions survive a restart until expiry. Role removal at the provider may take until the external session expires unless an administrator revokes the session or disables the account. A fresh successful login with a different recognized role revokes the previous-role sessions. Sign-out ends Innerwall's session, not the provider's
 session. Admitted SSO administrators have full operator permissions,
 including minting persistent operator API tokens. Revoke those tokens
-separately when withdrawing access. The API now enforces three fixed roles: Administrator (all operations), Policy Operator (policy and workload changes), and Viewer (read access, selector previews and policy dry runs). All credential management and OIDC configuration are administrator-only. Multiple recognized role assignments resolve to the highest privilege. There is no custom role editor, persistent external user registry, per-principal administrative revocation or audit trail yet. No agent listener or database schema changes are made.
+separately when withdrawing access. The API now enforces three fixed roles: Administrator (all operations), Policy Operator (policy and workload changes), and Viewer (read access, selector previews and policy dry runs). All credential management and OIDC configuration are administrator-only. Multiple recognized role assignments resolve to the highest privilege. Migration 00025 adds external users, sessions and identity audit events without changing legacy operator tables. Administrators can list and disable external users and revoke individual sessions. Identity audit covers successful SSO session creation/end, disable/enable and administrative revocation only; no policy/action audit, token attribution, custom roles or audit retention is implemented. Local and API-token administrators are indistinguishable in this audit. No agent listener changes.
 
 ## Validation before enabling
 
