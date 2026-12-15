@@ -58,7 +58,7 @@ type AuditEvent struct {
 // Directory is the administrator-only management surface. It never returns
 // session digests, raw cookies, ID tokens or client secrets.
 type Directory interface {
-	ListExternalUsers(context.Context, time.Time, int, int) ([]User, error)
+	ListExternalUsers(context.Context, string, string, time.Time, int, int) ([]User, error)
 	ListExternalSessions(context.Context, string, string, time.Time, int, int) ([]SessionInfo, error)
 	SetExternalDisabled(context.Context, authn.Principal, uuid.UUID, bool) error
 	RevokeExternalSession(context.Context, authn.Principal, uuid.UUID) error
