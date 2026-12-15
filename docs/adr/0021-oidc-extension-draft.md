@@ -6,11 +6,15 @@ The first delivery is metadata discovery for an explicitly host-configured HTTPS
 It does not accept ID tokens, authenticate external users, or change authorization.
 The operator password and operator tokens remain unchanged. No agent listener changes.
 
-The second lab delivery adds opt-in OIDC authorization code login for explicitly
-assigned administrators. External sessions are bound to issuer and subject in
-memory, not PostgreSQL; they expire after at most 30 minutes and end on restart.
-The existing local and automation paths are preserved. Granular roles and durable
-identity are still future gates. See [lab deployment](../deploy/oidc-lab.md).
+The second lab delivery added opt-in OIDC authorization code login; the third
+added the three fixed application roles. The fourth adds PostgreSQL-backed
+external users, sessions and identity audit events in migration 00025. The
+session still expires after at most 30 minutes. Role changes on a subsequent
+successful login revoke older-role sessions, and a local account disable
+revokes all external sessions and blocks admission. Only administrators may
+manage external accounts and sessions. The local and automation paths remain
+unchanged; scoped automation, custom roles, broader audit and production
+security review remain future gates. See [lab deployment](../deploy/oidc-lab.md).
 
 ## Subsequent delivery gates
 
