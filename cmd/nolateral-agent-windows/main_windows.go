@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"path/filepath"
 
 	"github.com/nolateral/nolateral/internal/agent/credential"
-	"github.com/nolateral/nolateral/internal/agent/inventory"
 	agentsync "github.com/nolateral/nolateral/internal/agent/sync"
 	"github.com/nolateral/nolateral/internal/buildinfo"
 	"github.com/nolateral/nolateral/internal/cli"
@@ -36,7 +36,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: nolateral-agent-windows <enroll|renew|daemon|service|register-event-source|version> [flags]; discovery only")
+		return errors.New("usage: nolateral-agent-windows <enroll|renew|daemon|service|register-event-source|inventory|version> [flags]; discovery only")
 	}
 	switch args[0] {
 	case "enroll":
@@ -52,6 +52,16 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("register-event-source takes no arguments")
 		}
 		return eventlog.InstallAsEventCreate(serviceName, eventlog.Error|eventlog.Warning|eventlog.Info)
+	case "inventory":
+		if len(args) != 1 {
+			return errors.New("inventory takes no arguments")
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(struct {
+			Facts *v1.HostFacts `json:"facts"`
+			ListeningServices []*v1.ListeningService `json:"listening_services"`
+		}{windowsFacts(), windowsListeningServices(slog.Default())})
 	case "version":
 		fmt.Println(version)
 		return nil
@@ -103,11 +113,10 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	d := agentsync.New(agentsync.Config{
 		Server: *server, Holder: holder, Desired: &discoveryOnly{},
 		AgentVersion: version,
-		Capabilities: []string{"windows-discovery-preview"},
-		Facts: func() *v1.HostFacts {
-			facts := inventory.Facts()
-			facts.Os.Name = "Windows"
-			return facts
+		Capabilities: []string{"windows-discovery-preview", "windows-listening-services"},
+		Facts: windowsFacts,
+		ListeningServices: func() []*v1.ListeningService {
+			return windowsListeningServices(log)
 		},
 		OwnedTable: func(context.Context) v1.OwnedTableState {
 			return v1.OwnedTableState_OWNED_TABLE_STATE_ABSENT
