@@ -1,6 +1,6 @@
 // Package oidclogin implements the opt-in lab OIDC sign-in path.
 // External sessions are separate from legacy local sessions and are
-// intentionally process-local until durable identities and RBAC land.
+// persisted by the configured store; the in-memory fallback is for isolated tests.
 package oidclogin
 
 import (
@@ -103,15 +103,19 @@ type externalSession struct {
 // Manager owns bounded one-use transactions and independent lab sessions.
 type Manager struct {
 	config Config
+	store SessionStore
 	client *http.Client
 	mu sync.Mutex
 	pending map[[32]byte]transaction
 	sessions map[[32]byte]externalSession
 }
 
-func New(config Config) *Manager {
+func New(config Config, stores ...SessionStore) *Manager {
+	var store SessionStore
+	if len(stores) > 0 { store = stores[0] }
 	return &Manager{
 		config: config,
+		store: store,
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		pending: make(map[[32]byte]transaction),
 		sessions: make(map[[32]byte]externalSession),
@@ -256,14 +260,25 @@ func (m *Manager) Complete(ctx context.Context, state, browser, code string) (st
 	if err != nil { return "", 0, err }
 	ttl := min(sessionTTL, time.Until(id.Expiry))
 	if ttl < time.Second { return "", 0, errDenied }
-	return m.mint(p, ttl)
+	return m.mintContext(ctx, p, ttl)
 }
 
 func (m *Manager) mint(p authn.Principal, ttl time.Duration) (string, time.Duration, error) {
+	return m.mintContext(context.Background(), p, ttl)
+}
+
+func (m *Manager) mintContext(ctx context.Context, p authn.Principal, ttl time.Duration) (string, time.Duration, error) {
 	secret, err := randomSecret()
 	if err != nil { return "", 0, err }
 	id := sessionPrefix + secret
 	now := time.Now()
+	if m.store != nil {
+		if err := m.store.CreateExternalSession(ctx,p,m.config.Provider.ClientID,digest(id),now,now.Add(ttl)); err != nil {
+			if errors.Is(err,ErrExternalDenied) { return "",0,errors.New("OIDC external account disabled or not admitted") }
+			return "",0,errors.New("OIDC persistent session creation failed")
+		}
+		return id,ttl,nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, sess := range m.sessions {
@@ -275,7 +290,12 @@ func (m *Manager) mint(p authn.Principal, ttl time.Duration) (string, time.Durat
 }
 
 func (m *Manager) verifySession(id string) (*authn.Principal, error) {
+	return m.verifyContext(context.Background(),id)
+}
+
+func (m *Manager) verifyContext(ctx context.Context,id string) (*authn.Principal,error) {
 	if !m.Enabled() || len(id) != len(sessionPrefix)+43 { return nil, errDenied }
+	if m.store != nil { return m.store.VerifyExternalSession(ctx,m.config.Provider.Issuer,m.config.Provider.ClientID,digest(id),time.Now()) }
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := digest(id)
@@ -298,7 +318,7 @@ type Authenticator struct {
 func (a *Authenticator) Verify(ctx context.Context, c authn.Credential) (*authn.Principal, error) {
 	if c.Form == authn.Session && strings.HasPrefix(c.Secret, sessionPrefix) {
 		if a.Manager == nil { return nil, errDenied }
-		return a.Manager.verifySession(c.Secret)
+		return a.Manager.verifyContext(ctx,c.Secret)
 	}
 	return a.Authenticator.Verify(ctx, c)
 }
@@ -306,6 +326,7 @@ func (a *Authenticator) Verify(ctx context.Context, c authn.Credential) (*authn.
 func (a *Authenticator) End(ctx context.Context, id string) error {
 	if strings.HasPrefix(id, sessionPrefix) {
 		if a.Manager != nil {
+			if a.Manager.store != nil { return a.Manager.store.EndExternalSession(ctx,digest(id)) }
 			a.Manager.mu.Lock()
 			delete(a.Manager.sessions, digest(id))
 			a.Manager.mu.Unlock()
