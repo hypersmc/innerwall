@@ -295,7 +295,11 @@ func (m *Manager) verifySession(id string) (*authn.Principal, error) {
 
 func (m *Manager) verifyContext(ctx context.Context,id string) (*authn.Principal,error) {
 	if !m.Enabled() || len(id) != len(sessionPrefix)+43 { return nil, errDenied }
-	if m.store != nil { return m.store.VerifyExternalSession(ctx,m.config.Provider.Issuer,m.config.Provider.ClientID,digest(id),time.Now()) }
+	if m.store != nil {
+		p, err := m.store.VerifyExternalSession(ctx,m.config.Provider.Issuer,m.config.Provider.ClientID,digest(id),time.Now())
+		if err != nil { return nil,errDenied }
+		return p,nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := digest(id)
