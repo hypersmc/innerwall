@@ -24,6 +24,17 @@ A request without a valid credential is `401 unauthenticated`. A request that is
 
 Authenticated operators can read host-provisioned issuer/client ID metadata with `GET /oidc/config` and request metadata discovery with `POST /oidc/discovery`. The latter accepts no caller-supplied issuer or credentials. A successful discovery check does not enable SSO or validate app registration credentials. Local sign-in is unchanged. The separate opt-in lab sign-in uses `GET /oidc/status`, `GET /oidc/start`, and `GET /oidc/callback`. See [lab OIDC deployment](../deploy/oidc-lab.md) for admission, session lifetime and limitations.
 
+## External identity management (experimental fork extension)
+
+Administrator-only endpoints: `GET /external-users`, `PUT /external-users/{id}`
+with `{ "disabled": true }` or `false`, `GET /external-sessions`,
+`DELETE /external-sessions/{id}`, and `GET /external-audit`.
+Lists return up to 100 items and `has_more`, with a numeric `offset` for paging.
+Account status is a local access restriction, not an Entra role assignment;
+self-disable is refused. Session revocation takes effect on subsequent requests.
+Only identity events are audited, and legacy local and automation credentials
+are not individually attributable. Existing operator tokens are unaffected.
+
 ## Conventions
 
 - **Errors** are problem documents (`application/problem+json`) with a stable `type` (a URN under `urn:innerwall:problem:`) a client branches on. A `validation` problem carries `errors`, one finding per field to fix, each with a `path` into the request body, the stable name of the `rule` it breaks, and a `message`.
