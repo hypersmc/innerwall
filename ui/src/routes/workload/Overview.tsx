@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import type { EvidenceGaps, Workload } from "@/api/schema";
 import { LabelChip } from "@/components/fleet/status";
 import { Icon } from "@/components/Icon";
@@ -124,6 +125,7 @@ const field = "type-dense text-tertiary first-letter:uppercase";
 const value = "min-w-0 type-dense break-words text-primary tabular-nums";
 
 function LabelsCard({ w, onEdit }: { w: Workload; onEdit: () => void }) {
+	const { canEdit } = usePermissions();
 	const labels = labelPairs(w.labels);
 	return (
 		<section aria-labelledby="labels-card-title" className={section}>
@@ -136,6 +138,7 @@ function LabelsCard({ w, onEdit }: { w: Workload; onEdit: () => void }) {
 				) : (
 					<button
 						type="button"
+						disabled={!canEdit}
 						onClick={onEdit}
 						aria-label="Edit labels"
 						className="ml-auto type-caption link"
@@ -162,6 +165,7 @@ function LabelsCard({ w, onEdit }: { w: Workload; onEdit: () => void }) {
 }
 
 function HostFacts({ w, onRetire }: { w: Workload; onRetire: () => void }) {
+	const { canEdit } = usePermissions();
 	const os = w.os;
 	return (
 		<section aria-labelledby="host-facts-title" className={section}>
@@ -205,7 +209,7 @@ function HostFacts({ w, onRetire }: { w: Workload; onRetire: () => void }) {
 					</div>
 				</dd>
 			</dl>
-			{retired(w) ? null : (
+			{retired(w) || !canEdit ? null : (
 				// Retiring ends the identity above, so its action sits with it.
 				<div className="flex flex-col items-start gap-2 border-t border-hairline pt-3">
 					<Button variant="secondary" size="sm" onClick={onRetire}>

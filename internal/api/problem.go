@@ -80,6 +80,7 @@ const problemTypeBase = "urn:innerwall:problem:"
 // frozen, or a second retirement of one (ADR-0023).
 const (
 	ProblemUnauthenticated      = problemTypeBase + "unauthenticated"
+	ProblemForbidden            = problemTypeBase + "forbidden"
 	ProblemInvalidCredentials   = problemTypeBase + "invalid-credentials"
 	ProblemNoPassword           = problemTypeBase + "no-password"
 	ProblemCrossOrigin          = problemTypeBase + "cross-origin"

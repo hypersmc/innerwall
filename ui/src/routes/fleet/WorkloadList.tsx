@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import {
 	type FormEvent,
 	type KeyboardEvent,
@@ -124,6 +125,7 @@ export function WorkloadList({
 }: {
 	onFresh: (fresh: boolean) => void;
 }) {
+	const { administrator, canEdit } = usePermissions();
 	const shell = useShell();
 	const navigate = useNavigate();
 	const [chip, setChip] = useState<Chip | null>(null);
@@ -208,11 +210,11 @@ export function WorkloadList({
 					title="No workloads enrolled"
 					icon="server"
 					width={560}
-					actions={
+					actions={administrator ? (
 						<Button asChild className="self-start">
 							<Link to="/workloads/tokens">Mint a provisioning token</Link>
 						</Button>
-					}
+					) : null}
 				>
 					Workloads appear here when an agent enrolls with a provisioning token.
 					The token's label scope becomes the workload's labels.
@@ -262,7 +264,7 @@ export function WorkloadList({
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={selection.length === 0}
+						disabled={!canEdit || selection.length === 0}
 						onClick={() => setChanging(true)}
 					>
 						Change mode for selected…
@@ -270,7 +272,7 @@ export function WorkloadList({
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={selection.length === 0}
+						disabled={!canEdit || selection.length === 0}
 						onClick={() => setRetiring(selection)}
 					>
 						Retire selected…
@@ -393,7 +395,7 @@ export function WorkloadList({
 				) : null}
 			</div>
 			<ModeChangeDialog
-				open={changing}
+				open={canEdit && changing}
 				workloads={selection}
 				onOpenChange={setChanging}
 				onChanged={() => {
@@ -409,7 +411,7 @@ export function WorkloadList({
 				}}
 			/>
 			<RetireDialog
-				open={retiring !== null}
+				open={canEdit && retiring !== null}
 				workloads={retiring ?? []}
 				onOpenChange={(o) => {
 					if (!o) setRetiring(null);

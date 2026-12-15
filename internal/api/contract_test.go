@@ -106,7 +106,7 @@ func TestContractClosedSets(t *testing.T) {
 
 	problemTypes := c.Components.Schemas["Problem"].Properties["type"].Enum
 	code := []string{
-		api.ProblemUnauthenticated, api.ProblemInvalidCredentials, api.ProblemNoPassword, api.ProblemCrossOrigin, api.ProblemTooManyAttempts,
+		api.ProblemUnauthenticated, api.ProblemForbidden, api.ProblemInvalidCredentials, api.ProblemNoPassword, api.ProblemCrossOrigin, api.ProblemTooManyAttempts,
 		api.ProblemInvalidRequest, api.ProblemInvalidParameter, api.ProblemValidation, api.ProblemPreconditionRequired, api.ProblemPreconditionFailed,
 		api.ProblemMatchCountMismatch, api.ProblemDuplicateName, api.ProblemInUse, api.ProblemAlreadyRevoked, api.ProblemAgentOffline, api.ProblemWorkloadRetired, api.ProblemNotFound, api.ProblemMethodNotAllowed, api.ProblemInternal,
 	}
