@@ -49,7 +49,10 @@ export function AccountPopover() {
 	}
 
 	const name = me.display_name ?? "Operator";
-	const identity = me.site ? `operator · ${me.site}` : "operator";
+	const kind = me.issuer
+		? me.role === "administrator" ? "SSO administrator" : me.role === "policy_operator" ? "SSO policy operator" : me.role === "viewer" ? "SSO viewer" : "SSO operator"
+		: "operator";
+	const identity = me.site ? `${kind} · ${me.site}` : kind;
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
@@ -93,6 +96,17 @@ export function AccountPopover() {
 					<span>Theme</span>
 					<ThemeToggle theme={theme} onChange={setTheme} />
 				</div>
+				<button
+					type="button"
+					className="flex h-[38px] cursor-pointer items-center gap-2 border-b border-hairline px-4 text-left type-dense text-primary hover:bg-wash-hover focus-visible:focus-ring-inset"
+					onClick={() => {
+						setOpen(false);
+						navigate("/settings");
+					}}
+				>
+					<Icon name="settings" />
+					Settings
+				</button>
 				<button
 					type="button"
 					className="flex h-[38px] cursor-pointer items-center gap-2 rounded-b-dialog px-4 text-left type-dense text-primary hover:bg-wash-hover focus-visible:focus-ring-inset disabled:cursor-default disabled:text-disabled"
