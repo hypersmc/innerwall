@@ -4,6 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageKey, ThemeProvider } from "@/theme/ThemeProvider";
 import { Settings } from "./Settings";
 
+vi.mock("@/api/externalOperators", () => ({
+	listExternalUsers: async () => ({items: [], has_more: false}),
+	listExternalSessions: async () => ({items: [], has_more: false}),
+	listExternalAudit: async () => ({items: [], has_more: false}),
+	setExternalUserStatus: vi.fn(), revokeExternalSession: vi.fn(),
+}));
+
 vi.mock("@/api/oidc", () => ({
 	getOIDCConfig: async () => ({ configured: false, issuer: "", client_id: "", configuration_error: "OIDC issuer is not configured", login_enabled: false }),
 	testOIDCDiscovery: vi.fn(),
@@ -60,11 +67,11 @@ describe("Settings", () => {
 		expect(document.documentElement.dataset.theme).toBe("dark");
 	});
 
-	it("shows available application roles and the user management limitation", () => {
+	it("shows available application roles and user directory", async () => {
 		renderSettings("/settings/users");
 		expect(screen.getByText("Innerwall.Admin")).toBeTruthy();
 		expect(screen.getByText("Innerwall.PolicyOperator")).toBeTruthy();
 		expect(screen.getByText("Innerwall.Viewer")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+		expect(await screen.findByText("No external users have signed in yet.")).toBeTruthy();
 	});
 });
