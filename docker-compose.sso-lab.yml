@@ -1,0 +1,42 @@
+# Isolated fork development lab. Never attach an old Innerwall database or CA.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: nolateral
+      POSTGRES_USER: nolateral
+      POSTGRES_PASSWORD: ${NOLATERAL_LAB_DB_PASSWORD:?Set a random hex database password in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nolateral -d nolateral"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nolateral:
+    image: ${NOLATERAL_IMAGE:-nolateral:ui-lab}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["serve", "--migrate", "--init-ca", "--tls-hosts", "${NOLATERAL_LAB_TLS_HOSTS:-localhost,127.0.0.1,nolateral}"]
+    stop_grace_period: 20s
+    environment:
+      NOLATERAL_DATABASE_URL: postgres://nolateral:${NOLATERAL_LAB_DB_PASSWORD}@postgres:5432/nolateral?sslmode=disable
+      NOLATERAL_CA_DIR: /var/lib/nolateral/ca
+      NOLATERAL_GATEWAY_ADVERTISE_ADDRESS: ${NOLATERAL_LAB_GATEWAY:-localhost:18444}
+      NOLATERAL_OIDC_ISSUER: ${NOLATERAL_OIDC_ISSUER:-}
+      NOLATERAL_OIDC_CLIENT_ID: ${NOLATERAL_OIDC_CLIENT_ID:-}
+      NOLATERAL_OIDC_ENABLED: ${NOLATERAL_OIDC_ENABLED:-false}
+      NOLATERAL_OIDC_REDIRECT_URI: ${NOLATERAL_OIDC_REDIRECT_URI:-}
+      NOLATERAL_OIDC_CLIENT_SECRET_FILE: /run/secrets/nolateral_oidc_client_secret
+    volumes:
+      - nolateral-state:/var/lib/nolateral
+      - ./secrets/oidc-client-secret:/run/secrets/nolateral_oidc_client_secret:ro
+    ports:
+      - "${NOLATERAL_LAB_BIND:-127.0.0.1}:${NOLATERAL_LAB_UI_PORT:-18081}:8080"
+      - "127.0.0.1:${NOLATERAL_LAB_AGENT_PORT:-18444}:8443"
+
+volumes:
+  pgdata:
+  nolateral-state:

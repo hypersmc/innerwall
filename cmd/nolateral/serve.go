@@ -28,6 +28,8 @@ import (
 	"github.com/nolateral/nolateral/internal/gateway"
 	nolateralv1 "github.com/nolateral/nolateral/internal/gen/nolateral/v1"
 	"github.com/nolateral/nolateral/internal/ingest"
+	"github.com/nolateral/nolateral/internal/oidclogin"
+	"github.com/nolateral/nolateral/internal/oidcsetup"
 	"github.com/nolateral/nolateral/internal/operator"
 	"github.com/nolateral/nolateral/internal/policy"
 	"github.com/nolateral/nolateral/internal/readmodel"
@@ -247,7 +249,32 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	// the domain services are injected here, and the listener's handler is
 	// built from the composition the surface returns, its middleware and
 	// routes registered in order.
+	oidcProvider := oidcsetup.Config{
+		Issuer: os.Getenv("NOLATERAL_OIDC_ISSUER"),
+		ClientID: os.Getenv("NOLATERAL_OIDC_CLIENT_ID"),
+	}
+	oidcCfg := oidclogin.Config{
+		Provider: oidcProvider,
+		Enabled: os.Getenv("NOLATERAL_OIDC_ENABLED") == "true",
+		RedirectURI: os.Getenv("NOLATERAL_OIDC_REDIRECT_URI"),
+	}
+	if oidcCfg.Enabled {
+		if path := os.Getenv("NOLATERAL_OIDC_CLIENT_SECRET_FILE"); path != "" {
+			secret, err := os.ReadFile(path)
+			if err != nil {
+				log.Warn("OIDC secret file could not be read; local login remains available")
+			} else {
+				oidcCfg.ClientSecret = strings.TrimRight(string(secret), "\r\n")
+			}
+		}
+		if err := oidcCfg.Validate(); err != nil {
+			log.Warn("OIDC login not enabled", "reason", err)
+		}
+	}
 	operatorSurface := api.New(api.Deps{
+		OIDC: oidcProvider,
+		OIDCLogin: oidclogin.New(oidcCfg, st),
+		ExternalDirectory: st,
 		Authenticator:  operator.NewAuthenticator(operators),
 		Operators:      operators,
 		Reads:          reads,
@@ -265,7 +292,7 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 		Horizon:  *flowRetention,
 		Interval: *flowRetentionInterval,
 		// Expired operator sessions ride the same schedule (ADR-0021).
-		Pruners: []flowstore.Pruner{flowstore.PrunerFunc(operators.PruneSessions)},
+		Pruners: []flowstore.Pruner{flowstore.PrunerFunc(operators.PruneSessions), flowstore.PrunerFunc(st.PruneExternalSessions)},
 		Log:     log.With("job", "flow-retention"),
 	}
 	grpcServer := gateway.NewGRPCServer(tlsCfg, srv)

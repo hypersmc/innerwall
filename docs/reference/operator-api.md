@@ -9,7 +9,7 @@ The operator surface is the control plane's public REST/JSON API: what the conso
 
 ## Authentication
 
-Every endpoint except `POST /api/v1/session` requires a credential, and both forms resolve to the one operator; authorization is binary.
+Except for password login and the three explicit public lab OIDC login routes, every endpoint requires a credential. Legacy credentials resolve to the local operator; explicitly admitted lab SSO users resolve to their own issuer/subject identity and assigned role. Administrator, Policy Operator and Viewer permissions are enforced at protected route handlers; insufficient privilege returns 403 forbidden.
 
 - **A session cookie**, set by `POST /api/v1/session` with the operator password. It lives seven days, is never extended, and is stored in Postgres, so it survives a control-plane restart. `DELETE /api/v1/session` ends it.
 - **An operator token**, presented as `Authorization: Bearer <token>`. Tokens are minted on the host (`nolateral operator token mint`) or through `POST /api/v1/operator-tokens`; the plaintext is shown once and only its digest is stored.
@@ -21,6 +21,21 @@ curl -H "Authorization: Bearer $NOLATERAL_OPERATOR_TOKEN" https://localhost:8080
 That holds as written with an operator certificate from an authority the host trusts. Against the generated self-signed certificate, fetch the served certificate, check its fingerprint against the logged one, and pass it with `--cacert` ([verifying it from the command line](../deploy/README.md#operator-surface)); turning verification off is not the answer.
 
 A request without a valid credential is `401 unauthenticated`. A request that is not a read is refused as `403 cross-origin` when a browser marks it as coming from another origin. No endpoint sets or resets the password: the command line on the host does that.
+
+## OIDC discovery (experimental fork extension)
+
+Authenticated operators can read host-provisioned issuer/client ID metadata with `GET /oidc/config` and request metadata discovery with `POST /oidc/discovery`. The latter accepts no caller-supplied issuer or credentials. A successful discovery check does not enable SSO or validate app registration credentials. Local sign-in is unchanged. The separate opt-in lab sign-in uses `GET /oidc/status`, `GET /oidc/start`, and `GET /oidc/callback`. See [lab OIDC deployment](../deploy/oidc-lab.md) for admission, session lifetime and limitations.
+
+## External identity management (experimental fork extension)
+
+Administrator-only endpoints: `GET /external-users`, `PUT /external-users/{id}`
+with `{ "disabled": true }` or `false`, `GET /external-sessions`,
+`DELETE /external-sessions/{id}`, and `GET /external-audit`.
+Lists return up to 100 items and `has_more`, with a numeric `offset` for paging.
+Account status is a local access restriction, not an Entra role assignment;
+self-disable is refused. Session revocation takes effect on subsequent requests.
+Only identity events are audited, and legacy local and automation credentials
+are not individually attributable. Existing operator tokens are unaffected.
 
 ## Conventions
 

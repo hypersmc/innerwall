@@ -1,3 +1,4 @@
+import { usePermissions } from "@/auth/permissions";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { ProblemError } from "@/api/client";
@@ -415,6 +416,7 @@ function Candidates({
 	addressGroups: AddressGroup[];
 	onChanged: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	const write = useWrite();
 	const disabled = ruleset.rules.filter((r) => r.enabled === false);
 	const { resource: services } = useResource(
@@ -433,6 +435,7 @@ function Candidates({
 			: shortId(id);
 
 	async function enable(rule: Rule) {
+		if (!canEdit) return;
 		const id = rule.id ?? "";
 		setBusy(id);
 		setOutcome(null);
@@ -554,7 +557,7 @@ function Candidates({
 									variant="secondary"
 									size="sm"
 									className="shrink-0"
-									disabled={busy !== null}
+									disabled={!canEdit || busy !== null}
 									onClick={() => enable(r)}
 								>
 									{busy === r.id ? "Enabling…" : `Enable ${ruleName(r)}`}
