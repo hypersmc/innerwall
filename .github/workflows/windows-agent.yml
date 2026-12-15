@@ -1,0 +1,37 @@
+name: Windows agent preview
+
+on:
+  push:
+    branches: [feature/windows-agent]
+  pull_request:
+    paths:
+      - 'cmd/nolateral-agent-windows/**'
+      - 'internal/agent/**'
+      - 'internal/gen/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/windows-agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-agent:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test Windows agent
+        run: go test -v ./cmd/nolateral-agent-windows
+      - name: Build Windows agent
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: amd64
+        run: go build -o nolateral-agent-windows.exe ./cmd/nolateral-agent-windows
+      - name: Verify executable
+        run: |
+          .\nolateral-agent-windows.exe version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
