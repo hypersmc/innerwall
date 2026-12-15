@@ -15,6 +15,7 @@ import {
 	type Ruleset,
 	type Selector,
 } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { Icon } from "@/components/Icon";
 import { SeverityNote, StatusGlyph } from "@/components/StatusGlyph";
 import { Button } from "@/components/ui/button";
@@ -118,6 +119,7 @@ export function RulesetEditor({
 	// or discarded, so the address stops carrying the pair.
 	onSuggestionDone?: () => void;
 }) {
+	const { canEdit } = usePermissions();
 	const write = useWrite();
 	const names = useMemo(
 		() => namesOf(data.services, data.groups),
@@ -685,6 +687,7 @@ export function RulesetEditor({
 									});
 								}}
 								className="cursor-pointer type-caption link"
+								disabled={!canEdit}
 								aria-label="Edit name and description"
 							>
 								Edit
@@ -696,7 +699,7 @@ export function RulesetEditor({
 							size="header"
 							on={enabled}
 							label={`Ruleset ${ruleset.name} enabled`}
-							disabled={busy}
+							disabled={busy || !canEdit}
 							onChange={(on) => void setEnabled(on)}
 						/>
 						{enabled ? "Enabled" : "Disabled"}

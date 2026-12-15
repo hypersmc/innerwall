@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import type { Ruleset } from "@/api/schema";
+import { usePermissions } from "@/auth/permissions";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ import { RulesetEditor } from "./RulesetEditor";
 // rulesets, the definitions rules reference have a list each, at their
 // own address.
 export function Policy() {
+	const { canEdit } = usePermissions();
 	const { pathname } = useLocation();
 	const section: Unknown["kind"] | null =
 		pathname === definitionViews.service.path
@@ -32,10 +34,10 @@ export function Policy() {
 				: null;
 	const [params, setParams] = useSearchParams();
 	const name = params.get("ruleset");
-	const creating = params.has("new");
+	const creating = canEdit && params.has("new");
 	// A pair of observed traffic a drawer linked here with: the rule it
 	// suggests, and for a new ruleset the scope it starts from.
-	const suggestion = useMemo(() => pairSuggestion(params), [params]);
+	const suggestion = useMemo(() => canEdit ? pairSuggestion(params) : null, [params, canEdit]);
 	const shell = useShell();
 	const { resource, reload } = useResource(loadEditor, []);
 	const data = resource.status === "ready" ? resource.data : null;
@@ -152,17 +154,18 @@ export function Policy() {
 // FirstRuleset is the fresh state (design 19): no ruleset yet, and the
 // invitation to author the first.
 function FirstRuleset() {
+	const { canEdit } = usePermissions();
 	return (
 		<EmptyState
-			title="Create your first ruleset"
+			title={canEdit ? "Create your first ruleset" : "No rulesets yet"}
 			icon="scroll-text"
 			width={560}
 			className="mx-auto my-10"
-			actions={
+			actions={canEdit ? (
 				<Button className="self-start" asChild>
 					<Link to="/policy?new=1">New ruleset</Link>
 				</Button>
-			}
+			) : null}
 		>
 			A ruleset has a scope (which workloads it protects) and inbound rules (who
 			may reach them, on what). New rules render immediately, but workloads in
