@@ -45,7 +45,7 @@ IP addresses and architecture; check heartbeats and reconnect; verify no
 policy appears committed and no firewall rules change. Verify credential
 renewal and the controller's handling of refusals before expanding scope.
 
-Next: IP Helper inventory; secure Windows
+Next: secure Windows
 credential storage; WFP user-mode policy backend and read-back; flow
 collection and evidence-gap reporting. Windows builds and integration
 must be tested before release.
@@ -91,3 +91,28 @@ Event source registration is separate; keep it if retaining logs or
 reinstalling. The service remains discovery-only and makes no firewall
 changes. A Running SCM status indicates local startup, not successful
 controller connection; check the controller and event log as well.
+
+## Listening-service inventory
+
+The Windows agent now reads the native IP Helper TCP listening tables
+and bound UDP endpoints for IPv4 and IPv6. It resolves process image
+paths with query-only process access when permitted. OS build information
+is obtained with RtlGetVersion. The agent reports through the existing
+inventory messages on the normal inventory interval.
+
+Use the local diagnostic without connecting or enrolling:
+
+    .\nolateral-agent-windows.exe inventory
+
+Compare with Get-NetTCPConnection -State Listen and Get-NetUDPEndpoint
+on the same machine. The protocol represents one entry per protocol and
+port; IPv4/IPv6 duplicates are combined, and conflicting process owners
+are left unattributed. UDP endpoints include ephemeral client sockets.
+Process ownership is best effort; protected processes, PID reuse and
+exiting processes can limit attribution. A failed native table query
+is logged and the remaining tables are reported. This is a snapshot,
+not a traffic history or proof that a port is reachable.
+
+Existing enrolled hosts do not need a new token. Stop the old daemon,
+replace the binary, then start with the same server and state directory.
+No policy is installed and no actual flows are reported in this preview.
