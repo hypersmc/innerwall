@@ -54,11 +54,18 @@ type Config struct {
 	// are informational and gate nothing (ADR-0024 decision 14).
 	AgentVersion string
 	Capabilities []string
-	// Facts and ListeningServices are collected for Hello and for every
-	// inventory report. Either may be nil.
+	// Facts is collected for Hello and every inventory report.
+	// ListeningServices is collected for inventory reports only.
 	Facts             func() *nolateralv1.HostFacts
 	ListeningServices func() []*nolateralv1.ListeningService
-	Log               *slog.Logger
+	// InitialInventory sends a report after HelloAck when inventory is
+	// enabled by the control plane. It does not change the periodic interval.
+	// The zero value preserves the existing agent behavior.
+	InitialInventory bool
+	// LogInventory reports successful local stream sends at info level.
+	// A send is not an acknowledgement of server-side persistence.
+	LogInventory bool
+	Log *slog.Logger
 	// BackoffBase and BackoffCap bound the reconnect wait: one second and
 	// five minutes when zero.
 	BackoffBase time.Duration
@@ -301,6 +308,12 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 	sess := &session{}
 	d.cfg.Desired.BeginStream()
 
+	if d.cfg.InitialInventory && cfg.GetInventoryReportIntervalSeconds() != 0 {
+		if err := d.sendInventory(out, "initial"); err != nil {
+			return err
+		}
+	}
+
 	heartbeat := newTicker(cfg.GetHeartbeatIntervalSeconds())
 	defer heartbeat.Stop()
 	inventory := newTicker(cfg.GetInventoryReportIntervalSeconds())
@@ -332,21 +345,32 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 				return err
 			}
 		case <-inventory.C:
-			report := &nolateralv1.InventoryReport{}
-			if d.cfg.Facts != nil {
-				report.Facts = d.cfg.Facts()
-			}
-			if d.cfg.ListeningServices != nil {
-				report.ListeningServices = d.cfg.ListeningServices()
-			}
-			if err := out.send(&nolateralv1.SyncRequest{Msg: &nolateralv1.SyncRequest_Inventory{Inventory: report}}); err != nil {
-				return fmt.Errorf("sync: sending inventory: %w", err)
+			if err := d.sendInventory(out, "periodic"); err != nil {
+				return err
 			}
 			if d.cfg.OnInventoryInterval != nil {
 				d.cfg.OnInventoryInterval()
 			}
 		}
 	}
+}
+
+// sendInventory collects and sends a fresh inventory snapshot.
+func (d *Daemon) sendInventory(out *sender, trigger string) error {
+	report := &nolateralv1.InventoryReport{}
+	if d.cfg.Facts != nil {
+		report.Facts = d.cfg.Facts()
+	}
+	if d.cfg.ListeningServices != nil {
+		report.ListeningServices = d.cfg.ListeningServices()
+	}
+	if err := out.send(&nolateralv1.SyncRequest{Msg: &nolateralv1.SyncRequest_Inventory{Inventory: report}}); err != nil {
+		return fmt.Errorf("sync: sending inventory: %w", err)
+	}
+	if d.cfg.LogInventory {
+		d.log.Info("inventory report sent", "trigger", trigger, "listening_services", len(report.GetListeningServices()), "interfaces", len(report.GetFacts().GetInterfaces()))
+	}
+	return nil
 }
 
 func (d *Daemon) dropped() uint64 {
