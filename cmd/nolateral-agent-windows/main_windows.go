@@ -115,6 +115,8 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		AgentVersion: version,
 		Capabilities: []string{"windows-discovery-preview", "windows-listening-services"},
 		Facts: windowsFacts,
+		InitialInventory: true,
+		LogInventory: true,
 		ListeningServices: func() []*v1.ListeningService {
 			return windowsListeningServices(log)
 		},
