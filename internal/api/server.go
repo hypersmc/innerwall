@@ -36,6 +36,7 @@ type Deps struct {
 	// OIDC is the host-configured provider discovery configuration.
 	OIDC oidcsetup.Config
 	OIDCLogin *oidclogin.Manager
+	ExternalDirectory oidclogin.Directory
 	// Authenticator resolves the credentials the surface is presented,
 	// behind the login endpoint and the authentication middleware.
 	Authenticator authn.Authenticator
@@ -80,6 +81,7 @@ type Deps struct {
 type Server struct {
 	oidc          oidcsetup.Config
 	oidcLogin     *oidclogin.Manager
+	externalDirectory oidclogin.Directory
 	oidcThrottle  *Throttle
 	operators     *operator.Service
 	reads         *readmodel.Reader
@@ -109,6 +111,7 @@ func New(d Deps) *Server {
 	}
 	return &Server{
 		oidcLogin: d.OIDCLogin,
+		externalDirectory: d.ExternalDirectory,
 		oidcThrottle: &Throttle{Limit: d.LoginAttempts, Window: d.LoginWindow, Now: d.Now},
 		oidc:          d.OIDC,
 		operators:     d.Operators,
@@ -223,6 +226,11 @@ func (s *Server) mount(sf *Surface) {
 	sf.Handle(http.MethodGet, APIPrefix+"/oidc/start", s.oidcStart)
 	sf.Handle(http.MethodGet, oidclogin.CallbackPath, s.oidcCallback)
 	sf.handleProtected(http.MethodPost, APIPrefix+"/oidc/discovery", authn.RoleAdministrator, s.testOIDC)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/external-users", authn.RoleAdministrator, s.externalUsers)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/external-users/{id}", authn.RoleAdministrator, s.externalUserStatus)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/external-sessions", authn.RoleAdministrator, s.externalSessions)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/external-sessions/{id}", authn.RoleAdministrator, s.externalSessionRevoke)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/external-audit", authn.RoleAdministrator, s.externalAudit)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/flows/rollup", authn.RoleViewer, s.getFlowsRollup)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/flows/gaps", authn.RoleViewer, s.getFlowGaps)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/flows", authn.RoleViewer, s.getFlows)
