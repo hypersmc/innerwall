@@ -128,6 +128,166 @@ security:
   - session: []
   - bearer: []
 paths:
+  /external-users:
+    get:
+      operationId: listExternalUsers
+      tags: [session]
+      summary: List known external operators.
+      description: Administrator only. Pages contain up to 100 items.
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+      responses:
+        "200":
+          description: A page of results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ExternalUser"
+                  has_more:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidParameter"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /external-sessions:
+    get:
+      operationId: listExternalSessions
+      tags: [session]
+      summary: List active external sessions for the configured provider.
+      description: Administrator only. Pages contain up to 100 items.
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+      responses:
+        "200":
+          description: A page of results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ExternalSession"
+                  has_more:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidParameter"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /external-audit:
+    get:
+      operationId: listExternalAudit
+      tags: [session]
+      summary: List external identity administration events.
+      description: Administrator only. Pages contain up to 100 items.
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+      responses:
+        "200":
+          description: A page of results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ExternalAuditEvent"
+                  has_more:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/InvalidParameter"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /external-users/{id}:
+    put:
+      operationId: setExternalUserStatus
+      tags: [session]
+      summary: Enable or disable an external operator.
+      description: Administrator only. Disabling an account also revokes its sessions.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disabled]
+              properties:
+                disabled:
+                  type: boolean
+      responses:
+        "204":
+          description: Action completed.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /external-sessions/{id}:
+    delete:
+      operationId: revokeExternalSession
+      tags: [session]
+      summary: Revoke an external session.
+      description: Administrator only. Disabling an account also revokes its sessions.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Action completed.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /oidc/status:
     get:
       operationId: getOIDCLoginStatus
@@ -1836,6 +1996,74 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
+    ExternalUser:
+      type: object
+      required: [id, issuer, subject, display_name, role, disabled, created_at, last_login_at, active_sessions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        issuer:
+          type: string
+        subject:
+          type: string
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [administrator, policy_operator, viewer]
+        disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+        active_sessions:
+          type: integer
+    ExternalSession:
+      type: object
+      required: [id, user_id, display_name, role, created_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [administrator, policy_operator, viewer]
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+    ExternalAuditEvent:
+      type: object
+      required: [id, occurred_at, actor_issuer, actor_subject, actor_role, action, target_id]
+      properties:
+        id:
+          type: integer
+        occurred_at:
+          type: string
+          format: date-time
+        actor_issuer:
+          type: string
+        actor_subject:
+          type: string
+        actor_role:
+          type: string
+          enum: [administrator, policy_operator, viewer]
+        action:
+          type: string
+        target_id:
+          type: string
+          format: uuid
     Problem:
       description: An error document (RFC 9457 shape) with a stable type and, for some conditions, an extension a client acts on.
       type: object
