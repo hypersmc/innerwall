@@ -273,7 +273,8 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	}
 	operatorSurface := api.New(api.Deps{
 		OIDC: oidcProvider,
-		OIDCLogin: oidclogin.New(oidcCfg),
+		OIDCLogin: oidclogin.New(oidcCfg, st),
+		ExternalDirectory: st,
 		Authenticator:  operator.NewAuthenticator(operators),
 		Operators:      operators,
 		Reads:          reads,
@@ -291,7 +292,7 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 		Horizon:  *flowRetention,
 		Interval: *flowRetentionInterval,
 		// Expired operator sessions ride the same schedule (ADR-0021).
-		Pruners: []flowstore.Pruner{flowstore.PrunerFunc(operators.PruneSessions)},
+		Pruners: []flowstore.Pruner{flowstore.PrunerFunc(operators.PruneSessions), flowstore.PrunerFunc(st.PruneExternalSessions)},
 		Log:     log.With("job", "flow-retention"),
 	}
 	grpcServer := gateway.NewGRPCServer(tlsCfg, srv)
