@@ -57,7 +57,9 @@ func (s *Server) externalReady(w http.ResponseWriter) bool {
 func (s *Server) externalUsers(w http.ResponseWriter,r *http.Request) {
 	if !s.externalReady(w){return}
 	offset,ok:=externalOffset(w,r);if !ok{return}
-	items,err:=s.externalDirectory.ListExternalUsers(r.Context(),s.now(),externalPageSize+1,offset)
+	issuer,client:=s.oidc.Issuer,s.oidc.ClientID
+	if !s.oidcLogin.Enabled(){issuer,client="",""}
+	items,err:=s.externalDirectory.ListExternalUsers(r.Context(),issuer,client,s.now(),externalPageSize+1,offset)
 	if err!=nil{s.externalError(w,err);return}
 	writeJSON(w,externalPageOf(items))
 }
