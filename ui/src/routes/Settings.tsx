@@ -2,6 +2,7 @@ import { type ReactNode, useId } from "react";
 import { Navigate, NavLink, useParams } from "react-router";
 import { useMe } from "@/auth/SessionProvider";
 import { permissionsFor } from "@/auth/permissions";
+import { ExternalOperators, ExternalAudit } from "@/routes/settings/ExternalOperators";
 import { OIDCProvider } from "@/routes/settings/OIDCProvider";
 import { OperatorTokens } from "@/routes/settings/OperatorTokens";
 import { settingsGroups, settingsLabel, settingsPath } from "@/routes/settings/sections";
@@ -24,7 +25,6 @@ const unavailable: Record<string, string> = {
 	certificates: "Certificate management is not exposed by this console. Configure certificates on the control-plane host.",
 	retention: "Retention settings are not editable in this console.",
 	notifications: "Notification configuration has not been implemented in this console.",
-	audit: "An administrative audit-log browser has not been implemented in this console.",
 };
 
 export function Settings() {
@@ -85,6 +85,8 @@ function SettingsContent({ section }: { section: string }) {
 			return <UsersAndRoles />;
 		case "api-tokens":
 			return <OperatorTokens />;
+		case "audit":
+			return <ExternalAudit />;
 		case "system":
 			return <SystemInformation />;
 		default:
@@ -183,9 +185,7 @@ function UsersAndRoles() {
 					</div>
 				))}
 			</Section>
-			<Section title="User management" description="Assignments remain managed by the identity provider.">
-				<p className="p-4 text-secondary">Persistent user records and individual session revocation are not available yet. Sign out and sign in again to apply changed role assignments.</p>
-			</Section>
+			{permissionsFor(me).administrator ? <ExternalOperators /> : <Section title="User management" description="Assignments remain managed by the identity provider."><p className="p-4 text-secondary">Only administrators can manage external users and sessions.</p></Section>}
 		</>
 	);
 }
