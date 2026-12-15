@@ -98,7 +98,12 @@ The Windows agent now reads the native IP Helper TCP listening tables
 and bound UDP endpoints for IPv4 and IPv6. It resolves process image
 paths with query-only process access when permitted. OS build information
 is obtained with RtlGetVersion. The agent reports through the existing
-inventory messages on the normal inventory interval.
+inventory messages immediately after HelloAck (if inventory is enabled),
+then on the normal controller interval (300 seconds by default). The agent
+logs `inventory report sent` with the trigger and service count after each
+successful local stream send. This is not a server-side storage acknowledgement.
+If the controller still shows zero services, refresh the workload page and
+check the controller logs for errors recording listening services.
 
 Use the local diagnostic without connecting or enrolling:
 
