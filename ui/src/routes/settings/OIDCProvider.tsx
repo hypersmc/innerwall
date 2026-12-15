@@ -59,7 +59,7 @@ export function OIDCProvider() {
 							<p className="text-secondary">{resource.data.configuration_error}</p>
 						) : null}
 						<p className="text-secondary">
-							Configure issuer, client ID, HTTPS redirect URI, and client secret file on the control-plane host. Set INNERWALL_OIDC_ENABLED=true only after assigning the required app role. External sessions last at most 30 minutes and end on restart.
+							Configure issuer, client ID, HTTPS redirect URI, and client secret file on the control-plane host. Set INNERWALL_OIDC_ENABLED=true only after assigning the required app role. External sessions last at most 30 minutes and persist across restarts.
 						</p>
 						<code className="block overflow-x-auto rounded-control border border-hairline bg-field-sunk p-2 type-mono-sm">https://login.microsoftonline.com/TENANT-GUID/v2.0</code>
 						<Button onClick={test} disabled={busy || !resource.data.configured || Boolean(resource.data.configuration_error)}>
