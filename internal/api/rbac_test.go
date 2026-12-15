@@ -64,6 +64,12 @@ func TestMountedRoleRestrictions(t *testing.T) {
 		{authn.RolePolicyOperator, "DELETE", "/provisioning-tokens/"+id},
 		{authn.RolePolicyOperator, "GET", "/oidc/config"},
 		{authn.RolePolicyOperator, "POST", "/oidc/discovery"},
+		{authn.RoleViewer, "GET", "/external-users"},
+		{authn.RolePolicyOperator, "GET", "/external-users"},
+		{authn.RolePolicyOperator, "PUT", "/external-users/"+id},
+		{authn.RoleViewer, "GET", "/external-sessions"},
+		{authn.RolePolicyOperator, "DELETE", "/external-sessions/"+id},
+		{authn.RolePolicyOperator, "GET", "/external-audit"},
 		{"", "GET", "/me"},
 		{"unknown", "GET", "/me"},
 	} {
