@@ -165,6 +165,7 @@ type etwAccept struct {
 	a, b netip.Addr
 	ap, bp uint16
 	pid uint32
+	outbound bool
 }
 
 // Classic TcpIp version 2 Accept events share the prefix of the documented
@@ -173,15 +174,22 @@ func decodeETWAccept(version, opcode uint8, data []byte) (etwAccept, bool, error
 	if opcode != 15 && opcode != 31 {
 		return etwAccept{}, false, nil
 	}
+	return decodeETWOpen(version, opcode, data)
+}
+
+func decodeETWOpen(version, opcode uint8, data []byte) (etwAccept, bool, error) {
+	if opcode != 15 && opcode != 31 && opcode != 12 && opcode != 28 {
+		return etwAccept{}, false, nil
+	}
 	if version != 2 {
-		return etwAccept{}, false, fmt.Errorf("unsupported TCP Accept version %d", version)
+		return etwAccept{}, false, fmt.Errorf("unsupported TCP open version %d", version)
 	}
 	n := 4
-	if opcode == 31 {
+	if opcode == 31 || opcode == 28 {
 		n = 16
 	}
 	if len(data) < 8+2*n+4 {
-		return etwAccept{}, false, errors.New("truncated TCP Accept event")
+		return etwAccept{}, false, errors.New("truncated TCP open event")
 	}
 	a, ok := netip.AddrFromSlice(data[8:8+n])
 	if !ok {
@@ -192,7 +200,7 @@ func decodeETWAccept(version, opcode uint8, data []byte) (etwAccept, bool, error
 		return etwAccept{}, false, errors.New("invalid ETW address")
 	}
 	return etwAccept{
-		a:a.Unmap(), b:b.Unmap(), pid:binary.LittleEndian.Uint32(data),
+		a:a.Unmap(), b:b.Unmap(), pid:binary.LittleEndian.Uint32(data), outbound:opcode==12 || opcode==28,
 		ap:binary.BigEndian.Uint16(data[8+2*n:]), bp:binary.BigEndian.Uint16(data[10+2*n:]),
 	}, true, nil
 }
@@ -207,19 +215,29 @@ func orientETWAccept(e etwAccept, local map[netip.Addr]bool, at time.Time) (coll
 	if local[e.a] {
 		src, dst, port = e.b, e.a, e.ap
 	}
+	direction := v1.Direction_DIRECTION_INBOUND
+	if e.outbound {
+		// Connect is an active open: the local endpoint is the initiator,
+		// and the service port belongs to the remote responder.
+		direction = v1.Direction_DIRECTION_OUTBOUND
+		src, dst = dst, src
+		port = e.ap
+		if local[e.a] { port = e.bp }
+	}
 	if port == 0 {
 		return collect.Observation{}, false
 	}
 	return collect.Observation{
 		At:at, Src:src, Dst:dst, DstPort:port,
-		Protocol:v1.Protocol_PROTOCOL_TCP, Decision:v1.PolicyDecision_POLICY_DECISION_OBSERVED,
+		Protocol:v1.Protocol_PROTOCOL_TCP, Direction:direction, Decision:v1.PolicyDecision_POLICY_DECISION_OBSERVED,
 		Connections:1,
 	}, true
 }
 
 type etwRun struct {
 	queue chan etwAccept
-	tcp, udp, accepts, dropped, invalid atomic.Uint64
+	tcp, udp, accepts, connects, dropped, invalid atomic.Uint64
+	outboundEnabled *atomic.Bool
 }
 
 // The callback must not block, retain native memory or perform process
@@ -239,16 +257,23 @@ func etwOnEvent(ptr uintptr) uintptr {
 	}
 	run.tcp.Add(1)
 	op := event.Descriptor.Opcode
-	if op != 15 && op != 31 {
+	switch op {
+	case 15, 31:
+		run.accepts.Add(1)
+	case 12, 28:
+		run.connects.Add(1)
+		if run.outboundEnabled == nil || !run.outboundEnabled.Load() {
+			return 0
+		}
+	default:
 		return 0
 	}
-	run.accepts.Add(1)
 	if event.UserData == 0 {
 		run.invalid.Add(1)
 		return 0
 	}
 	data := unsafe.Slice((*byte)(unsafe.Pointer(event.UserData)), int(event.UserDataLength))
-	e, ok, err := decodeETWAccept(event.Descriptor.Version, op, data)
+	e, ok, err := decodeETWOpen(event.Descriptor.Version, op, data)
 	if err != nil || !ok {
 		run.invalid.Add(1)
 		return 0
@@ -264,6 +289,7 @@ func etwOnEvent(ptr uintptr) uintptr {
 type windowsETWSource struct {
 	log *slog.Logger
 	gaps *collect.Gaps
+	outboundEnabled *atomic.Bool
 }
 
 func (s *windowsETWSource) EvidenceGaps() (*collect.Gaps, collect.GapSource) {
@@ -283,7 +309,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 	if err != nil {
 		return err
 	}
-	run := &etwRun{queue:make(chan etwAccept, etwQueueLimit)}
+	run := &etwRun{queue:make(chan etwAccept, etwQueueLimit), outboundEnabled:s.outboundEnabled}
 	if !activeETW.CompareAndSwap(nil, run) {
 		return errors.New("another NoLateral ETW consumer is active in this process")
 	}
@@ -334,11 +360,11 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 	}()
 	last := time.Now()
 	s.gaps.Close(collect.GapWindowsETW, last)
-	s.log.Info("Windows ETW network source started", "session", etwSessionName, "scope", "TCP accept only", "audit_required", false)
+	s.log.Info("Windows ETW network source started", "session", etwSessionName, "scope", "TCP accept and negotiated connect", "audit_required", false)
 	ticker := time.NewTicker(5*time.Second)
 	defer ticker.Stop()
 	var prevEvents, prevBuffers uint32
-	var prevDropped, prevInvalid, emitted, unoriented, prevUnoriented uint64
+	var prevDropped, prevInvalid, emitted, outboundEmitted, unoriented, prevUnoriented uint64
 	for {
 		select {
 		case <-ctx.Done():
@@ -347,6 +373,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 			finished = true
 			return fmt.Errorf("ProcessTrace ended unexpectedly: status %d", rc)
 		case e := <-run.queue:
+			if e.outbound && (s.outboundEnabled == nil || !s.outboundEnabled.Load()) { continue }
 			o, ok := orientETWAccept(e, local, time.Now())
 			if !ok {
 				if e.a.IsGlobalUnicast() && e.b.IsGlobalUnicast() && !local[e.a] && !local[e.b] {
@@ -358,7 +385,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 				o.ProcessName = filepath.Base(path)
 			}
 			emit(o)
-			emitted++
+			if e.outbound { outboundEmitted++ } else { emitted++ }
 		case <-ticker.C:
 			now := time.Now()
 			if updated, err := etwLocalAddresses(); err == nil {
@@ -381,7 +408,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 			prevEvents, prevBuffers = p.Properties.EventsLost, p.Properties.RealTimeBuffersLost
 			prevDropped, prevInvalid, prevUnoriented = dropped, invalid, unoriented
 			s.log.Info("Windows ETW network progress", "tcp_events",run.tcp.Load(), "udp_events",run.udp.Load(),
-				"tcp_accepts",run.accepts.Load(), "observations",emitted, "queue_dropped",dropped,
+				"tcp_accepts",run.accepts.Load(), "tcp_connects",run.connects.Load(), "observations",emitted, "outbound_observations",outboundEmitted, "queue_dropped",dropped,
 				"unsupported_events",invalid, "unoriented",unoriented, "etw_events_lost",prevEvents,
 				"etw_buffers_lost",prevBuffers)
 			last = now
