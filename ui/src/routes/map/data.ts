@@ -7,6 +7,7 @@ import {
 import type {
 	AddressGroup,
 	EvidenceGaps,
+	Rollup,
 	Verdict,
 	Workload,
 } from "@/api/schema";
@@ -32,6 +33,7 @@ export interface MapData {
 	from: string;
 	to: string;
 	rollups: RollupByDecision;
+	outbound?: Rollup;
 	workloads: Workload[];
 	addressGroups: AddressGroup[];
 	gaps: EvidenceGaps;
@@ -53,11 +55,12 @@ export async function loadMap(
 	const to = new Date(now).toISOString();
 	const from = new Date(now - ranges[range]).toISOString();
 	const label = scope.length > 0 ? scope : undefined;
-	const [rollups, workloads, groups, gaps] = await Promise.all([
+	const [rollups, workloads, groups, gaps, outbound] = await Promise.all([
 		Promise.all(
 			precedence.map((verdict: Verdict) =>
 				getRollup({
 					group_by: "src,dst",
+					direction: "inbound",
 					from,
 					to,
 					verdict,
@@ -70,11 +73,13 @@ export async function loadMap(
 		walkWorkloads(scope),
 		listAddressGroups(),
 		getGaps({ label, from, to, limit: gapLimit }),
+		getRollup({ group_by: "reporter,peer", direction: "outbound", verdict: "observed", from, to, label, endpoint: "either", limit: rollupLimit }),
 	]);
 	return {
 		from,
 		to,
 		rollups,
+		outbound,
 		workloads,
 		addressGroups: groups.address_groups,
 		gaps,
