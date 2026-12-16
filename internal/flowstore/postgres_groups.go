@@ -21,8 +21,8 @@ func (p *Postgres) RollupGroups(ctx context.Context, q GroupQuery) (*GroupResult
 	if q.Direction == nolateralv1.Direction_DIRECTION_UNSPECIFIED {
 		q.Direction = nolateralv1.Direction_DIRECTION_INBOUND
 	}
-	if q.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND && q.GroupBy != GroupByReporterPeer && q.GroupBy != GroupByPeerService {
-		return nil, fmt.Errorf("outbound observations require reporter,peer or peer,service grouping")
+	if q.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND && (q.GroupBy == GroupBySrcDst || q.GroupBy == GroupByDstService) {
+		return nil, fmt.Errorf("outbound observations cannot use inbound source/destination groupings; use reporter,peer or peer,service")
 	}
 	ids := make([]uuid.UUID, 0, len(q.WorkloadIDs))
 	for _, id := range q.WorkloadIDs {
