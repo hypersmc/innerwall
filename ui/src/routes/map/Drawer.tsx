@@ -63,6 +63,9 @@ export function Drawer({
 			className="absolute top-3 right-3 bottom-12 z-10 flex w-[344px] flex-col overflow-hidden rounded-panel border border-overlay bg-popover shadow-sheet"
 		>
 			{selection.kind === "edge" ? (
+				model.edges.find((e) => e.id === selection.id)?.pairs.length === 0 ? (
+					<OutboundDrawer edge={model.edges.find((e) => e.id === selection.id) as MapEdge} nodes={nodes} onClose={() => onSelect(null)} />
+				) : (
 				<EdgeDrawer
 					key={selection.id}
 					edge={model.edges.find((e) => e.id === selection.id) as MapEdge}
@@ -73,6 +76,7 @@ export function Drawer({
 					to={to}
 					onClose={() => onSelect(null)}
 				/>
+				)
 			) : (
 				<NodeDrawer
 					key={selection.id}
@@ -113,6 +117,48 @@ function Header({
 			</div>
 			{children}
 		</div>
+	);
+}
+
+// Source-side observations are visibility only. Do not construct inbound
+// policy suggestions from them, even when the destination is managed.
+function OutboundObservations({ edge }: { edge: MapEdge }) {
+	const pairs = edge.outboundPairs ?? [];
+	if (pairs.length === 0) return null;
+	return (
+		<section className="border-t border-hairline pt-3 pb-3" aria-label="Outbound observations">
+			<Eyebrow>Outbound observations · {count(edge.outboundConnections ?? 0)}</Eyebrow>
+			<p className="py-2 type-caption text-tertiary">
+				Source-side observations, not destination policy verdicts. Not added to inbound counts.
+			</p>
+			<ul className="flex flex-col gap-2">
+				{pairs.map((p) => (
+					<li key={p.reporter.id + "|" + p.peer.kind + "|" + (p.peer.workload_id ?? p.peer.address_group_id ?? p.peer.address ?? "")} className="border-t border-hairline pt-2 type-dense">
+						<Link to={`/workloads/${p.reporter.id}/outbound`} className="link">{p.reporter.hostname || p.reporter.id}</Link>
+						{" → "}{peerName(p.peer)}
+						<span className="block type-caption text-secondary">{count(p.connections)} observations · {since(p.lastSeen)}</span>
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
+function OutboundDrawer({ edge, nodes, onClose }: {
+	edge: MapEdge;
+	nodes: Map<string, MapNode>;
+	onClose: () => void;
+}) {
+	return (
+		<>
+			<Header eyebrow="Outbound visibility" onClose={onClose}>
+				<div className="type-dialog-title font-mono">{nodes.get(edge.source)?.title} → {nodes.get(edge.target)?.title}</div>
+				<p className="type-dense text-secondary">No destination-side policy evidence for this edge in the selected range.</p>
+			</Header>
+			<div className="min-h-0 flex-1 overflow-auto px-5 pb-5">
+				<OutboundObservations edge={edge} />
+			</div>
+		</>
 	);
 }
 
@@ -457,6 +503,7 @@ function EdgeDrawer({
 				</Eyebrow>
 			</div>
 			<div className="min-h-0 flex-1 overflow-auto px-5 pb-5">
+				<OutboundObservations edge={e} />
 				<ul className="flex flex-col">
 					{e.pairs.map((p) => {
 						const k = pairKey(p);
@@ -536,6 +583,7 @@ function PairFlows({
 	const filter = useMemo(
 		() => ({
 			workload: pair.dst.id,
+			direction: "inbound" as const,
 			peer: pair.peerKey,
 			verdict: pair.verdict,
 			from,
@@ -679,6 +727,12 @@ function NodeDrawer({
 	for (const e of inbound) {
 		for (const p of e.pairs) sourceNames.set(p.dst.id, p.dst.hostname);
 	}
+	for (const e of [...inbound, ...outbound]) {
+		for (const p of e.outboundPairs ?? []) {
+			sourceNames.set(p.reporter.id, p.reporter.hostname);
+			if (p.peer.workload_id) sourceNames.set(p.peer.workload_id, peerName(p.peer));
+		}
+	}
 	const edgeRow = (e: MapEdge, dir: "in" | "out") => {
 		const other = nodes.get(dir === "in" ? e.source : e.target);
 		const v = verdicts[e.decision];
@@ -799,7 +853,7 @@ function NodeDrawer({
 				) : null}
 				{n.kind === "unknown" ? (
 					<section className="pt-4">
-						<Eyebrow className="pb-1.5">Sources</Eyebrow>
+						<Eyebrow className="pb-1.5">Peer addresses</Eyebrow>
 						<ul className="type-mono-sm">
 							{n.addresses.map((a) => (
 								<li
