@@ -22,8 +22,9 @@ import (
 	nolateralv1 "github.com/nolateral/nolateral/internal/gen/nolateral/v1"
 )
 
-// Observation is one event from a Source: a connection seen inbound to
-// this host. A source reports the start of a connection with Connections
+// Observation is one event from a Source: a connection seen by this host.
+// Direction is relative to the observing workload, not packet direction.
+// A source reports the start of a connection with Connections
 // set and its byte total, once known, with Bytes set; an aggregator adds
 // both into the record for the connection's key.
 type Observation struct {
@@ -32,6 +33,8 @@ type Observation struct {
 	Dst         netip.Addr
 	DstPort     uint16
 	Protocol    nolateralv1.Protocol
+	// Unspecified defaults to inbound for existing sources.
+	Direction   nolateralv1.Direction
 	Decision    nolateralv1.PolicyDecision
 	RuleID      string
 	Connections uint64
@@ -54,6 +57,7 @@ type Key struct {
 	Dst      netip.Addr
 	DstPort  uint16
 	Protocol nolateralv1.Protocol
+	Direction nolateralv1.Direction
 	Decision nolateralv1.PolicyDecision
 	RuleID   string
 }
@@ -121,7 +125,11 @@ func NewBoundedAggregator(start time.Time, maxKeys int) *Aggregator {
 func (a *Aggregator) Add(o Observation) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	key := Key{Src: o.Src, Dst: o.Dst, DstPort: o.DstPort, Protocol: o.Protocol, Decision: o.Decision, RuleID: o.RuleID}
+	direction := o.Direction
+	if direction == nolateralv1.Direction_DIRECTION_UNSPECIFIED {
+		direction = nolateralv1.Direction_DIRECTION_INBOUND
+	}
+	key := Key{Src: o.Src, Dst: o.Dst, DstPort: o.DstPort, Protocol: o.Protocol, Direction: direction, Decision: o.Decision, RuleID: o.RuleID}
 	r, ok := a.records[key]
 	if !ok {
 		if len(a.records) >= a.maxKeys {
@@ -227,7 +235,7 @@ func (a *Aggregator) close(end, next time.Time, within bool) *Window {
 			DstAddress:      k.Dst.String(),
 			DstPort:         uint32(k.DstPort),
 			Protocol:        k.Protocol,
-			Direction:       nolateralv1.Direction_DIRECTION_INBOUND,
+			Direction:       k.Direction,
 			Decision:        k.Decision,
 			MatchedRuleId:   k.RuleID,
 			ConnectionCount: r.connections,
@@ -252,6 +260,8 @@ func lessKey(a, b Key) bool {
 		return a.DstPort < b.DstPort
 	case a.Protocol != b.Protocol:
 		return a.Protocol < b.Protocol
+	case a.Direction != b.Direction:
+		return a.Direction < b.Direction
 	case a.Decision != b.Decision:
 		return a.Decision < b.Decision
 	default:
