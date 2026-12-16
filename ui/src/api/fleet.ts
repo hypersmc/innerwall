@@ -105,6 +105,7 @@ export function createModeChange(
 
 export interface FlowFilter {
 	workload: string;
+	direction?: "inbound" | "outbound";
 	from?: string;
 	to?: string;
 	verdict?: Verdict;
