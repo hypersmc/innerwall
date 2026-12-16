@@ -30,6 +30,7 @@ import { FlowsTab } from "./FlowsTab";
 import { LabelsDialog } from "./LabelsDialog";
 import { ListeningTab } from "./ListeningTab";
 import { Overview } from "./Overview";
+import { WorkloadTemplates } from "../policy/Templates";
 import { PolicyTab } from "./PolicyTab";
 import {
 	defaultScreenRange,
@@ -218,6 +219,7 @@ export function WorkloadDetail() {
 			) : null}
 			{tab === "policy" ? (
 				<div className="min-h-0 flex-1 overflow-auto px-8 pt-5 pb-6">
+					<WorkloadTemplates id={w.id} />
 					<PolicyTab w={w} policy={policy} />
 				</div>
 			) : null}

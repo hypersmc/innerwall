@@ -1,0 +1,17 @@
+import { request } from "./client";
+import type { components } from "./generated";
+
+export type PolicyTemplate = components["schemas"]["PolicyTemplate"];
+export type TemplateInput = components["schemas"]["PolicyTemplateInput"];
+
+export const listTemplates = () => request<PolicyTemplate[]>("GET", "/policy-templates");
+export const createTemplate = (input: TemplateInput) =>
+	request<PolicyTemplate>("POST", "/policy-templates", input);
+export const updateTemplate = (template: PolicyTemplate, input: TemplateInput) =>
+	request<PolicyTemplate>("PUT", `/policy-templates/${encodeURIComponent(template.id)}`, input, {
+		"If-Match": `"${template.version}"`,
+	});
+export const deleteTemplate = (template: PolicyTemplate) =>
+	request<void>("DELETE", `/policy-templates/${encodeURIComponent(template.id)}`, undefined, {
+		"If-Match": `"${template.version}"`,
+	});
