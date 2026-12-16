@@ -168,10 +168,11 @@ func (r *Reporter) report(ctx context.Context, w *Window, gaps []Gap) (uint64, e
 		return 0, err
 	}
 	defer func() { _ = closer.Close() }()
-	stream, wireWindow, withheld, err := r.openReportStream(ctx, client, w)
+	stream, wireWindow, withheld, cleanup, err := r.openReportStream(ctx, client, w)
 	if err != nil {
 		return 0, err
 	}
+	defer cleanup()
 	reqs := Batches(wireWindow, r.BatchMax())
 	if withheld > 0 {
 		// The unsupported records are not sent to an older controller.
@@ -210,7 +211,7 @@ func (r *Reporter) report(ctx context.Context, w *Window, gaps []Gap) (uint64, e
 // carrying outbound observations. Older gateways wait for the first
 // request instead of sending a header; the bounded probe is canceled,
 // and only inbound evidence is delivered via a legacy stream.
-func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.AgentServiceClient, w *Window) (nolateralv1.AgentService_ReportFlowsClient, *Window, int, error) {
+func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.AgentServiceClient, w *Window) (nolateralv1.AgentService_ReportFlowsClient, *Window, int, func(), error) {
 	outbound := 0
 	for _, rec := range w.Records {
 		if rec.GetDirection() == nolateralv1.Direction_DIRECTION_OUTBOUND {
@@ -219,13 +220,13 @@ func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.Agen
 	}
 	if outbound == 0 {
 		stream, err := client.ReportFlows(ctx)
-		return stream, w, 0, err
+		return stream, w, 0, func(){}, err
 	}
 	probeCtx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, contract.OutboundObservationHeader, "1"))
 	stream, err := client.ReportFlows(probeCtx)
 	if err != nil {
 		cancel()
-		return nil, nil, 0, err
+		return nil, nil, 0, func(){}, err
 	}
 	type answer struct { supported bool; err error }
 	result := make(chan answer, 1)
@@ -240,15 +241,15 @@ func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.Agen
 	case a := <-result:
 		if a.err != nil {
 			cancel()
-			return nil, nil, 0, a.err
+			return nil, nil, 0, func(){}, a.err
 		}
 		if a.supported {
 			// Parent ctx is canceled by report on every return.
-			return stream, w, 0, nil
+			return stream, w, 0, cancel, nil
 		}
 	case <-ctx.Done():
 		cancel()
-		return nil, nil, 0, ctx.Err()
+		return nil, nil, 0, func(){}, ctx.Err()
 	case <-timer.C:
 	}
 	cancel()
@@ -259,7 +260,7 @@ func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.Agen
 		}
 	}
 	legacy, err := client.ReportFlows(ctx)
-	return legacy, copyWindow, outbound, err
+	return legacy, copyWindow, outbound, func(){}, err
 }
 
 // Batches splits a window into requests of at most batchMax records, each
