@@ -98,6 +98,7 @@ export function FlowMap() {
 	const data = resource.data;
 	const empty =
 		data.workloads.length === 0 &&
+		(data.outbound?.totals.flow_count ?? 0) === 0 &&
 		Object.values(data.rollups).every((r) => (r?.totals.flow_count ?? 0) === 0);
 	if (empty && scope.length === 0) return <FreshMap />;
 	return (
@@ -128,7 +129,7 @@ function MapView({
 	update: (change: (p: URLSearchParams) => void) => void;
 }) {
 	const keys = useMemo(
-		() => groupingKeys(data.rollups, data.workloads),
+		() => groupingKeys(data.rollups, data.workloads, data.outbound),
 		[data],
 	);
 	const groupKey = params.get("group_by") || defaultKey(data.workloads, keys);
@@ -140,6 +141,7 @@ function MapView({
 				data.addressGroups,
 				groupKey,
 				data.gaps.gaps,
+				data.outbound,
 			),
 		[data, groupKey],
 	);
@@ -431,8 +433,13 @@ function Totals({ model }: { model: MapModel }) {
 				<span className="type-mono-sm text-primary">
 					{headline(model.connections)}
 				</span>{" "}
-				connections
+				{(model.outboundConnections ?? 0) > 0 ? "inbound connections" : "connections"}
 			</span>
+			{(model.outboundConnections ?? 0) > 0 ? (
+				<span title="Source observations are separate from destination observations; these counts cannot be added as unique connections.">
+					{headline(model.outboundConnections ?? 0)} outbound observations
+				</span>
+			) : null}
 			<span>
 				<span className="type-mono-sm text-primary">
 					{count(model.reporting)}
@@ -540,7 +547,7 @@ function NoFlows({
 			>
 				{scope.length > 0
 					? `No flows to or from workloads matching ${scope.join(" and ")} were stored in the last ${range}. `
-					: `No inbound flows were stored in the last ${range}. `}
+					: `No flows were stored in the last ${range}. `}
 				Widen the range, or remove a filter.
 			</EmptyState>
 		</Centered>
@@ -562,7 +569,7 @@ function FreshMap() {
 					</Button>
 				) : null}
 			>
-				The map draws inbound traffic between label groups as agents report it.
+				The map draws traffic between label groups as agents report it.
 				Enroll workloads and give them a few minutes in visibility mode.
 			</EmptyState>
 		</Centered>
