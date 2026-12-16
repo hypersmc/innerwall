@@ -105,6 +105,9 @@ type Config struct {
 	// OnSyncConfig is called with the configuration in every HelloAck, so
 	// the other loops adopt the control plane's parameters.
 	OnSyncConfig func(*nolateralv1.SyncConfig)
+	// OnOutboundVisibility receives negotiated source-side telemetry support.
+	// It is reset when the authenticated sync stream ends. Never blocks sync.
+	OnOutboundVisibility func(bool)
 	// OnReconnect reports reconnect attempts and their scheduled wait; nil
 	// when unused.
 	OnReconnect func(attempt int, wait time.Duration)
@@ -296,6 +299,12 @@ func (d *Daemon) runSession(ctx context.Context, onEstablished func()) error {
 			return fmt.Errorf("%w: it announced version %d and this agent speaks version %d", ErrContractVersion, got, contract.Version)
 		}
 		cfg = ack.GetConfig()
+	}
+	if d.cfg.OnOutboundVisibility != nil {
+		h, err := stream.Header() // HelloAck already arrived, so this cannot wait for the first header.
+		values := h.Get(contract.OutboundObservationHeader)
+		d.cfg.OnOutboundVisibility(err == nil && len(values) == 1 && values[0] == "1")
+		defer d.cfg.OnOutboundVisibility(false)
 	}
 	d.log.Info("sync stream established", "server", d.cfg.Server, "heartbeat_interval", cfg.GetHeartbeatIntervalSeconds(), "inventory_interval", cfg.GetInventoryReportIntervalSeconds(), "flow_window", cfg.GetFlowAggregationWindowSeconds(), "flow_batch_max", cfg.GetFlowBatchMaxRecords())
 	if onEstablished != nil {
