@@ -9,6 +9,7 @@ import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { asProblem, useResource, useWrite } from "@/lib/resource";
+import { DeploymentPreview } from "./DeploymentPreview";
 
 async function load() {
 	const [templates, rules] = await Promise.all([listTemplates(), listRulesets()]);
@@ -36,6 +37,7 @@ export function Templates() {
 			<p className="type-dense text-secondary">Draft assignments only. Saving a template does not publish policy or change firewall enforcement. Existing rulesets remain live.</p>
 			{resource.status === "loading" ? <LoadingRow what="templates" /> : resource.status === "error" ? <ProblemNotice what="templates" error={resource.error} onRetry={reload} /> : <>
 				{canEdit && editing ? <TemplateEditor key={editing === "new" ? "new" : editing.id} template={editing === "new" ? null : editing} data={resource.data} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} /> : null}
+				{!editing ? <DeploymentPreview templates={resource.data.templates} /> : null}
 				{resource.data.templates.length === 0 ? <p className="text-tertiary">No policy templates yet.</p> : null}
 				{resource.data.templates.map((t) => <article key={t.id} className="rounded-panel border border-overlay bg-card p-4">
 					<div className="flex items-center justify-between gap-3">

@@ -26,11 +26,15 @@ func TestTemplatePreviewAddsOnlyAssignedRules(t *testing.T) {
 	if len(p.Diffs)!=1 || p.Diffs[0].ID!=a.ID || len(p.Diffs[0].Added)!=1 {
 		t.Fatalf("unexpected preview: %+v",p.Diffs)
 	}
+	if len(p.Assigned[a.ID]) != 2 || len(p.Assigned[b.ID]) != 0 { t.Fatal("draft provenance missing or assigned to unrelated workload") }
 	if len(p.Future[b.ID].GetInboundRules())!=1 || len(compiler.JoinAll(prev)[a.ID].GetInboundRules())!=0 {
 		t.Fatal("baseline changed")
 	}
 	again := compiler.PreviewTemplates(in,prev,[]policy.Template{second,draft})
 	if again.StateVersion!=p.StateVersion { t.Fatal("unstable fingerprint") }
+	prev.GenerationHigh++
+	if compiler.PreviewTemplates(in,prev,[]policy.Template{draft,second}).StateVersion==p.StateVersion { t.Fatal("desired generation not tracked") }
+	prev.GenerationHigh--
 	draft.Version++
 	if compiler.PreviewTemplates(in,prev,[]policy.Template{draft,second}).StateVersion==p.StateVersion { t.Fatal("draft revision not tracked") }
 }

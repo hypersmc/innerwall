@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, withQuery } from "./client";
 import type { components } from "./generated";
 
 export type PolicyTemplate = components["schemas"]["PolicyTemplate"];
@@ -15,3 +15,7 @@ export const deleteTemplate = (template: PolicyTemplate) =>
 	request<void>("DELETE", `/policy-templates/${encodeURIComponent(template.id)}`, undefined, {
 		"If-Match": `"${template.version}"`,
 	});
+
+export type TemplatePreview = components["schemas"]["TemplatePreview"];
+export const previewTemplates = (stateVersion?: string) =>
+	request<TemplatePreview>("GET", withQuery("/policy-templates/preview", { state_version: stateVersion }));

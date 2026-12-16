@@ -1089,6 +1089,29 @@ paths:
           $ref: "#/components/responses/PreconditionFailed"
         "428":
           $ref: "#/components/responses/PreconditionRequired"
+  /policy-templates/preview:
+    get:
+      operationId: previewTemplates
+      tags: [policy]
+      summary: Preview saved policy template drafts.
+      description: Hypothetical inbound policy and changes to desired state; never publishes or changes enforcement.
+      parameters:
+        - name: state_version
+          in: query
+          description: The previous preview revision to check.
+          schema:
+            $ref: "#/components/schemas/StateVersion"
+      responses:
+        "200":
+          description: Future policy and impact from one read-only snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplatePreview"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /rulesets:
     get:
       operationId: listRulesets
@@ -2901,6 +2924,55 @@ components:
                       $ref: "#/components/schemas/RenderedRuleDelta"
                     after:
                       $ref: "#/components/schemas/RenderedRuleDelta"
+    TemplatePreview:
+      description: Proposed inbound policy for active assigned workloads and its impact.
+      type: object
+      required: [diff, future, overlaps, warnings]
+      properties:
+        diff:
+          $ref: "#/components/schemas/DryRunResult"
+        future:
+          type: array
+          items:
+            type: object
+            required: [workload, mode, rules, sources]
+            properties:
+              workload:
+                $ref: "#/components/schemas/WorkloadRef"
+              mode:
+                $ref: "#/components/schemas/Mode"
+              rules:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RenderedRuleDelta"
+              sources:
+                type: array
+                items:
+                  type: object
+                  required: [rule_id, template_id, ruleset_id]
+                  properties:
+                    rule_id:
+                      type: string
+                    template_id:
+                      type: string
+                    ruleset_id:
+                      type: string
+        overlaps:
+          type: array
+          items:
+            type: object
+            required: [workload_id, rule_id, other_rule_id]
+            properties:
+              workload_id:
+                type: string
+              rule_id:
+                type: string
+              other_rule_id:
+                type: string
+        warnings:
+          type: array
+          items:
+            type: string
     TokenState:
       description: "A token's state now: valid, expired, revoked, or otherwise unusable."
       type: string

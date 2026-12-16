@@ -487,6 +487,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy-templates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview saved policy template drafts.
+         * @description Hypothetical inbound policy and changes to desired state; never publishes or changes enforcement.
+         */
+        get: operations["previewTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/provisioning-tokens": {
         parameters: {
             query?: never;
@@ -1535,6 +1555,26 @@ export interface components {
          * @enum {string}
          */
         SyncState: "synced" | "pending" | "degraded" | "offline";
+        /** @description Proposed inbound policy for active assigned workloads and its impact. */
+        TemplatePreview: {
+            diff: components["schemas"]["DryRunResult"];
+            future: {
+                mode: components["schemas"]["Mode"];
+                rules: components["schemas"]["RenderedRuleDelta"][];
+                sources: {
+                    rule_id: string;
+                    ruleset_id: string;
+                    template_id: string;
+                }[];
+                workload: components["schemas"]["WorkloadRef"];
+            }[];
+            overlaps: {
+                other_rule_id: string;
+                rule_id: string;
+                workload_id: string;
+            }[];
+            warnings: string[];
+        };
         /**
          * Format: date-time
          * @description RFC 3339, UTC.
@@ -2787,6 +2827,31 @@ export interface operations {
             409: components["responses"]["InUse"];
             412: components["responses"]["PreconditionFailed"];
             428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    previewTemplates: {
+        parameters: {
+            query?: {
+                /** @description The previous preview revision to check. */
+                state_version?: components["schemas"]["StateVersion"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Future policy and impact from one read-only snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listProvisioningTokens: {

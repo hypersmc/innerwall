@@ -33,3 +33,24 @@ Breach Response is design-only until management protection, native enforcement a
 6. Add effective-state and directional evidence views, then capability-gated deployment.
 
 References: ADR-0010, ADR-0011, ADR-0024, ADR-0025; bidirectional-flow-visibility.md; management-connectivity-invariant.md; secure-agent-updates.md.
+
+## Read-only deployment preview
+
+The controller's policy templates page can render saved drafts via
+`GET /api/v1/policy-templates/preview` (viewer or higher). The store reads drafts,
+authoring inputs, and desired state in a read-only repeatable-read transaction.
+Future policy combines live label scope with assigned enabled inbound rules;
+the response names draft rule references per assigned active workload. Its diff
+compares that hypothetical fleet against persisted desired state, not against
+installed or effective agent policy. The impact counts are per-workload rule
+deltas, not counts of connections or reachable systems.
+
+Rule overlap detection reports intersecting peer prefixes and protocol/port
+ranges involving added or changed allow rules. It is advisory, limited to 200
+reported pairs with an explicit truncation warning, and does not infer a deny
+conflict, traffic reachability, or effective enforcement. A supplied
+`state_version` reports whether a previous preview is stale; the response
+contains a newly computed snapshot, not an authorization to publish. Template
+edits, authored policy changes, and desired revision/generation changes can
+invalidate a preview. No publication route, enforcement control, or change to
+agent contracts is introduced.

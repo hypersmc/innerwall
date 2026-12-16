@@ -7,10 +7,12 @@ import (
  "time"
 
  "github.com/google/uuid"
+ "github.com/nolateral/nolateral/internal/compiler"
  "github.com/nolateral/nolateral/internal/policy"
 )
 
 type TemplateStore interface {
+ PreviewTemplates(context.Context) (*compiler.TemplatePreview,error)
  ListTemplates(context.Context) ([]policy.Template,error)
  GetTemplate(context.Context,uuid.UUID) (*policy.Template,error)
  CreateTemplate(context.Context,*policy.Template) error

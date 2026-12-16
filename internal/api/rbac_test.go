@@ -75,6 +75,7 @@ func TestMountedRoleRestrictions(t *testing.T) {
 		{authn.RolePolicyOperator, "GET", "/external-audit"},
 		{"", "GET", "/me"},
 		{"unknown", "GET", "/me"},
+		{"unknown", "GET", "/policy-templates/preview"},
 	} {
 		h := New(Deps{Authenticator: roleTestAuthenticator{p: &authn.Principal{
 			Issuer: "https://issuer.example", Subject: "subject", Role: tc.role,

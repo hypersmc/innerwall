@@ -31,6 +31,8 @@ func TestTemplateDraftLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	preview, err := s.PreviewTemplates(ctx)
+	if err != nil || len(preview.Assigned) != 1 || len(preview.Diffs) != 0 { t.Fatalf("preview: %v %v", preview, err) }
 	all, err := s.ListTemplates(ctx)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("templates: %v %v", all, err)
@@ -47,6 +49,8 @@ func TestTemplateDraftLifecycle(t *testing.T) {
 	if err := s.UpdateTemplate(ctx, a, policy.FormatVersion(got.Version)); err != nil {
 		t.Fatal(err)
 	}
+	updatedPreview, err := s.PreviewTemplates(ctx)
+	if err != nil || updatedPreview.StateVersion == preview.StateVersion { t.Fatalf("preview revision did not change: %v %v", updatedPreview, err) }
 	if err := s.UpdateTemplate(ctx, &stale, policy.FormatVersion(stale.Version)); err == nil {
 		t.Fatal("stale update accepted")
 	}
