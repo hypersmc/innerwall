@@ -6,10 +6,3 @@ extends: [[spectral:oas, recommended]]
 rules:
   camel-case-properties: false
   oas3-missing-example: false
-  # Documentation completeness is advisory; retain all other warning/error gates.
-  oas3-parameter-description:
-    severity: info
-  component-description:
-    severity: info
-  operation-description:
-    severity: info
