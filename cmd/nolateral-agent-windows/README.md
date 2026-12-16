@@ -1,7 +1,7 @@
 # Windows agent preview
 
 Experimental lab-only discovery agent. No firewall rules are installed and no
-policy is acknowledged as enforced. Inbound flow visibility is an explicit opt-in
+policy is acknowledged as enforced. TCP flow visibility is an explicit opt-in
 preview using native real-time Event Tracing for Windows (ETW).
 Do not deploy to production or count these hosts as protected.
 
@@ -123,7 +123,7 @@ Existing enrolled hosts do not need a new token. Stop the old daemon,
 replace the binary, then start with the same server and state directory.
 No policy is installed. Flow reporting remains disabled unless explicitly enabled as below.
 
-## Experimental native ETW inbound flow visibility
+## Experimental native ETW TCP flow visibility
 
 This replaces the retired Security Event Log flow collector. It does not
 read Security Event ID 5156, query or change audit policy, install a driver,
@@ -165,6 +165,23 @@ If a crash leaves an orphan, inspect the session first; an administrator
 may stop the confirmed orphan of this agent by that exact name before
 retrying. Never stop other tracing sessions.
 
+### Optional outbound preview
+
+Only after CI passes, enable `--outbound-visibility-preview` on the upgraded
+lab controller's serve command. Restart the enrolled Windows agent with both
+`--windows-flow-etw` and `--windows-flow-outbound`. No re-enrollment is needed.
+The agent requires positive controller capability negotiation on Sync and
+ReportFlows before outbound records can be sent. A legacy controller remains
+inbound-only. Connect events observed while Sync is disconnected are not
+reported; this is a known coverage limitation.
+
+Generate an authorized TCP connection to a lab service, preferably also to
+an unmanaged destination. After the aggregation window, check outbound
+observations in the logs and Outbound flows and Flow Map in the console.
+Verify that controller heartbeats and inbound evidence remain intact. Disable
+the agent flag first and then the controller flag to end the preview.
+Neither flag installs firewall rules or enables outbound enforcement.
+
 ### Scope and limits
 
 - Reports classic version-2 TcpIp Accept (IPv4/IPv6) events with exactly
@@ -172,7 +189,8 @@ retrying. Never stop other tracing sessions.
   Locally initiated Connect events are not reported as inbound.
 - The UDP provider is counted diagnostically only. UDP send/receive
   correlation is needed before reporting inbound-initiated UDP flows.
-- Only newly accepted TCP connections are reported. Pre-existing TCP
+- Newly accepted TCP connections and, when explicitly enabled and negotiated,
+  locally initiated TCP Connect events are reported. Pre-existing TCP
   sessions, rejected connections, byte counts and packet counts are
   not covered. The wire byte count is zero (unavailable), not a
   measurement of traffic volume. Timestamps are collection times.
@@ -181,13 +199,14 @@ retrying. Never stop other tracing sessions.
 - Callback work is bounded and nonblocking: a 4,096-tuple queue, 64 KiB
   requested ETW buffers with maximum 64 (OS may adjust these), and the
   existing bounded aggregator and reporter. Session and queue losses
-  and unsupported Accept events are reported as known evidence gaps.
+  and unsupported TCP events are reported as known evidence gaps.
   The current controller wire source is unspecified. The preview
   does not guarantee complete coverage and is not suitable as a
   basis for simulation promotion or enforcement.
 - Management sync and telemetry use separate authenticated connections.
   The management connectivity invariant remains mandatory.
-- No controller protocol or database upgrade is intended.
+- No protobuf contract change or database migration is needed. The outbound
+  preview requires an upgraded controller binary.
 
 References: Microsoft Learn, Configuring and Starting a SystemTraceProvider
 Session, EVENT_TRACE_PROPERTIES, TcpIp, TcpIp_TypeGroup2 and
