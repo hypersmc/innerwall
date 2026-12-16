@@ -48,7 +48,7 @@ export function Matrix({
 	const rows = ordered.filter((n) =>
 		model.edges.some((e) => e.source === n.id),
 	);
-	const cols = ordered.filter((n) => !unmanaged.has(n.kind));
+	const cols = ordered.filter((n) => !unmanaged.has(n.kind) || model.edges.some((e) => e.target === n.id));
 	const edges = new Map<string, MapEdge>(model.edges.map((e) => [e.id, e]));
 	const nodeSelected = (id: string) =>
 		selection?.kind === "node" && selection.id === id;
@@ -165,6 +165,7 @@ export function Matrix({
 												type="button"
 												aria-pressed={selected}
 												aria-label={`${r.title} to ${c.title}: ${v.label} ${shown} connections`}
+												title={e.outboundPairs?.length ? (e.pairs.length ? "Destination-side count; source-side observations shown separately in details." : "Source-side observations only.") : undefined}
 												data-edge={e.id}
 												onClick={() =>
 													onSelect(selected ? null : { kind: "edge", id: e.id })
@@ -195,7 +196,7 @@ export function Matrix({
 				<Key status="blocked" word="blocked" />
 				); number is connections under that decision, the one that takes
 				precedence among the cell's pairs. Row headers with dashed border are
-				unmanaged sources.
+				unmanaged peers.
 			</p>
 		</div>
 	);
