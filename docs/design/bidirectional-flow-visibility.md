@@ -1,9 +1,8 @@
 # Bidirectional flow visibility (NoLateral fork)
 
-Status: shared direction-aware aggregation, gated ingest, and separate workload
-flow tabs implemented; regression tests added. Production ingest and agent
-outbound emission remain disabled pending direction-aware rollup semantics,
-controller support negotiation, and native source integration.
+Status: end-to-end Windows TCP visibility preview implemented behind explicit
+controller and agent flags. CI and native runtime validation are required before
+lab rollout. Linux outbound collection is not yet implemented.
 
 ## Scope and compatibility
 
@@ -17,11 +16,15 @@ The current protobuf already defines DIRECTION_OUTBOUND, and flow_windows and
 flow_totals already store direction; direction is part of the totals key.
 Do not rewrite historical migration 00003. Add migrations only as needed.
 Existing agents' unspecified internal Observation direction defaults to inbound.
-The default controller still rejects outbound reports: ingest.Service.AllowOutbound
-is an internal test/staging gate, not wired to serve. Do not enable it until
-the rest of the pipeline is ready. Do not send outbound records to old controllers; negotiate
-support explicitly (capabilities announced by agents are informational today).
-Review upstream contract version rules before enabling emission.
+The default controller still rejects outbound reports. The serve flag
+`--outbound-visibility-preview` explicitly enables observational ingest.
+An upgraded controller advertises support in authenticated Sync response
+metadata (`nolateral-outbound-observation: 1`). Agents default to no support
+until HelloAck and clear support on disconnect. The reporter additionally
+negotiates on the actual ReportFlows stream before sending outbound records.
+A legacy or explicitly unsupported controller receives only inbound records;
+withheld outbound records are recorded as an evidence gap. No protobuf version
+or database migration is needed. The feature never changes policy admission.
 
 ## Observation semantics
 
@@ -69,11 +72,21 @@ exists. Distinguish missing coverage from observed zero.
 - The existing per-workload flow endpoint supports direction filtering. The console
   now requests inbound and outbound separately, shows the remote destination for
   outbound, and keeps the inbound tab count explicitly inbound.
-- Existing map and other rollup queries still contain inbound assumptions. Do not
-  enable live outbound ingestion before these are corrected and tested. The new
-  outbound tab will be empty on ordinary deployments until that work lands.
-- CI exercises shared flow and ingest tests, readmodel tests, and the console build
-  and workload tests; runtime integration remains pending.
+- Legacy grouped rollups and policy evidence remain inbound by default.
+  The direction-neutral `reporter,peer` grouping supports an explicit outbound
+  filter, where reporter is the initiating workload and peer is the destination.
+  `endpoint=either` matches either endpoint; the legacy `dst` selector refers
+  to the reporting workload for this grouping.
+- The map loads inbound policy verdicts and outbound observations separately,
+  orients both into initiator-to-responder edges, and preserves both counters.
+  Outbound-only edges support unmanaged destinations and have no policy actions.
+  The headline counters are separate; they are not unique connection totals.
+- Native Windows ETW TCP Connect (IPv4/IPv6) emits outbound OBSERVED only when
+  `--windows-flow-etw --windows-flow-outbound` are both enabled and support was
+  negotiated. Accept remains inbound. UDP and byte correlation are pending.
+- CI includes Postgres-backed rollup isolation, controller build, agent tests,
+  negotiation and compatibility tests, and console/map tests. Native end-to-end
+  runtime validation remains pending.
 
 ## Implementation stages
 
