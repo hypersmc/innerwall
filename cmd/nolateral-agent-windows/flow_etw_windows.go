@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"runtime"
@@ -42,6 +43,7 @@ type etwProperties struct {
 type etwPropertiesBuffer struct {
 	Properties etwProperties
 	Name [1024]uint16
+	FileName [1024]uint16
 }
 
 type etwLogfile struct {
@@ -130,6 +132,33 @@ func newETWProperties() *etwPropertiesBuffer {
 	p.Properties.LogFileMode = etwSystemRealTime
 	p.Properties.EnableFlags = etwNetworkFlags
 	return p
+}
+
+// Query/stop need space for both returned strings even though the
+// session itself never writes an ETL file.
+func etwControlProperties() *etwPropertiesBuffer {
+	p := &etwPropertiesBuffer{}
+	p.Properties.Wnode.BufferSize = uint32(unsafe.Sizeof(*p))
+	p.Properties.Wnode.GUID = etwSessionGUID
+	p.Properties.Wnode.Flags = 0x00020000
+	p.Properties.LoggerNameOffset = uint32(unsafe.Offsetof(p.Name))
+	p.Properties.LogFileNameOffset = uint32(unsafe.Offsetof(p.FileName))
+	return p
+}
+
+func etwLocalAddresses() (map[netip.Addr]bool, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[netip.Addr]bool)
+	for _, addr := range addrs {
+		p, err := netip.ParsePrefix(addr.String())
+		if err == nil {
+			out[p.Addr().Unmap().WithZone("")] = true
+		}
+	}
+	return out, nil
 }
 
 type etwAccept struct {
@@ -250,7 +279,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 			return err
 		}
 	}
-	local, err := localAddresses()
+	local, err := etwLocalAddresses()
 	if err != nil {
 		return err
 	}
@@ -271,7 +300,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 		return fmt.Errorf("StartTraceW %s: %w", etwSessionName, syscall.Errno(status))
 	}
 	stopSession := func() {
-		p := newETWProperties()
+		p := etwControlProperties()
 		rc, _, _ := etwControlTrace.Call(uintptr(session), 0, uintptr(unsafe.Pointer(p)), 1)
 		if rc != 0 {
 			s.log.Warn("ETW session stop failed", "win32_error", syscall.Errno(rc))
@@ -332,13 +361,13 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 			emitted++
 		case <-ticker.C:
 			now := time.Now()
-			if updated, err := localAddresses(); err == nil {
+			if updated, err := etwLocalAddresses(); err == nil {
 				local = updated
 			} else {
 				s.log.Warn("ETW local address refresh failed", "error", err)
 				s.gaps.Record(collect.Gap{Kind:collect.GapSourceOverrun, Source:collect.GapWindowsETW, From:last, To:now})
 			}
-			p := newETWProperties()
+			p := etwControlProperties()
 			rc, _, _ := etwControlTrace.Call(uintptr(session), 0, uintptr(unsafe.Pointer(p)), 0)
 			if rc != 0 {
 				return fmt.Errorf("ControlTraceW query: %w", syscall.Errno(rc))
