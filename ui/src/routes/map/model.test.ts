@@ -487,3 +487,32 @@ describe("layout at estate scale", () => {
 		expect(order[0]).toBe("g:hub");
 	});
 });
+
+describe("bidirectional observation model", () => {
+	it("retains source-only external dependencies and never sums both perspectives", () => {
+		const inbound = { allowed: rollupOf([row(peer.workload(api1), checkout1, 10)]) };
+		const sourceSide = (reporter: typeof api1, remote: ReturnType<typeof peer.workload>, n: number) => ({
+			...row(remote, reporter, n),
+			keys: { reporter, peer: remote },
+		});
+		const outbound = rollupOf([
+			sourceSide(api1, peer.workload(checkout1), 12),
+			sourceSide(api1, peer.address("192.0.2.10"), 7),
+		]);
+		outbound.group_by = ["reporter", "peer"];
+		const m = buildModel(inbound, [], [], "app", [], outbound);
+		const shared = edge(m, "g:storefront-api>g:checkout");
+		expect(shared.connections).toBe(10);
+		expect(shared.outboundConnections).toBe(12);
+		expect(shared.decision).toBe("allowed");
+		expect(shared.pairs).toHaveLength(1);
+		expect(shared.outboundPairs).toHaveLength(1);
+		const external = edge(m, "g:storefront-api>unknown");
+		expect(external.decision).toBe("observed");
+		expect(external.connections).toBe(7);
+		expect(external.pairs).toHaveLength(0);
+		expect(external.outboundPairs?.[0]?.peer.address).toBe("192.0.2.10");
+		expect(m.connections).toBe(10);
+		expect(m.outboundConnections).toBe(19);
+	});
+});
