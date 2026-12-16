@@ -2,6 +2,7 @@ package readmodel
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/nolateral/nolateral/internal/flowstore"
@@ -11,7 +12,8 @@ import (
 )
 
 // RollupRequest asks for one grouped rollup. A zero From or To takes the
-// default range; a zero Verdict or Direction means any; a nil Workload
+// default range; a zero Verdict means any and a zero Direction means inbound;
+// a nil Workload
 // and empty Selector cover every workload, a Workload restricts to that
 // one, a Selector to the workloads it currently matches (ADR-0019
 // resolves a scope at read time, deliberately), and both to their
@@ -52,6 +54,7 @@ type GroupKeys struct {
 	Peer    *PeerRef
 	Src     *PeerRef
 	Dst     *WorkloadRef
+	Reporter *WorkloadRef
 	Service *Service
 }
 
@@ -89,6 +92,12 @@ type Rollup struct {
 func (s *Reader) Rollup(ctx context.Context, req RollupRequest) (*Rollup, error) {
 	if _, err := flowstore.ParseGroupBy(string(req.GroupBy)); err != nil {
 		return nil, err
+	}
+	if req.Direction == nolateralv1.Direction_DIRECTION_UNSPECIFIED {
+		req.Direction = nolateralv1.Direction_DIRECTION_INBOUND
+	}
+	if req.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND && (req.GroupBy == flowstore.GroupBySrcDst || req.GroupBy == flowstore.GroupByDstService) {
+		return nil, fmt.Errorf("%w: outbound requires reporter,peer or peer,service for endpoint grouping", flowstore.ErrUnknownGroupBy)
 	}
 	endpoint, err := flowstore.ParseEndpoint(string(req.Endpoint))
 	if err != nil {
@@ -143,6 +152,9 @@ func (s *Reader) Rollup(ctx context.Context, req RollupRequest) (*Rollup, error)
 		case flowstore.GroupByRulePeer:
 			peer := names.peer(g.Peer)
 			group.Keys.Rule, group.Keys.Peer = ruleRef(g.RuleID), &peer
+		case flowstore.GroupByReporterPeer:
+			remote, reporter := names.peer(g.Peer), names.workload(g.WorkloadID)
+			group.Keys.Peer, group.Keys.Reporter = &remote, &reporter
 		case flowstore.GroupBySrcDst:
 			src, dst := names.peer(g.Peer), names.workload(g.WorkloadID)
 			group.Keys.Src, group.Keys.Dst = &src, &dst
