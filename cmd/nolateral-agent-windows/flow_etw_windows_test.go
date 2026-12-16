@@ -88,3 +88,26 @@ func TestETWRejectConnectAndInvalidAccept(t *testing.T) {
 		t.Fatal("same-host flow reported")
 	}
 }
+
+func TestETWConnectOrientation(t *testing.T) {
+	for _, tc := range []struct {
+		a,b,local,remote string
+		ap,bp uint16
+		op uint8
+	}{
+		{"10.0.0.20","10.0.0.10","10.0.0.10","10.0.0.20",443,53000,12},
+		{"10.0.0.10","10.0.0.20","10.0.0.10","10.0.0.20",53000,443,12},
+		{"2001:db8::20","2001:db8::10","2001:db8::10","2001:db8::20",443,53000,28},
+		{"2001:db8::10","2001:db8::20","2001:db8::10","2001:db8::20",53000,443,28},
+	} {
+		e, ok, err := decodeETWOpen(2, tc.op, acceptFixture(tc.a,tc.b,tc.ap,tc.bp))
+		if err != nil || !ok || !e.outbound {
+			t.Fatalf("connect decode: %+v %v %v",e,ok,err)
+		}
+		o, ok := orientETWAccept(e,map[netip.Addr]bool{netip.MustParseAddr(tc.local):true},time.Now())
+		if !ok || o.Direction != v1.Direction_DIRECTION_OUTBOUND || o.Src.String()!=tc.local || o.Dst.String()!=tc.remote || o.DstPort!=443 ||
+			o.Decision!=v1.PolicyDecision_POLICY_DECISION_OBSERVED || o.RuleID!="" {
+			t.Fatalf("outbound observation: %+v",o)
+		}
+	}
+}
