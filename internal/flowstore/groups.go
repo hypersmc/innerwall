@@ -16,7 +16,7 @@ import (
 // ADR-0019). The names are the ones the operator surface accepts.
 type GroupBy string
 
-// The groupings the store serves. Inbound only in this version
+// The legacy groupings describe inbound evidence
 // (ADR-0010), so the source of a flow is its resolved peer and the
 // destination is the reporting workload; "peer" and "src" name that same
 // resolved-peer dimension, each under the name the screen that uses it
@@ -31,6 +31,9 @@ const (
 	// GroupBySrcDst groups by resolved peer and reporting workload: the
 	// edges of the dependency map, and the rows of a would-block review.
 	GroupBySrcDst GroupBy = "src,dst"
+	// GroupByReporterPeer is direction-neutral: the authenticated reporter
+	// and the resolved remote endpoint. A query selects one perspective.
+	GroupByReporterPeer GroupBy = "reporter,peer"
 	// GroupByDstService groups by reporting workload and the service
 	// (destination port and protocol) reached on it: the matrix cells.
 	GroupByDstService GroupBy = "dst,service"
@@ -42,7 +45,7 @@ const (
 )
 
 // GroupBys lists every grouping, in the order a document names them.
-var GroupBys = []GroupBy{GroupByRule, GroupByRulePeer, GroupBySrcDst, GroupByDstService, GroupByPeerService}
+var GroupBys = []GroupBy{GroupByRule, GroupByRulePeer, GroupBySrcDst, GroupByDstService, GroupByPeerService, GroupByReporterPeer}
 
 // ErrUnknownGroupBy is returned for a grouping outside GroupBys.
 var ErrUnknownGroupBy = errors.New("flowstore: unknown grouping")
