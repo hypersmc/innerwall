@@ -5,8 +5,10 @@ import (
 	"io"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/nolateral/nolateral/internal/contract"
 	nolateralv1 "github.com/nolateral/nolateral/internal/gen/nolateral/v1"
 	"github.com/nolateral/nolateral/internal/ingest"
 	"github.com/nolateral/nolateral/internal/registry"
@@ -25,6 +27,17 @@ func (s *Server) ReportFlows(stream nolateralv1.AgentService_ReportFlowsServer) 
 	}
 	if s.ingest == nil {
 		return status.Error(codes.FailedPrecondition, "this control plane does not ingest flows")
+	}
+	// An upgraded reporter can negotiate support on this exact RPC before
+	// sending records. Old reporters need no extra round trip.
+	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md.Get(contract.OutboundObservationHeader)) > 0 {
+		value := "0"
+		if s.ingest.AllowOutbound {
+			value = "1"
+		}
+		if err := stream.SendHeader(metadata.Pairs(contract.OutboundObservationHeader, value)); err != nil {
+			return err
+		}
 	}
 	log := s.log.With("workload_id", id)
 	var accepted uint64
