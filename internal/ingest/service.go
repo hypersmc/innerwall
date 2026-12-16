@@ -77,6 +77,10 @@ type ReportRecorder interface {
 type Service struct {
 	Directory Directory
 	Flows     flowstore.FlowStore
+	// AllowOutbound enables experimental outbound observation ingestion.
+	// Keep false in production until direction-aware reads and negotiation
+	// are complete. This does not enable outbound policy.
+	AllowOutbound bool
 	// Clock records each report's clock reading on its workload; nil
 	// records nothing, and a skewed report is still logged.
 	Clock ClockRecorder
@@ -178,12 +182,19 @@ func (s *Service) Ingest(ctx context.Context, id identity.WorkloadID, req *nolat
 	window := flowstore.Window{WorkloadID: id, Start: start, End: end, Records: make([]flowstore.Record, 0, len(req.GetRecords()))}
 	for _, fr := range req.GetRecords() {
 		rec, err := convert(fr, start, end)
+		if err == nil && rec.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND && !s.AllowOutbound {
+			err = errors.New("outbound observation is not enabled")
+		}
 		if err != nil {
 			res.Rejected++
 			s.log().Debug("flow record rejected", "workload_id", id, "error", err)
 			continue
 		}
-		rec.Peer = idx.Resolve(rec.SrcAddress)
+		if rec.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND {
+			rec.Peer = idx.Resolve(rec.DstAddress)
+		} else {
+			rec.Peer = idx.Resolve(rec.SrcAddress)
+		}
 		window.Records = append(window.Records, rec)
 	}
 	if res.Rejected > 0 {
@@ -450,10 +461,15 @@ func convert(fr *nolateralv1.FlowRecord, start, end time.Time) (flowstore.Record
 	default:
 		return rec, fmt.Errorf("unknown protocol %d", fr.GetProtocol())
 	}
-	// Only inbound observation is produced in v1 (ADR-0010); a record
-	// claiming another direction is from an agent this control plane does
-	// not understand.
-	if fr.GetDirection() != nolateralv1.Direction_DIRECTION_INBOUND {
+	// Outbound is observational only. A source-side observation cannot
+	// attest to the destination's policy or name one of its rules.
+	switch fr.GetDirection() {
+	case nolateralv1.Direction_DIRECTION_INBOUND:
+	case nolateralv1.Direction_DIRECTION_OUTBOUND:
+		if fr.GetDecision() != nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED || fr.GetMatchedRuleId() != "" {
+			return rec, errors.New("outbound observation must be observed with no matched rule")
+		}
+	default:
 		return rec, fmt.Errorf("direction %s is not accepted", fr.GetDirection())
 	}
 	switch fr.GetDecision() {
