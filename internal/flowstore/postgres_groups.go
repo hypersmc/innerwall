@@ -16,6 +16,14 @@ import (
 // RollupGroups implements FlowStore. Each grouping is its own statement;
 // the query's grouping chooses which one runs and nothing is assembled.
 func (p *Postgres) RollupGroups(ctx context.Context, q GroupQuery) (*GroupResult, error) {
+	// Never mix endpoint perspectives in one aggregate. Legacy readers
+	// have always consumed inbound evidence.
+	if q.Direction == nolateralv1.Direction_DIRECTION_UNSPECIFIED {
+		q.Direction = nolateralv1.Direction_DIRECTION_INBOUND
+	}
+	if q.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND && q.GroupBy != GroupByReporterPeer && q.GroupBy != GroupByPeerService {
+		return nil, fmt.Errorf("outbound observations require reporter,peer or peer,service grouping")
+	}
 	ids := make([]uuid.UUID, 0, len(q.WorkloadIDs))
 	for _, id := range q.WorkloadIDs {
 		ids = append(ids, id.UUID())
@@ -58,7 +66,7 @@ func (p *Postgres) RollupGroups(ctx context.Context, q GroupQuery) (*GroupResult
 				out.EffectiveFrom, out.EffectiveTo, out.GroupCount, out.FlowCount, out.ConnectionCount, out.ByteCount = r.EffectiveFrom, r.EffectiveTo, r.GroupCount, r.TotalFlowCount, unsigned(r.TotalConnectionCount), unsigned(r.TotalByteCount)
 			}
 		}
-	case GroupBySrcDst:
+	case GroupBySrcDst, GroupByReporterPeer:
 		rows, err := p.q.RollupFlowsBySrcDst(ctx, db.RollupFlowsBySrcDstParams{WorkloadIds: ids, EitherEndpoint: f.either, Since: f.since, Until: f.until, Decision: f.decision, Direction: f.direction, Protocol: f.protocol, DstPort: f.port, OrderBy: order, GroupLimit: limit})
 		if err != nil {
 			return nil, fmt.Errorf("flowstore: rolling up by source and destination: %w", err)
