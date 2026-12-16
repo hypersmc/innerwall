@@ -65,6 +65,8 @@ const (
 	GapNflog     GapSource = "nflog"
 	// Windows audit uses the existing unspecified wire source for compatibility.
 	GapWindowsAudit GapSource = "windows_audit"
+	// ETW uses unspecified on the current controller wire contract.
+	GapWindowsETW GapSource = "windows_etw"
 )
 
 // Gap is one interval of known evidence loss, [From, To). Count is the
@@ -180,7 +182,7 @@ func (g *Gaps) CutOpen(to time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for source, cur := range g.open {
-		if !(cutWhileOpen[cur.Kind] || (source == GapWindowsAudit && cur.Kind == GapSourceRestart)) || !to.After(cur.From) {
+		if !(cutWhileOpen[cur.Kind] || ((source == GapWindowsAudit || source == GapWindowsETW) && cur.Kind == GapSourceRestart)) || !to.After(cur.From) {
 			continue
 		}
 		part := cur
@@ -332,6 +334,7 @@ var wireSources = map[GapSource]nolateralv1.EvidenceSource{
 	GapConntrack: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_CONNTRACK,
 	GapNflog:     nolateralv1.EvidenceSource_EVIDENCE_SOURCE_NFLOG,
 	GapWindowsAudit: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_UNSPECIFIED,
+	GapWindowsETW: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_UNSPECIFIED,
 }
 
 // Wire returns the gap as ReportFlows carries it.
