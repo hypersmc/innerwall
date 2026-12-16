@@ -151,9 +151,12 @@ function surface(
 		{
 			method: "GET",
 			path: "/api/v1/flows/rollup",
-			reply:
-				opts.rollupReply ??
-				((_b, q) => {
+			reply: (b, q) => {
+				if (q.get("group_by") === "reporter,peer") {
+					return { status: 200, json: { ...emptyRollup(q), group_by: ["reporter", "peer"] } };
+				}
+				if (opts.rollupReply) return opts.rollupReply(b, q);
+				{
 					const v = q.get("verdict") as Verdict | null;
 					if (q.get("group_by") !== "src,dst" || !v) {
 						return { status: 200, json: emptyRollup(q) };
@@ -164,7 +167,8 @@ function surface(
 						to: q.get("to") ?? undefined,
 					});
 					return { status: 200, json: r };
-				}),
+				}
+			},
 		},
 	]);
 }
@@ -184,14 +188,15 @@ describe("flow map", () => {
 		const rollups = calls
 			.filter((c) => c.path.startsWith("/api/v1/flows/rollup"))
 			.map((c) => new URL(c.path, "http://x").searchParams);
-		expect(rollups.map((q) => q.get("verdict")).sort()).toEqual([
+		expect(rollups.filter((q) => q.get("direction") === "inbound").map((q) => q.get("verdict")).sort()).toEqual([
 			"allowed",
 			"blocked",
 			"observed",
 			"would_block",
 		]);
+		expect(rollups.filter((q) => q.get("direction") === "outbound")).toHaveLength(1);
 		for (const q of rollups) {
-			expect(q.get("group_by")).toBe("src,dst");
+			expect(q.get("group_by")).toBe(q.get("direction") === "outbound" ? "reporter,peer" : "src,dst");
 			expect(q.getAll("label")).toEqual(["env=prod"]);
 			// A workload that only sends traffic draws its edges too.
 			expect(q.get("endpoint")).toBe("either");
