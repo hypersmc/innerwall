@@ -17,3 +17,8 @@ const Version uint32 = 1
 // Unannounced is the version read from a peer that announces none: the
 // zero a field absent from the wire decodes to, which no release speaks.
 const Unannounced uint32 = 0
+
+// OutboundObservationHeader is an additive gRPC capability. Missing
+// metadata (including an older controller) means unsupported. It does
+// not change the desired-state contract or authorize outbound policy.
+const OutboundObservationHeader = "nolateral-outbound-observation"
