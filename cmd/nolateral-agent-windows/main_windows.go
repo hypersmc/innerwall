@@ -10,10 +10,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"time"
+
+	"github.com/nolateral/nolateral/internal/agent/collect"
 
 	"github.com/nolateral/nolateral/internal/agent/credential"
 	agentsync "github.com/nolateral/nolateral/internal/agent/sync"
@@ -94,6 +98,7 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	fs := flag.NewFlagSet("nolateral-agent-windows daemon", flag.ContinueOnError)
 	server := fs.String("server", "", "control-plane address, host:port")
 	stateDir := fs.String("state-dir", stateDirDefault(), "pre-provisioned private credential directory")
+	flowAudit := fs.Bool("windows-flow-audit", false, "opt in to experimental inbound WFP audit event visibility; requires existing success auditing")
 	if err := cli.Parse(fs, args, 0); err != nil {
 		return err
 	}
@@ -108,12 +113,36 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		return err
 	}
 
-	log.Warn("experimental Windows discovery agent: no policy enforcement or flow collection")
+	log.Warn("experimental Windows discovery agent: no policy enforcement", "flow_audit", *flowAudit)
 	renewer := &credential.Renewer{Holder: holder, Server: *server, Log: log}
+	var collector *collect.Collector
+	var reporter *collect.Reporter
+	capabilities := []string{"windows-discovery-preview", "windows-listening-services"}
+	var dropped, overruns func() uint64
+	if *flowAudit {
+		gaps := &collect.Gaps{Log: log}
+		gaps.Open(collect.GapWindowsAudit, collect.GapSourceRestart, time.Now())
+		buffer := collect.NewBuffer(collect.DefaultBufferRecords)
+		buffer.Gaps = gaps
+		collector = &collect.Collector{Source: &windowsAuditSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log}
+		reporter = &collect.Reporter{Buffer: buffer, Gaps: gaps, Log: log, Dial: func(ctx context.Context) (v1.AgentServiceClient, io.Closer, error) {
+			return agentsync.DialGRPC(ctx, *server, holder)
+		}}
+		dropped, overruns = buffer.Dropped, gaps.Overruns
+		capabilities = append(capabilities, "windows-wfp-audit-preview")
+	}
 	d := agentsync.New(agentsync.Config{
 		Server: *server, Holder: holder, Desired: &discoveryOnly{},
 		AgentVersion: version,
-		Capabilities: []string{"windows-discovery-preview", "windows-listening-services"},
+		Capabilities: capabilities,
+		DroppedFlowRecords: dropped,
+		SourceOverruns: overruns,
+		OnSyncConfig: func(cfg *v1.SyncConfig) {
+			if collector != nil {
+				collector.SetConfig(cfg)
+				reporter.SetConfig(cfg)
+			}
+		},
 		Facts: windowsFacts,
 		InitialInventory: true,
 		LogInventory: true,
@@ -129,20 +158,28 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	})
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errCount := 2
+	if collector != nil {
+		errCount += 2
+	}
+	errc := make(chan error, errCount)
 	go func() { errc <- d.Run(ctx) }()
 	go func() { errc <- renewer.Run(ctx) }()
+	if collector != nil {
+		go func() { errc <- collector.Run(ctx) }()
+		go func() { errc <- reporter.Run(ctx) }()
+	}
 	if ready != nil {
 		ready()
 	}
 	var result error
 	select {
 	case <-ctx.Done():
-		cancel()
-		<-errc
-		<-errc
 	case result = <-errc:
-		cancel()
+		errCount--
+	}
+	cancel()
+	for i := 0; i < errCount; i++ {
 		<-errc
 	}
 	return result
