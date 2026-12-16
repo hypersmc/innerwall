@@ -162,6 +162,8 @@ func rollupJSON(r *readmodel.Rollup) rollupResponse {
 				keys[k] = peer(g.Keys.Src)
 			case "dst":
 				keys[k] = workloadRef(g.Keys.Dst)
+			case "reporter":
+				keys[k] = workloadRef(g.Keys.Reporter)
 			case "service":
 				if g.Keys.Service != nil {
 					keys[k] = service(*g.Keys.Service)
