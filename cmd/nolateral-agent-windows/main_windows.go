@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/nolateral/nolateral/internal/agent/collect"
@@ -98,10 +99,14 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	fs := flag.NewFlagSet("nolateral-agent-windows daemon", flag.ContinueOnError)
 	server := fs.String("server", "", "control-plane address, host:port")
 	stateDir := fs.String("state-dir", stateDirDefault(), "pre-provisioned private credential directory")
-	flowETW := fs.Bool("windows-flow-etw", false, "opt in to experimental native ETW inbound TCP visibility")
+	flowETW := fs.Bool("windows-flow-etw", false, "opt in to experimental native ETW TCP visibility")
+	flowOutbound := fs.Bool("windows-flow-outbound", false, "opt in to outbound ETW TCP observations when controller supports them")
 	legacyAudit := fs.Bool("windows-flow-audit", false, "removed; use --windows-flow-etw instead")
 	if err := cli.Parse(fs, args, 0); err != nil {
 		return err
+	}
+	if *flowOutbound && !*flowETW {
+		return errors.New("--windows-flow-outbound requires --windows-flow-etw")
 	}
 	if *legacyAudit {
 		return errors.New("Windows audit collection is retired; use --windows-flow-etw instead")
@@ -119,6 +124,7 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 
 	log.Warn("experimental Windows discovery agent: no policy enforcement", "flow_etw", *flowETW)
 	renewer := &credential.Renewer{Holder: holder, Server: *server, Log: log}
+	var outboundEnabled atomic.Bool
 	var collector *collect.Collector
 	var reporter *collect.Reporter
 	capabilities := []string{"windows-discovery-preview", "windows-listening-services"}
@@ -128,12 +134,13 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		gaps.Open(collect.GapWindowsETW, collect.GapSourceRestart, time.Now())
 		buffer := collect.NewBuffer(collect.DefaultBufferRecords)
 		buffer.Gaps = gaps
-		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log, WaitForSourceOnShutdown: true}
+		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps, outboundEnabled: &outboundEnabled}, Buffer: buffer, Gaps: gaps, Log: log, WaitForSourceOnShutdown: true}
 		reporter = &collect.Reporter{Buffer: buffer, Gaps: gaps, Log: log, Dial: func(ctx context.Context) (v1.AgentServiceClient, io.Closer, error) {
 			return agentsync.DialGRPC(ctx, *server, holder)
 		}}
 		dropped, overruns = buffer.Dropped, gaps.Overruns
 		capabilities = append(capabilities, "windows-etw-tcp-preview")
+		if *flowOutbound { capabilities = append(capabilities, "windows-etw-outbound-preview") }
 	}
 	d := agentsync.New(agentsync.Config{
 		Server: *server, Holder: holder, Desired: &discoveryOnly{},
@@ -141,6 +148,12 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		Capabilities: capabilities,
 		DroppedFlowRecords: dropped,
 		SourceOverruns: overruns,
+		OnOutboundVisibility: func(supported bool) {
+			enabled := supported && *flowOutbound
+			if outboundEnabled.Swap(enabled) != enabled || *flowOutbound {
+				log.Info("Windows outbound visibility negotiation", "controller_support", supported, "enabled", enabled)
+			}
+		},
 		OnSyncConfig: func(cfg *v1.SyncConfig) {
 			if collector != nil {
 				collector.SetConfig(cfg)
