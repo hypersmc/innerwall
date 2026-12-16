@@ -1,7 +1,9 @@
 # Bidirectional flow visibility (NoLateral fork)
 
-Status: proposed design; shared aggregation foundation implemented, outbound
-ingestion and source emission not enabled yet.
+Status: shared direction-aware aggregation, gated ingest, and separate workload
+flow tabs implemented; regression tests added. Production ingest and agent
+outbound emission remain disabled pending direction-aware rollup semantics,
+controller support negotiation, and native source integration.
 
 ## Scope and compatibility
 
@@ -15,8 +17,9 @@ The current protobuf already defines DIRECTION_OUTBOUND, and flow_windows and
 flow_totals already store direction; direction is part of the totals key.
 Do not rewrite historical migration 00003. Add migrations only as needed.
 Existing agents' unspecified internal Observation direction defaults to inbound.
-The existing controller still rejects outbound reports until the rest of the
-pipeline is ready. Do not send outbound records to old controllers; negotiate
+The default controller still rejects outbound reports: ingest.Service.AllowOutbound
+is an internal test/staging gate, not wired to serve. Do not enable it until
+the rest of the pipeline is ready. Do not send outbound records to old controllers; negotiate
 support explicitly (capabilities announced by agents are informational today).
 Review upstream contract version rules before enabling emission.
 
@@ -57,6 +60,20 @@ one counter, choose a clearly labeled observation perspective (prefer
 destination for policy evidence), not a purported exact deduplicated
 total. Preserve unmatched source observations when no destination agent
 exists. Distinguish missing coverage from observed zero.
+
+## Current implementation
+
+- Shared aggregation retains direction in its key; legacy sources default to inbound.
+- Ingest validates outbound as OBSERVED with no rule and resolves destination peers;
+  the existing tables already store both directions without a migration.
+- The existing per-workload flow endpoint supports direction filtering. The console
+  now requests inbound and outbound separately, shows the remote destination for
+  outbound, and keeps the inbound tab count explicitly inbound.
+- Existing map and other rollup queries still contain inbound assumptions. Do not
+  enable live outbound ingestion before these are corrected and tested. The new
+  outbound tab will be empty on ordinary deployments until that work lands.
+- CI exercises shared flow and ingest tests, readmodel tests, and the console build
+  and workload tests; runtime integration remains pending.
 
 ## Implementation stages
 
