@@ -8,6 +8,12 @@ on:
       - 'cmd/nolateral-agent-windows/**'
       - 'internal/agent/**'
       - 'internal/gen/**'
+      - 'internal/ingest/**'
+      - 'internal/flowstore/**'
+      - 'internal/readmodel/**'
+      - 'internal/api/**'
+      - 'internal/store/**'
+      - 'ui/**'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/windows-agent.yml'
@@ -35,3 +41,25 @@ jobs:
         run: |
           .\nolateral-agent-windows.exe version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  flow-visibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Flow aggregation and ingestion regression tests
+        run: go test ./internal/agent/collect ./internal/ingest ./internal/readmodel
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install console dependencies
+        working-directory: ui
+        run: npm ci
+      - name: Typecheck and build console
+        working-directory: ui
+        run: npm run build
+      - name: Workload visibility tests
+        working-directory: ui
+        run: npm test -- src/routes/workload/workload.test.tsx
