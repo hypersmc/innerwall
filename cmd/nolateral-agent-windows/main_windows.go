@@ -101,6 +101,8 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	stateDir := fs.String("state-dir", stateDirDefault(), "pre-provisioned private credential directory")
 	flowETW := fs.Bool("windows-flow-etw", false, "opt in to experimental native ETW TCP visibility")
 	flowOutbound := fs.Bool("windows-flow-outbound", false, "opt in to outbound ETW TCP observations when controller supports them")
+	flowUDP := fs.Bool("windows-flow-udp", false, "opt in to experimental first-observed UDP conversation visibility")
+	udpPorts := fs.String("windows-udp-inbound-ports", "", "comma-separated approved local UDP service ports for inbound inference")
 	legacyAudit := fs.Bool("windows-flow-audit", false, "removed; use --windows-flow-etw instead")
 	if err := cli.Parse(fs, args, 0); err != nil {
 		return err
@@ -108,6 +110,14 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	if *flowOutbound && !*flowETW {
 		return errors.New("--windows-flow-outbound requires --windows-flow-etw")
 	}
+	if *flowUDP && !*flowETW {
+		return errors.New("--windows-flow-udp requires --windows-flow-etw")
+	}
+	if *udpPorts != "" && !*flowUDP {
+		return errors.New("--windows-udp-inbound-ports requires --windows-flow-udp")
+	}
+	inboundPorts, err := parseUDPPorts(*udpPorts)
+	if err != nil { return err }
 	if *legacyAudit {
 		return errors.New("Windows audit collection is retired; use --windows-flow-etw instead")
 	}
@@ -134,13 +144,14 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		gaps.Open(collect.GapWindowsETW, collect.GapSourceRestart, time.Now())
 		buffer := collect.NewBuffer(collect.DefaultBufferRecords)
 		buffer.Gaps = gaps
-		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps, outboundEnabled: &outboundEnabled}, Buffer: buffer, Gaps: gaps, Log: log, WaitForSourceOnShutdown: true}
+		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps, outboundEnabled: &outboundEnabled, udpEnabled:*flowUDP, udpInboundPorts:inboundPorts}, Buffer: buffer, Gaps: gaps, Log: log, WaitForSourceOnShutdown: true}
 		reporter = &collect.Reporter{Buffer: buffer, Gaps: gaps, Log: log, Dial: func(ctx context.Context) (v1.AgentServiceClient, io.Closer, error) {
 			return agentsync.DialGRPC(ctx, *server, holder)
 		}}
 		dropped, overruns = buffer.Dropped, gaps.Overruns
 		capabilities = append(capabilities, "windows-etw-tcp-preview")
 		if *flowOutbound { capabilities = append(capabilities, "windows-etw-outbound-preview") }
+		if *flowUDP { capabilities = append(capabilities, "windows-etw-udp-preview") }
 	}
 	d := agentsync.New(agentsync.Config{
 		Server: *server, Holder: holder, Desired: &discoveryOnly{},

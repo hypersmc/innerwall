@@ -187,8 +187,8 @@ Neither flag installs firewall rules or enables outbound enforcement.
 - Reports classic version-2 TcpIp Accept (IPv4/IPv6) events with exactly
   one identified local endpoint, as OBSERVED, not a policy verdict.
   Locally initiated Connect events are not reported as inbound.
-- The UDP provider is counted diagnostically only. UDP send/receive
-  correlation is needed before reporting inbound-initiated UDP flows.
+- UDP provider counts remain diagnostic by default. An explicit lab-only
+  UDP preview is available below.
 - Newly accepted TCP connections and, when explicitly enabled and negotiated,
   locally initiated TCP Connect events are reported. Pre-existing TCP
   sessions, rejected connections, byte counts and packet counts are
@@ -212,3 +212,40 @@ References: Microsoft Learn, Configuring and Starting a SystemTraceProvider
 Session, EVENT_TRACE_PROPERTIES, TcpIp, TcpIp_TypeGroup2 and
 TcpIp_TypeGroup4. The Win64 decoder and ABI assumptions require native
 Windows runtime validation on supported builds.
+
+### Optional UDP conversation preview
+
+Enable `--windows-flow-udp` alongside `--windows-flow-etw` and, for outbound
+visibility, `--windows-flow-outbound`. No controller upgrade is required
+if negotiated outbound TCP already works. For inbound UDP, additionally
+specify approved local service ports, e.g.
+`--windows-udp-inbound-ports 53535` for an existing authorized lab service.
+This does not open ports or change firewall rules.
+
+UDP has no connection establishment handshake. The tracker remembers both
+directions of a local/remote IP and port tuple for two minutes of inactivity.
+The first observed send on a non-designated local service port is inferred
+outbound; a first observed receive on a designated service port is inferred
+inbound. Other receive-first tuples and send-first tuples on designated
+service ports are remembered but not reported. There is a 30-second warmup
+after startup or detected UDP/ETW loss; tuples observed during warmup are
+not classified later unless idle-expired. Delayed responses, event ordering,
+port reuse and loss can still make inference inaccurate. Do not use this
+preview as policy evidence or as proof of the actual initiator.
+
+One record contribution counts one inferred conversation episode, not one
+packet or a confirmed connection. Byte count is unavailable (zero).
+No packet contents are read. The separate UDP callback queue is bounded
+to 4096 entries; conversation state is capped at 16384 tuples, with
+no live-entry eviction. Queue/decoder/capacity losses are reported as
+evidence gaps. Unsupported protocols, multicast, loopback and ambiguous
+local endpoints are not reported. Process lookup occurs only for a new
+reported conversation, best effort as for TCP.
+
+Watch udp_inbound_observations, udp_outbound_observations,
+udp_unknown_direction, udp_queue_dropped, udp_unsupported_events,
+udp_capacity_dropped and udp_tracked. After warmup, create a fresh UDP
+conversation with a permitted DNS server or lab service; verify the reply
+does not create an inbound record. Verify inbound separately on an
+explicitly configured approved service port. Native Windows runtime
+validation is still required.

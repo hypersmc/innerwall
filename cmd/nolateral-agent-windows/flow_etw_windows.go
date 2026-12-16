@@ -236,6 +236,8 @@ func orientETWAccept(e etwAccept, local map[netip.Addr]bool, at time.Time) (coll
 
 type etwRun struct {
 	queue chan etwAccept
+	udpQueue chan etwUDPEvent
+	udpDropped, udpInvalid atomic.Uint64
 	tcp, udp, accepts, connects, dropped, invalid atomic.Uint64
 	outboundEnabled *atomic.Bool
 }
@@ -250,6 +252,17 @@ func etwOnEvent(ptr uintptr) uintptr {
 	event := (*etwEventRecord)(unsafe.Pointer(ptr))
 	if event.Provider == etwUDPProvider {
 		run.udp.Add(1)
+		if run.udpQueue == nil { return 0 }
+		op := event.Descriptor.Opcode
+		if op != 10 && op != 11 && op != 26 && op != 27 { return 0 }
+		if event.UserData == 0 { run.udpInvalid.Add(1); return 0 }
+		data := unsafe.Slice((*byte)(unsafe.Pointer(event.UserData)), int(event.UserDataLength))
+		e, ok := decodeETWUDP(event.Descriptor.Version, op, data)
+		if !ok { run.udpInvalid.Add(1); return 0 }
+		select {
+		case run.udpQueue <- e:
+		default: run.udpDropped.Add(1)
+		}
 		return 0
 	}
 	if event.Provider != etwTCPProvider {
@@ -290,6 +303,8 @@ type windowsETWSource struct {
 	log *slog.Logger
 	gaps *collect.Gaps
 	outboundEnabled *atomic.Bool
+	udpEnabled bool
+	udpInboundPorts map[uint16]bool
 }
 
 func (s *windowsETWSource) EvidenceGaps() (*collect.Gaps, collect.GapSource) {
@@ -310,6 +325,7 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 		return err
 	}
 	run := &etwRun{queue:make(chan etwAccept, etwQueueLimit), outboundEnabled:s.outboundEnabled}
+	if s.udpEnabled { run.udpQueue = make(chan etwUDPEvent, etwQueueLimit) }
 	if !activeETW.CompareAndSwap(nil, run) {
 		return errors.New("another NoLateral ETW consumer is active in this process")
 	}
@@ -360,7 +376,9 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 	}()
 	last := time.Now()
 	s.gaps.Close(collect.GapWindowsETW, last)
-	s.log.Info("Windows ETW network source started", "session", etwSessionName, "scope", "TCP accept and negotiated connect", "audit_required", false)
+	s.log.Info("Windows ETW network source started", "session", etwSessionName, "scope", "TCP accept and negotiated connect", "udp_preview", s.udpEnabled, "audit_required", false)
+	udp := newUDPTracker(last, s.udpInboundPorts, udpTrackLimit)
+	var udpInbound, udpOutbound, udpUnknown, udpCapacityDrops, prevUDPCapacity, prevUDPDrop, prevUDPInvalid, checkedUDPDrop, checkedUDPInvalid uint64
 	ticker := time.NewTicker(5*time.Second)
 	defer ticker.Stop()
 	var prevEvents, prevBuffers uint32
@@ -386,8 +404,32 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 			}
 			emit(o)
 			if e.outbound { outboundEmitted++ } else { emitted++ }
+		case e := <-run.udpQueue:
+			now := time.Now()
+			// A loss makes first-observed packet direction unreliable. Reset
+			// before classifying another queued event and warm up again.
+			drop, invalid := run.udpDropped.Load(), run.udpInvalid.Load()
+			if drop != checkedUDPDrop || invalid != checkedUDPInvalid {
+				udp.reset(now)
+				checkedUDPDrop, checkedUDPInvalid = drop, invalid
+			}
+			o, disposition := udp.observe(e, local, now)
+			switch disposition {
+			case udpUnknownDirection:
+				udpUnknown++
+			case udpTableFull:
+				udpCapacityDrops++
+			case udpNewObservation:
+				if o.Direction == v1.Direction_DIRECTION_OUTBOUND && (s.outboundEnabled == nil || !s.outboundEnabled.Load()) {
+					continue
+				}
+				if path := processImage(e.pid); path != "" { o.ProcessName = filepath.Base(path) }
+				emit(o)
+				if o.Direction == v1.Direction_DIRECTION_OUTBOUND { udpOutbound++ } else { udpInbound++ }
+			}
 		case <-ticker.C:
 			now := time.Now()
+			if s.udpEnabled { udp.expire(now) }
 			if updated, err := etwLocalAddresses(); err == nil {
 				local = updated
 			} else {
@@ -400,17 +442,28 @@ func (s *windowsETWSource) Run(ctx context.Context, emit func(collect.Observatio
 				return fmt.Errorf("ControlTraceW query: %w", syscall.Errno(rc))
 			}
 			dropped, invalid := run.dropped.Load(), run.invalid.Load()
+			udpDrop, udpInvalid := run.udpDropped.Load(), run.udpInvalid.Load()
+			if s.udpEnabled && (p.Properties.EventsLost != prevEvents || p.Properties.RealTimeBuffersLost != prevBuffers ||
+				udpDrop != checkedUDPDrop || udpInvalid != checkedUDPInvalid || udpCapacityDrops != prevUDPCapacity) {
+				udp.reset(now)
+				checkedUDPDrop, checkedUDPInvalid = udpDrop, udpInvalid
+			}
 			if p.Properties.EventsLost != prevEvents || p.Properties.RealTimeBuffersLost != prevBuffers ||
-				dropped != prevDropped || invalid != prevInvalid || unoriented != prevUnoriented {
+				dropped != prevDropped || invalid != prevInvalid || unoriented != prevUnoriented ||
+				udpDrop != prevUDPDrop || udpInvalid != prevUDPInvalid || udpCapacityDrops != prevUDPCapacity {
 				s.gaps.Overrun()
 				s.gaps.Record(collect.Gap{Kind:collect.GapSourceOverrun, Source:collect.GapWindowsETW, From:last, To:now})
 			}
+			prevUDPDrop, prevUDPInvalid, prevUDPCapacity = udpDrop, udpInvalid, udpCapacityDrops
 			prevEvents, prevBuffers = p.Properties.EventsLost, p.Properties.RealTimeBuffersLost
 			prevDropped, prevInvalid, prevUnoriented = dropped, invalid, unoriented
 			s.log.Info("Windows ETW network progress", "tcp_events",run.tcp.Load(), "udp_events",run.udp.Load(),
 				"tcp_accepts",run.accepts.Load(), "tcp_connects",run.connects.Load(), "observations",emitted, "outbound_observations",outboundEmitted, "queue_dropped",dropped,
 				"unsupported_events",invalid, "unoriented",unoriented, "etw_events_lost",prevEvents,
-				"etw_buffers_lost",prevBuffers)
+				"etw_buffers_lost",prevBuffers,
+				"udp_inbound_observations",udpInbound, "udp_outbound_observations",udpOutbound,
+				"udp_unknown_direction",udpUnknown, "udp_queue_dropped",udpDrop, "udp_unsupported_events",udpInvalid,
+				"udp_capacity_dropped",udpCapacityDrops, "udp_tracked",len(udp.entries))
 			last = now
 		}
 	}
