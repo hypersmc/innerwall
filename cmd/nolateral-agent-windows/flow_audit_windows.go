@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -162,7 +163,7 @@ func parseAuditFlow(raw string, local map[netip.Addr]bool, at time.Time) (collec
 func renderAuditXML(h uintptr) (string, error) {
 	var used, count uint32
 	ok, _, err := evtRender.Call(0, h, renderEventXML, 0, 0, uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
-	if ok == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+	if uint32(ok) == 0 && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
 		return "", err
 	}
 	if used == 0 || used > maxEventXML || used%2 != 0 {
@@ -170,7 +171,7 @@ func renderAuditXML(h uintptr) (string, error) {
 	}
 	buf := make([]uint16, used/2)
 	ok, _, err = evtRender.Call(0, h, renderEventXML, uintptr(used), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
-	if ok == 0 {
+	if uint32(ok) == 0 {
 		return "", err
 	}
 	return windows.UTF16ToString(buf), nil
@@ -189,6 +190,11 @@ func (s *windowsAuditSource) EvidenceGaps() (*collect.Gaps, collect.GapSource) {
 }
 
 func (s *windowsAuditSource) Run(ctx context.Context, emit func(collect.Observation)) error {
+	// Keep subscription creation, enumeration, rendering and disposal on
+	// one native thread for the entire handle lifetime. Go may otherwise
+	// migrate this goroutine between Win32 calls.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	enabled, err := auditSuccessEnabled()
 	if err != nil {
 		return err
@@ -222,6 +228,9 @@ func (s *windowsAuditSource) Run(ctx context.Context, emit func(collect.Observat
 	s.log.Info("Windows WFP audit flow source subscribed", "event_id", 5156, "direction", "inbound", "bytes_available", false)
 	nextCheck := time.Now().Add(auditPollInterval)
 	lastCheck := time.Now()
+	lastRead := lastCheck
+	draining := false
+	var readCount, emittedCount uint64
 	for ctx.Err() == nil {
 		now := time.Now()
 		if !now.Before(nextCheck) {
@@ -237,28 +246,61 @@ func (s *windowsAuditSource) Run(ctx context.Context, emit func(collect.Observat
 			if err != nil {
 				return err
 			}
+			s.log.Info("Windows WFP audit source progress", "events_read", readCount, "observations", emittedCount)
 			lastCheck, nextCheck = now, now.Add(auditPollInterval)
 		}
-		// Native notification wakes the reader; timeout also lets it check
-		// cancellation and audit-policy changes, not poll connection tables.
-		if _, err := windows.WaitForSingleObject(signal, 1000); err != nil {
-			return err
+		// Only enumerate after the native event is signaled. A wait timeout
+		// is not a notification. Drain successive batches without waiting
+		// again, checking cancellation and policy between batches.
+		if !draining {
+			wait, err := windows.WaitForSingleObject(signal, 1000)
+			if err != nil {
+				return fmt.Errorf("wait for Security events: %w", err)
+			}
+			switch wait {
+			case uint32(windows.WAIT_TIMEOUT):
+				continue
+			case uint32(windows.WAIT_OBJECT_0):
+				// Reset before draining so a notification arriving during
+				// enumeration remains signaled for the next wait.
+				if err := windows.ResetEvent(signal); err != nil {
+					return fmt.Errorf("reset Security event signal: %w", err)
+				}
+				draining = true
+			default:
+				return fmt.Errorf("unexpected Security event wait result %#x", wait)
+			}
 		}
 		var handles [32]uintptr
 		var returned uint32
-		ok, _, err := evtNext.Call(sub, uintptr(len(handles)), uintptr(unsafe.Pointer(&handles[0])), 0, 0, uintptr(unsafe.Pointer(&returned)))
-		if ok == 0 {
+		ok, _, err := evtNext.Call(sub, uintptr(len(handles)), uintptr(unsafe.Pointer(&handles[0])), 1000, 0, uintptr(unsafe.Pointer(&returned)))
+		if uint32(ok) == 0 {
 			if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) || errors.Is(err, windows.ERROR_TIMEOUT) {
-				if err := windows.ResetEvent(signal); err != nil {
-					return err
-				}
+				draining = false
+				lastRead = time.Now()
 				continue
 			}
-			// A stale subscription can mean overwritten/cleared events.
+			// Record loss and resubscribe; an invalid handle is not an
+			// empty result and must not be silently ignored.
 			s.gaps.Overrun()
-			s.gaps.Record(collect.Gap{Kind: collect.GapSourceOverrun, Source: collect.GapWindowsAudit, From:lastCheck, To:time.Now()})
-			return fmt.Errorf("read Security events: %w", err)
+			s.gaps.Record(collect.Gap{Kind: collect.GapSourceOverrun, Source: collect.GapWindowsAudit, From:lastRead, To:time.Now()})
+			s.log.Warn("EvtNext failed", "win32_error", err, "events_read", readCount, "observations", emittedCount)
+			return fmt.Errorf("read Security events (EvtNext): %w", err)
 		}
+		if returned > uint32(len(handles)) {
+			for _, h := range handles {
+				if h != 0 {
+					evtClose.Call(h)
+				}
+			}
+			return errors.New("EvtNext returned an invalid event count")
+		}
+		if returned == 0 {
+			draining = false
+			continue
+		}
+		lastRead = time.Now()
+		readCount += uint64(returned)
 		for _, h := range handles[:returned] {
 			raw, err := renderAuditXML(h)
 			evtClose.Call(h)
@@ -267,6 +309,7 @@ func (s *windowsAuditSource) Run(ctx context.Context, emit func(collect.Observat
 				var valid bool
 				o, valid, err = parseAuditFlow(raw, local, time.Now())
 				if valid {
+					emittedCount++
 					emit(o)
 				}
 			}
