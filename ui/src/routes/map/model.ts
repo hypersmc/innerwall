@@ -84,6 +84,19 @@ export interface Pair {
 	lastSeen: string;
 }
 
+// Source-side observations are deliberately separate from inbound policy
+// evidence. Their counters must never be added to the same edge's inbound
+// counters; the aggregate records cannot identify individual connections.
+export interface OutboundPair {
+	reporter: WorkloadRef;
+	peer: PeerRef;
+	connections: number;
+	flows: number;
+	bytes: number;
+	firstSeen: string;
+	lastSeen: string;
+}
+
 export interface DecisionTotals {
 	connections: number;
 	flows: number;
@@ -99,6 +112,8 @@ export interface MapEdge {
 	connections: number;
 	lastSeen: string;
 	pairs: Pair[];
+	outboundPairs?: OutboundPair[];
+	outboundConnections?: number;
 }
 
 export interface MapModel {
@@ -107,6 +122,7 @@ export interface MapModel {
 	// Connections across the whole range, from the rollups' totals, which
 	// count every group whether or not it was returned.
 	connections: number;
+	outboundConnections?: number;
 	// Workloads that reported inbound flows in the range: distinct
 	// destinations among the returned groups. A lower bound when a
 	// rollup was truncated.
@@ -174,6 +190,7 @@ export function buildModel(
 	addressGroups: AddressGroup[],
 	key: string,
 	gaps: EvidenceGap[] = [],
+	outbound?: Rollup,
 ): MapModel {
 	const nodes = new Map<string, MapNode>();
 	const members = new Map<string, Set<string>>();
@@ -308,6 +325,67 @@ export function buildModel(
 		}
 	}
 
+	// Use a single directed edge per label-group pair. Inbound evidence
+	// retains its own verdict and counters; source-only edges show OBSERVED
+	// counts. Source-side observations remain visible in their own section.
+	if (outbound) {
+		truncated ||= outbound.truncated;
+		if (outbound.effective_from && (!effectiveFrom || Date.parse(outbound.effective_from) < Date.parse(effectiveFrom)))
+			effectiveFrom = outbound.effective_from;
+		if (outbound.effective_to)
+			effectiveTo = effectiveTo ? later(outbound.effective_to, effectiveTo) : outbound.effective_to;
+		for (const g of outbound.groups) {
+			const reporter = g.keys.reporter;
+			const remote = g.keys.peer;
+			if (!reporter || !remote) continue;
+			dsts.add(reporter.id);
+			const source = groupOf(reporter.labels, key);
+			managed(source);
+			joinWorkload(source, reporter.id);
+			const target = peerNodeId(remote, key);
+			if (remote.kind === "workload") {
+				managed(target);
+				if (remote.workload_id) joinWorkload(target, remote.workload_id);
+			} else if (remote.kind === "group") {
+				const ag = groupsById.get(remote.address_group_id ?? "");
+				node(target, () => ({
+					kind: "address-group", title: remote.name ?? ag?.name ?? "address group",
+					addressGroupId: remote.address_group_id, cidrs: ag?.cidrs ?? [],
+					workloadIds: [], modes: {}, unlisted: 0, addresses: [], unrecognized: [],
+				}));
+			} else {
+				const n = node(unknownId, () => ({
+					kind: "unknown", title: "unknown peers", workloadIds: [], modes: {},
+					unlisted: 0, addresses: [], unrecognized: [],
+				}));
+				const list = remote.kind === "address" ? n.addresses : n.unrecognized;
+				const k = peerKey(remote);
+				if (!list.includes(k)) list.push(k);
+			}
+			const id = `${source}>${target}`;
+			let e = edges.get(id);
+			if (!e) {
+				e = { id, source, target, decision: "observed", byDecision: {},
+					connections: 0, lastSeen: g.last_seen, pairs: [] };
+				edges.set(id, e);
+			}
+			const p: OutboundPair = {
+				reporter, peer: remote, connections: g.connection_count, flows: g.flow_count,
+				bytes: g.byte_count, firstSeen: g.first_seen, lastSeen: g.last_seen,
+			};
+			(e.outboundPairs ??= []).push(p);
+			e.outboundConnections = (e.outboundConnections ?? 0) + p.connections;
+			e.lastSeen = later(e.lastSeen, p.lastSeen);
+			if (e.pairs.length === 0) {
+				e.connections += p.connections;
+				const d = (e.byDecision.observed ??= { connections: 0, flows: 0, lastSeen: p.lastSeen });
+				d.connections += p.connections;
+				d.flows += p.flows;
+				d.lastSeen = later(d.lastSeen, p.lastSeen);
+			}
+		}
+	}
+
 	// Listed workloads join the groups the map draws, so a group counts
 	// its members in scope and knows their modes even when only some of
 	// them reported traffic.
@@ -340,6 +418,7 @@ export function buildModel(
 		nodes: [...nodes.values()],
 		edges: [...edges.values()],
 		connections,
+		outboundConnections: outbound?.totals.connection_count,
 		reporting: dsts.size,
 		truncated,
 		gapped: workloadsWith(gaps),
@@ -376,6 +455,7 @@ function toPair(g: RollupGroup, verdict: Verdict): Pair | null {
 export function groupingKeys(
 	rollups: RollupByDecision,
 	workloads: Workload[],
+	outbound?: Rollup,
 ): string[] {
 	const keys = new Set<string>();
 	const add = (l: LabelMap) => {
@@ -387,6 +467,10 @@ export function groupingKeys(
 			if (g.keys.dst) add(g.keys.dst.labels);
 			if (g.keys.src?.kind === "workload") add(g.keys.src.labels);
 		}
+	}
+	for (const g of outbound?.groups ?? []) {
+		if (g.keys.reporter) add(g.keys.reporter.labels);
+		if (g.keys.peer?.kind === "workload") add(g.keys.peer.labels);
 	}
 	return [...keys].sort();
 }
