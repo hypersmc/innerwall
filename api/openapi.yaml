@@ -521,7 +521,7 @@ paths:
           description: The grouping. The set is closed; nothing else is accepted.
           schema:
             type: string
-            enum: ["rule", "rule,peer", "src,dst", "dst,service", "peer,service"]
+            enum: ["rule", "rule,peer", "src,dst", "dst,service", "peer,service", "reporter,peer"]
         - $ref: "#/components/parameters/from"
         - $ref: "#/components/parameters/to"
         - $ref: "#/components/parameters/verdict"
@@ -1833,7 +1833,7 @@ components:
     direction:
       name: direction
       in: query
-      description: Restrict to records in this direction (only inbound is produced in this version).
+      description: Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints.
       schema:
         type: string
         enum: [inbound, outbound]
@@ -2902,7 +2902,7 @@ components:
           description: The dimensions of the grouping, in order.
           items:
             type: string
-            enum: [rule, peer, src, dst, service]
+            enum: [rule, peer, src, dst, service, reporter]
         groups:
           type: array
           items:
@@ -2925,6 +2925,8 @@ components:
                       src:
                         $ref: "#/components/schemas/PeerRef"
                       dst:
+                        $ref: "#/components/schemas/WorkloadRef"
+                      reporter:
                         $ref: "#/components/schemas/WorkloadRef"
                       service:
                         $ref: "#/components/schemas/ServiceKey"
