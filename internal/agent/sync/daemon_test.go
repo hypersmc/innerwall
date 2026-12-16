@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/nolateral/nolateral/internal/agent/credential"
 	"github.com/nolateral/nolateral/internal/agent/enforce/nft"
@@ -702,4 +703,26 @@ func TestInitialInventoryRespectsDisabledInterval(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("collected inventory despite disabled interval")
 	}
+}
+
+func TestOutboundVisibilityCapabilityRequiresHelloAckAndResets(t *testing.T) {
+	srv,dial:=startServer(t)
+	changes:=make(chan bool,8)
+	startDaemon(t,agentsync.Config{Dial:dial,OnOutboundVisibility:func(v bool){changes<-v}})
+	expect:=func(want bool){
+		t.Helper()
+		select { case got:=<-changes: if got!=want { t.Fatalf("capability=%v want %v",got,want) }; case <-time.After(5*time.Second): t.Fatal("capability callback missing") }
+	}
+	c:=<-srv.conns
+	c.expect(t)
+	if err:=c.stream.SetHeader(metadata.Pairs(contract.OutboundObservationHeader,"1"));err!=nil { t.Fatal(err) }
+	c.send(t,helloAck(0,0))
+	expect(true)
+	c.close()
+	expect(false)
+	c=<-srv.conns
+	c.expect(t)
+	c.send(t,helloAck(0,0))
+	expect(false)
+	c.close()
 }
