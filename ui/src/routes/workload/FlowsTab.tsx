@@ -22,8 +22,12 @@ function portOf(f: Flow): string {
 		: `${f.service.protocol}/${f.service.port}`;
 }
 
+function remoteAddress(f: Flow): string {
+	return f.direction === "outbound" ? f.dst_address : f.src_address;
+}
+
 function sourceOf(f: Flow): string {
-	return f.peer.workload_id ?? f.peer.address_group_id ?? f.src_address;
+	return f.peer.workload_id ?? f.peer.address_group_id ?? remoteAddress(f);
 }
 
 function ruleOf(f: Flow, rules: RuleIndex): { key: string; label: string } {
@@ -65,12 +69,14 @@ function tally<T extends { key: string }>(
 // for (Process, where the agent reports none) is left out until one does.
 export function FlowsTab({
 	workload,
+	direction = "inbound",
 	range,
 	onRange,
 	total,
 	policy,
 }: {
 	workload: string;
+	direction?: "inbound" | "outbound";
 	range: ScreenRange;
 	onRange: (key: ScreenRangeKey) => void;
 	total: number | undefined;
@@ -85,8 +91,8 @@ export function FlowsTab({
 	const rules = useMemo(() => indexRules(policy), [policy]);
 
 	const filter = useMemo(
-		() => ({ workload, from: range.from }),
-		[workload, range.from],
+		() => ({ workload, direction, from: range.from }),
+		[workload, direction, range.from],
 	);
 	const { resource, reload } = useResource(() => listFlows(filter), [filter]);
 	useEffect(() => {
@@ -117,7 +123,7 @@ export function FlowsTab({
 	const ports = tally(loaded, (f) => ({ key: portOf(f), label: portOf(f) }));
 	const sources = tally(loaded, (f) => ({
 		key: sourceOf(f),
-		label: f.peer.name ?? f.src_address,
+		label: f.peer.name ?? remoteAddress(f),
 		annotation: f.peer.workload_id
 			? undefined
 			: f.peer.address_group_id
@@ -143,7 +149,7 @@ export function FlowsTab({
 		if (q === "") return true;
 		const rule = matchedRule(f, rules);
 		return [
-			f.src_address,
+			remoteAddress(f),
 			peerNote(f.peer),
 			portOf(f),
 			f.process_name ?? "",
@@ -159,7 +165,7 @@ export function FlowsTab({
 	return (
 		<div className="flex min-h-0 flex-1">
 			<FilterPanel
-				label="Filter inbound flows"
+				label={`Filter ${direction} flows`}
 				search={search}
 				onSearch={setSearch}
 				placeholder="Search flows"
@@ -176,7 +182,7 @@ export function FlowsTab({
 					},
 					{
 						key: "source",
-						title: "Source",
+						title: direction === "outbound" ? "Destination" : "Source",
 						values: sources.map((s) => ({ ...s, mono: true })),
 					},
 					{
@@ -234,7 +240,7 @@ export function FlowsTab({
 						<thead>
 							<tr>
 								<th className={cn(th, "pl-4")}>Decision</th>
-								<th className={th}>Source</th>
+								<th className={th}>{direction === "outbound" ? "Destination" : "Source"}</th>
 								<th className={th}>Port</th>
 								{process ? <th className={th}>Process</th> : null}
 								<th className={th}>Matched rule</th>
@@ -256,7 +262,7 @@ export function FlowsTab({
 				) : null}
 				{resource.status === "ready" && loaded.length === 0 ? (
 					<p className="py-6 type-dense text-tertiary">
-						No inbound flows recorded in the last {range.text}.
+						No {direction} flows recorded in the last {range.text}.
 					</p>
 				) : null}
 				{resource.status === "ready" &&
@@ -316,7 +322,7 @@ function Row({
 			</td>
 			<td className={td}>
 				<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-					<span className="type-mono-data text-primary">{f.src_address}</span>
+					<span className="type-mono-data text-primary">{remoteAddress(f)}</span>
 					{f.peer.workload_id ? (
 						<>
 							<span className="type-dense text-secondary">
