@@ -91,7 +91,7 @@ export function layoutModel(model: MapModel): Layout {
 	// keeps the layers balanced. The root is left out of the result.
 	g.setNode(root, { width: 1, height: 1 });
 	for (const n of model.nodes) {
-		if (n.kind === "address-group" || n.kind === "unknown")
+		if ((n.kind === "address-group" || n.kind === "unknown") && !edges.some((e) => e.target === n.id))
 			g.setEdge(root, n.id, { weight: 100, minlen: 1 });
 	}
 	dagre.layout(g);
