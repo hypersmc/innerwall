@@ -478,3 +478,29 @@ func TestListWindowPage(t *testing.T) {
 		t.Fatalf("verdict-filtered rows = %d", len(rows))
 	}
 }
+
+func TestOutboundVisibilityDoesNotChangeInboundRollups(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	f := storetest.SeedFleet(t,st)
+	flows := st.Flows()
+	q := flowstore.GroupQuery{GroupBy:flowstore.GroupBySrcDst,Since:f.Now.Add(-24*time.Hour),Until:f.Now}
+	before,err := flows.RollupGroups(ctx,q)
+	if err != nil { t.Fatal(err) }
+	w := flowstore.Window{WorkloadID:f.Web,Start:f.Window1,End:f.Window1.Add(f.WindowLength),Records:[]flowstore.Record{{
+		Peer:flowstore.Peer{Kind:flowstore.PeerUnknown,Key:"192.0.2.10"},
+		SrcAddress:f.WebAddr,DstAddress:netip.MustParseAddr("192.0.2.10"),DstPort:443,
+		Protocol:tcp,Direction:nolateralv1.Direction_DIRECTION_OUTBOUND,
+		Decision:nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED,ConnectionCount:23,ByteCount:0,
+		FirstSeen:f.Window1,LastSeen:f.Window1.Add(time.Second),
+	}}}
+	if _,err:=flows.WriteWindow(ctx,w);err!=nil { t.Fatal(err) }
+	after,err:=flows.RollupGroups(ctx,q)
+	if err!=nil || after.ConnectionCount!=before.ConnectionCount || after.FlowCount!=before.FlowCount { t.Fatalf("inbound evidence changed: %v %v",after,err) }
+	q.GroupBy=flowstore.GroupByReporterPeer
+	q.Direction=nolateralv1.Direction_DIRECTION_OUTBOUND
+	out,err:=flows.RollupGroups(ctx,q)
+	if err!=nil || len(out.Groups)!=1 || out.ConnectionCount!=23 || out.Groups[0].WorkloadID!=f.Web || out.Groups[0].Peer.Key!="192.0.2.10" { t.Fatalf("outbound grouping: %v %v",out,err) }
+	q.GroupBy=flowstore.GroupBySrcDst
+	if _,err:=flows.RollupGroups(ctx,q);err==nil { t.Fatal("outbound was accepted in inbound-only grouping") }
+}
