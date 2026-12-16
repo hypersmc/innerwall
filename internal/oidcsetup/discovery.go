@@ -81,7 +81,7 @@ func discover(ctx context.Context, c Config, transport http.RoundTripper) (Metad
 	if err != nil {
 		return Metadata{}, errors.New("provider discovery request failed (check network, DNS and TLS trust)")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Metadata{}, fmt.Errorf("provider discovery returned HTTP %d", resp.StatusCode)
 	}
