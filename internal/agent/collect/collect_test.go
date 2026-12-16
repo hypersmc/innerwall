@@ -461,3 +461,26 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+func TestAggregatorSeparatesObservationDirection(t *testing.T) {
+	a := NewAggregator(t0)
+	legacy := obs(t0.Add(time.Second), src1, 443, 1, 100)
+	a.Add(legacy)
+	inbound := legacy
+	inbound.Direction = nolateralv1.Direction_DIRECTION_INBOUND
+	a.Add(inbound)
+	outbound := legacy
+	outbound.Direction = nolateralv1.Direction_DIRECTION_OUTBOUND
+	outbound.Bytes = 200
+	a.Add(outbound)
+	w := a.Close(t0.Add(time.Minute))
+	if w.Len() != 2 {
+		t.Fatalf("expected separate directions, got %d records", w.Len())
+	}
+	if r := w.Records[0]; r.GetDirection() != nolateralv1.Direction_DIRECTION_INBOUND || r.GetConnectionCount() != 2 || r.GetByteCount() != 200 {
+		t.Fatalf("legacy and explicit inbound did not aggregate: %v", r)
+	}
+	if r := w.Records[1]; r.GetDirection() != nolateralv1.Direction_DIRECTION_OUTBOUND || r.GetConnectionCount() != 1 || r.GetByteCount() != 200 {
+		t.Fatalf("outbound observation did not retain direction: %v", r)
+	}
+}
