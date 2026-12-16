@@ -128,7 +128,7 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		gaps.Open(collect.GapWindowsETW, collect.GapSourceRestart, time.Now())
 		buffer := collect.NewBuffer(collect.DefaultBufferRecords)
 		buffer.Gaps = gaps
-		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log}
+		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log, WaitForSourceOnShutdown: true}
 		reporter = &collect.Reporter{Buffer: buffer, Gaps: gaps, Log: log, Dial: func(ctx context.Context) (v1.AgentServiceClient, io.Closer, error) {
 			return agentsync.DialGRPC(ctx, *server, holder)
 		}}
