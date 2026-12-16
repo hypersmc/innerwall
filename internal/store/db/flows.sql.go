@@ -154,6 +154,7 @@ func (q *Queries) ListFlowGaps(ctx context.Context, arg ListFlowGapsParams) ([]F
 const listFlowTotals = `-- name: ListFlowTotals :many
 SELECT region_id, workload_id, peer_kind, peer_key, peer_labels, dst_port, protocol, direction, decision, matched_rule_id, first_seen, last_seen, connection_count, byte_count, window_count FROM flow_totals
 WHERE workload_id = $1
+  AND direction = 1
   AND ($2::integer = 0 OR decision = $2::integer)
 ORDER BY last_seen DESC, peer_kind, peer_key, dst_port, protocol, decision
 `
@@ -290,6 +291,7 @@ SELECT id, region_id, workload_id, window_start, window_end, peer_kind, peer_key
 WHERE workload_id = $1
   AND window_start >= $2
   AND window_start < $3
+  AND direction = 1
   AND ($4::integer = 0 OR decision = $4::integer)
 ORDER BY window_start DESC, id DESC
 LIMIT $5
@@ -361,6 +363,7 @@ FROM flow_windows
 WHERE workload_id = ANY($1::uuid[])
   AND window_start >= $2
   AND window_start < $3
+  AND direction = 1
   AND ($4::integer = 0 OR decision = $4::integer)
 GROUP BY peer_kind, peer_key, dst_port, protocol, decision
 ORDER BY connection_count DESC, peer_kind, peer_key, dst_port, protocol, decision
