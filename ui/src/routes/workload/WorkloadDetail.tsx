@@ -39,10 +39,11 @@ import {
 } from "./range";
 import { exceptionalStates, gapsShown, StateChips } from "./states";
 
-export type Tab = "overview" | "flows" | "services" | "policy";
+export type Tab = "overview" | "flows" | "outbound" | "services" | "policy";
 
 function tabOf(pathname: string): Tab {
 	if (pathname.endsWith("/flows")) return "flows";
+	if (pathname.endsWith("/outbound")) return "outbound";
 	if (pathname.endsWith("/services")) return "services";
 	if (pathname.endsWith("/policy")) return "policy";
 	return "overview";
@@ -78,7 +79,7 @@ export function WorkloadDetail() {
 	);
 	const { resource: flowTotals } = useResource(
 		() =>
-			getRollup({ group_by: "rule", workload: id, from: range.from, limit: 1 }),
+			getRollup({ group_by: "rule", direction: "inbound", workload: id, from: range.from, limit: 1 }),
 		[id, range.from],
 	);
 	const { resource: gaps } = useResource(
@@ -146,6 +147,7 @@ export function WorkloadDetail() {
 							: undefined
 					}
 				/>
+				<UnderlineTab to={`/workloads/${w.id}/outbound`} label="Outbound flows" />
 				<UnderlineTab
 					to={`/workloads/${w.id}/services`}
 					label="Listening services"
@@ -170,6 +172,8 @@ export function WorkloadDetail() {
 			) : null}
 			{tab === "flows" ? (
 				<FlowsTab
+					key="inbound"
+					direction="inbound"
 					workload={w.id}
 					range={range}
 					onRange={onRange}
@@ -180,6 +184,9 @@ export function WorkloadDetail() {
 					}
 					policy={rendered}
 				/>
+			) : null}
+			{tab === "outbound" ? (
+				<FlowsTab key="outbound" direction="outbound" workload={w.id} range={range} onRange={onRange} total={undefined} policy={null} />
 			) : null}
 			{tab === "services" ? (
 				<ListeningTab w={w} range={range} onRange={onRange} policy={rendered} />
