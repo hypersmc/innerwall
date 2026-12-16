@@ -2,7 +2,7 @@
 
 Experimental lab-only discovery agent. No firewall rules are installed and no
 policy is acknowledged as enforced. Inbound flow visibility is an explicit opt-in
-preview using existing Windows Filtering Platform audit events.
+preview using native real-time Event Tracing for Windows (ETW).
 Do not deploy to production or count these hosts as protected.
 
 Build from the repository root with its required Go toolchain:
@@ -47,8 +47,8 @@ policy appears committed and no firewall rules change. Verify credential
 renewal and the controller's handling of refusals before expanding scope.
 
 Next: secure Windows
-credential storage; WFP user-mode policy backend and read-back; higher fidelity event-based flow
-collection and evidence-gap reporting. Windows builds and integration
+credential storage; WFP user-mode policy backend and read-back; TCP byte correlation, UDP direction correlation and further flow
+coverage and evidence-gap reporting. Windows builds and integration
 must be tested before release.
 
 ## Native Windows service (lab only)
@@ -123,63 +123,73 @@ Existing enrolled hosts do not need a new token. Stop the old daemon,
 replace the binary, then start with the same server and state directory.
 No policy is installed. Flow reporting remains disabled unless explicitly enabled as below.
 
-## Experimental inbound flow visibility (Windows audit events)
+## Experimental native ETW inbound flow visibility
 
-This is a read-only, opt-in WFP audit source, not a packet capture driver or a
-complete ETW flow implementation. The agent subscribes through the native
-Windows Event Log API to new Security event 5156 records from
-Microsoft-Windows-Security-Auditing. It does not change firewall rules, audit
-policy, log settings, privileges, or Windows services to obtain the events.
+This replaces the retired Security Event Log flow collector. It does not
+read Security Event ID 5156, query or change audit policy, install a driver,
+capture packet payloads, or change any firewall rule. It starts a dedicated
+real-time system logger session named NoLateral-Network-ETW with the
+TCP/IP system trace flag, not the shared NT Kernel Logger. No ETL file is
+written. An existing session with that name is not taken over or stopped.
+Normal agent shutdown waits for its own session to be stopped.
 
-Use an authorized, isolated lab Windows host with successful Filtering Platform
-Connection auditing already enabled by the administrator's approved audit
-policy. Microsoft documents high event volume for this audit subcategory;
-do not enable it across production machines merely for this experiment.
-Check the effective configuration from an elevated PowerShell:
-
-    auditpol /get /subcategory:"{0CCE9226-69AE-11D9-BED3-505054503030}"
-
-The result must include Success auditing. Read access to the Security channel
-and audit policy is also required. If it is unavailable, coordinate the lab's
-audit configuration with the responsible administrator. The agent never
-changes it.
+Run in an authorized elevated Windows x64 lab environment. The session
+requires native ETW permissions and an available system-logger slot.
+The preview validates the Win64 structure layout before native calls.
 
 Stop the old daemon, replace the binary, and reuse the enrolled state:
 
-    .\nolateral-agent-windows.exe daemon --server controller.example:PORT --state-dir "$env:ProgramData\NoLateral\Agent" --windows-flow-audit
+    .\nolateral-agent-windows.exe daemon --server controller.example:PORT --state-dir "$env:ProgramData\NoLateral\Agent" --windows-flow-etw
 
-Expect `Windows WFP audit flow source subscribed`. Generate authorized traffic
-from another lab host to an already available TCP service on the Windows
-machine. The existing OS firewall must allow it. For example, from a separate
-Windows lab host, Test-NetConnection to the Windows machine on an existing
-approved listening port. No new listener or firewall exception is required.
-After the controller's flow aggregation window (normally 60 seconds), check
-the `flow window reported` log (including accepted count), Inbound flows and
-Flow Map. Refresh the console if necessary.
+Do not use the removed --windows-flow-audit flag. Windows audit policy is
+not required. If a local audit setting was changed solely for the earlier
+experiment, restore the original approved setting through your normal
+administrative process.
 
-Supported scope: new inbound TCP/UDP unicast authorization observations with
-one identifiable local address; IPv4 and global-unicast IPv6. Same-host,
-loopback, multicast, other protocols and outbound events are excluded.
-Events are oriented using local addresses and classified OBSERVED, never as
-NoLateral policy verdicts. The count represents authorization observations,
-not verified unique completed connections; repeated authorization can
-overcount. UDP is connectionless. Bytes are unavailable (zero on the existing
-wire format), packet counts are unavailable, and times are collection times.
-No historic replay or preexisting-connection inventory is performed.
-The executable basename is taken from the event, not looked up by PID later.
+Expect `Windows ETW network source started` and every five seconds
+`Windows ETW network progress` with tcp_events, udp_events, tcp_accepts,
+observations, queue_dropped, unsupported_events, unoriented,
+etw_events_lost and etw_buffers_lost.
 
-The source detects subscription errors and missing/disabled audit policy,
-retries, and reports known evidence gaps with the existing unspecified wire
-source, to remain compatible with the controller. Coverage cannot be proven
-complete: audit log retention, per-user audit policy, duplicate authorization,
-unobserved event loss, interface changes, and reporting delay are limitations.
-Do not use this preview as the basis for simulation promotion or enforcement.
+Generate an authorized TCP connection from another lab machine to an
+existing approved service on the agent machine. An outbound test from
+the agent to its controller should increase tcp_events but not create
+an inbound flow. After the configured aggregation window (normally
+60 seconds), check `flow window reported`, its accepted count, and the
+workload's Inbound flows / Flow Map. No firewall exception is required.
+Stop the daemon normally and verify its own ETW session is gone:
 
-The existing bounded aggregator and reporter are reused, with a separate
-outbound authenticated flow RPC. No controller upgrade is intended.
-The management connectivity invariant in docs/design/management-connectivity-invariant.md
-remains mandatory; this source never modifies traffic.
+    logman query NoLateral-Network-ETW -ets
 
-To disable flow collection, remove --windows-flow-audit on the next daemon
-start. The Windows service accepts the same optional daemon flag; test in
-foreground first. Enrollment and inventory still work without it.
+If a crash leaves an orphan, inspect the session first; an administrator
+may stop the confirmed orphan of this agent by that exact name before
+retrying. Never stop other tracing sessions.
+
+### Scope and limits
+
+- Reports classic version-2 TcpIp Accept (IPv4/IPv6) events with exactly
+  one identified local endpoint, as OBSERVED, not a policy verdict.
+  Locally initiated Connect events are not reported as inbound.
+- The UDP provider is counted diagnostically only. UDP send/receive
+  correlation is needed before reporting inbound-initiated UDP flows.
+- Only newly accepted TCP connections are reported. Pre-existing TCP
+  sessions, rejected connections, byte counts and packet counts are
+  not covered. The wire byte count is zero (unavailable), not a
+  measurement of traffic volume. Timestamps are collection times.
+- Process names are best effort from the payload PID; a process may have
+  exited or been replaced by the time its image is queried.
+- Callback work is bounded and nonblocking: a 4,096-tuple queue, 64 KiB
+  requested ETW buffers with maximum 64 (OS may adjust these), and the
+  existing bounded aggregator and reporter. Session and queue losses
+  and unsupported Accept events are reported as known evidence gaps.
+  The current controller wire source is unspecified. The preview
+  does not guarantee complete coverage and is not suitable as a
+  basis for simulation promotion or enforcement.
+- Management sync and telemetry use separate authenticated connections.
+  The management connectivity invariant remains mandatory.
+- No controller protocol or database upgrade is intended.
+
+References: Microsoft Learn, Configuring and Starting a SystemTraceProvider
+Session, EVENT_TRACE_PROPERTIES, TcpIp, TcpIp_TypeGroup2 and
+TcpIp_TypeGroup4. The Win64 decoder and ABI assumptions require native
+Windows runtime validation on supported builds.
