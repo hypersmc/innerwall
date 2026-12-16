@@ -304,3 +304,51 @@ func TestSilenceAtRetirement(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundObservationIngest(t *testing.T) {
+	client := registry.Workload{ID: mustID(t), Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}}
+	server := registry.Workload{ID: mustID(t), Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.20")}, Labels: []registry.Label{{Key:"role", Value:"web"}}}
+	flows := &fakeFlows{}
+	svc := &Service{Directory:&fakeDirectory{workloads:[]registry.Workload{client,server}}, Flows:flows, AllowOutbound:true}
+	start := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	record := func(dst string, decision nolateralv1.PolicyDecision, rule string) *nolateralv1.FlowRecord {
+		return &nolateralv1.FlowRecord{SrcAddress:"10.0.0.10", DstAddress:dst, DstPort:443,
+			Protocol:nolateralv1.Protocol_PROTOCOL_TCP, Direction:nolateralv1.Direction_DIRECTION_OUTBOUND,
+			Decision:decision, MatchedRuleId:rule, ConnectionCount:1}
+	}
+	observed := nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED
+	req := &nolateralv1.ReportFlowsRequest{WindowStart:timestamppb.New(start), WindowEnd:timestamppb.New(end),
+		Records:[]*nolateralv1.FlowRecord{
+			record("10.0.0.20", observed, ""),
+			record("192.0.2.10", observed, ""),
+			record("10.0.0.20", nolateralv1.PolicyDecision_POLICY_DECISION_ALLOWED, ""),
+			record("10.0.0.20", nolateralv1.PolicyDecision_POLICY_DECISION_WOULD_BLOCK, ""),
+			record("10.0.0.20", nolateralv1.PolicyDecision_POLICY_DECISION_BLOCKED, ""),
+			record("10.0.0.20", observed, "fake-rule"),
+		}}
+	res, err := svc.Ingest(context.Background(), client.ID, req)
+	if err != nil || res.Accepted != 2 || res.Rejected != 4 {
+		t.Fatalf("outbound ingest = %+v, %v", res, err)
+	}
+	w := flows.windows[0]
+	if w.WorkloadID != client.ID || len(w.Records) != 2 {
+		t.Fatalf("outbound reporter or count changed: %+v", w)
+	}
+	if p := w.Records[0].Peer; p.Kind != flowstore.PeerWorkload || p.Key != server.ID.String() || p.Labels["role"] != "web" {
+		t.Fatalf("expected destination workload peer, got %+v", p)
+	}
+	if p := w.Records[1].Peer; p.Kind != flowstore.PeerUnknown || p.Key != "192.0.2.10" {
+		t.Fatalf("expected unmanaged destination peer, got %+v", p)
+	}
+	for _, r := range w.Records {
+		if r.Direction != nolateralv1.Direction_DIRECTION_OUTBOUND || r.Decision != observed || r.MatchedRuleID != "" {
+			t.Fatalf("outbound observation changed: %+v", r)
+		}
+	}
+	svc.AllowOutbound = false
+	res, err = svc.Ingest(context.Background(), client.ID, req)
+	if err != nil || res.Accepted != 0 || res.Rejected != len(req.Records) {
+		t.Fatalf("disabled outbound ingest = %+v, %v", res, err)
+	}
+}
