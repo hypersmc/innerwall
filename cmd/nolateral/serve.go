@@ -281,6 +281,7 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 		Operators:      operators,
 		Reads:          reads,
 		Authoring:      authoring,
+		Templates: st,
 		Fleet:          fleetSvc,
 		Enroll:         svc,
 		Site:           *site,
