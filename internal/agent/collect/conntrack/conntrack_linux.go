@@ -1,14 +1,14 @@
 //go:build linux
 
-// Package conntrack observes inbound connections through the kernel's
+// Package conntrack observes connections through the kernel's
 // connection tracking over netlink (ADR-0003). Every subscribe listens for
 // NEW and DESTROY events and then dumps the table on a second socket, so a
 // connection that predates the subscription is seen as well as one that
 // opens after it: a NEW event or a dumped entry counts a connection, and a
 // DESTROY event attributes its bytes. Only connections whose original
 // destination is one of this host's addresses are inbound and reported
-// (ADR-0010); everything else the kernel tracks (forwarded, outbound,
-// loopback) is ignored at the source.
+// (ADR-0010). Opt-in source-side visibility also observes unambiguous
+// locally initiated connections; forwarded and loopback are not outbound.
 //
 // A record's connection count is the connections opened, or found live at
 // subscription, in its window: a dumped connection is counted once at the
@@ -85,6 +85,9 @@ type Source struct {
 	// subscribe, and the connections a subscription tracks to count each
 	// once; collect.DefaultBufferRecords when zero.
 	DumpMax int
+	// Outbound enables observational-only locally initiated flows. The
+	// reporter negotiates support before transmitting them to a controller.
+	Outbound bool
 
 	// dial opens a netlink connection; ct.Dial when nil. Tests replace it.
 	dial func() (conn, error)
@@ -190,7 +193,7 @@ func (s *Source) subscribe(ctx context.Context, emit func(collect.Observation)) 
 	}
 	subscribed := time.Now()
 	s.Gaps.Close(collect.GapConntrack, subscribed)
-	s.log().Info("conntrack event source subscribed")
+	s.log().Info("conntrack event source subscribed", "outbound_visibility", s.Outbound)
 	if s.afterListen != nil {
 		s.afterListen()
 	}
@@ -290,10 +293,29 @@ type sightings struct {
 	// dump skipped.
 	truncated bool
 	full      bool
+	// Source-side entries must not consume the inbound sightings budget.
+	outbound *sightings
 }
 
 func newSightings(max int) *sightings {
 	return &sightings{max: max, seen: map[uint32]struct{}{}, dumping: true, closed: map[uint32]struct{}{}}
+}
+
+// forDirection keeps the original inbound state and a separately bounded
+// outbound state. Both share the subscription's dump lifecycle.
+func (t *sightings) forDirection(d nolateralv1.Direction) *sightings {
+	if d != nolateralv1.Direction_DIRECTION_OUTBOUND {
+		return t
+	}
+	if t.outbound == nil {
+		t.outbound = newSightings(t.max)
+		t.outbound.dumping = t.dumping
+		t.outbound.truncated = t.truncated
+		if !t.dumping {
+			t.outbound.closed = nil
+		}
+	}
+	return t.outbound
 }
 
 // sight records a counted connection, reporting whether tracking had to
@@ -322,15 +344,16 @@ func (s *Source) sighted(t *sightings, id uint32) {
 }
 
 // observe turns one event into an observation, or nothing when the event
-// is not an inbound connection to this host.
+// is not a supported observation of this host.
 func (s *Source) observe(t *sightings, ev ct.Event, now, subscribed time.Time) (collect.Observation, bool) {
 	if ev.Flow == nil {
 		return collect.Observation{}, false
 	}
-	o, ok := s.inbound(ev.Flow, now)
+	o, ok := s.observation(ev.Flow, now)
 	if !ok {
 		return collect.Observation{}, false
 	}
+	t = t.forDirection(o.Direction)
 	wouldBlock := logCounted(o.Decision)
 	switch ev.Type {
 	case ct.EventNew:
@@ -395,14 +418,15 @@ func (s *Source) fold(t *sightings, flows []ct.Flow, subscribed time.Time, emit 
 	counted := 0
 	for i := range flows {
 		f := &flows[i]
-		o, ok := s.inbound(f, subscribed)
+		o, ok := s.observation(f, subscribed)
 		if !ok {
 			continue
 		}
-		if _, ok := t.seen[f.ID]; ok {
+		seen := t.forDirection(o.Direction)
+		if _, ok := seen.seen[f.ID]; ok {
 			continue
 		}
-		if _, ok := t.closed[f.ID]; ok {
+		if _, ok := seen.closed[f.ID]; ok {
 			continue
 		}
 		if logCounted(o.Decision) {
@@ -413,12 +437,17 @@ func (s *Source) fold(t *sightings, flows []ct.Flow, subscribed time.Time, emit 
 			continue
 		}
 		o.Connections = 1
-		s.sighted(t, f.ID)
+		s.sighted(seen, f.ID)
 		emit(o)
 		counted++
 	}
 	t.dumping = false
 	t.closed = nil
+	if t.outbound != nil {
+		t.outbound.dumping = false
+		t.outbound.closed = nil
+		t.outbound.truncated = skipped > 0
+	}
 	if skipped > 0 {
 		t.truncated = true
 		s.Gaps.Record(collect.Gap{Kind: collect.GapDumpTruncated, Source: collect.GapConntrack, From: subscribed, To: time.Now(), Count: uint64(skipped), HasCount: true})
@@ -465,12 +494,24 @@ func translated(f *ct.Flow) bool {
 	return false
 }
 
-// inbound maps a flow to an observation without counters, or nothing
-// when it is not an inbound connection to this host (Conn.Inbound).
-func (s *Source) inbound(f *ct.Flow, now time.Time) (collect.Observation, bool) {
+// observation preserves the existing inbound classification. Outbound
+// observations use the original tuple and never claim an inbound rule.
+// Skip ambiguous NAT/related/forwarded entries rather than inventing
+// a source workload; this is not a socket-owner attribution mechanism.
+func (s *Source) observation(f *ct.Flow, now time.Time) (collect.Observation, bool) {
 	c := ConnFrom(f)
 	if !c.Inbound(s.isLocal) {
-		return collect.Observation{}, false
+		if !s.Outbound || c.Translated || c.Related || c.Loopback() ||
+			!c.Src.IsGlobalUnicast() || !c.Dst.IsGlobalUnicast() ||
+			!s.isLocal(c.Src) || s.isLocal(c.Dst) ||
+			c.Protocol == nolateralv1.Protocol_PROTOCOL_UNSPECIFIED {
+			return collect.Observation{}, false
+		}
+		return collect.Observation{
+			At: now, Src: c.Src, Dst: c.Dst, DstPort: c.Port(), Protocol: c.Protocol,
+			Direction: nolateralv1.Direction_DIRECTION_OUTBOUND,
+			Decision: nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED,
+		}, true
 	}
 	o := collect.Observation{At: now, Src: c.Src, Dst: c.Dst, DstPort: c.Port(), Protocol: c.Protocol, Decision: nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED}
 	if s.Classify != nil {

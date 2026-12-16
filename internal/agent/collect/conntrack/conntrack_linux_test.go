@@ -470,3 +470,54 @@ func TestConnFromNamesTranslationAndExpectation(t *testing.T) {
 		t.Fatalf("an entry with a master: %+v", c)
 	}
 }
+
+func TestOutboundObservationsPreserveInboundEvidence(t *testing.T) {
+	s := localSource()
+	s.Outbound = true
+	s.Classify = func(uint32) (nolateralv1.PolicyDecision, string) {
+		return nolateralv1.PolicyDecision_POLICY_DECISION_ALLOWED, "inbound-rule"
+	}
+	now := time.Now()
+	tr := newSightings(1)
+	f := withID(flow("10.0.0.10", "10.0.0.20", protoTCP, 443, 7, 11, 12), 1)
+	o, ok := s.observe(tr, ct.Event{Type: ct.EventNew, Flow: f}, now, now)
+	if !ok || o.Direction != nolateralv1.Direction_DIRECTION_OUTBOUND ||
+		o.Decision != nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED ||
+		o.RuleID != "" || o.DstPort != 443 || o.Connections != 1 || o.Bytes != 0 {
+		t.Fatalf("outbound new: %+v %v", o, ok)
+	}
+	in := withID(flow("10.0.0.20", "10.0.0.10", protoTCP, 22, 7, 0, 0), 2)
+	o, ok = s.observe(tr, ct.Event{Type: ct.EventNew, Flow: in}, now, now)
+	if !ok || o.RuleID != "inbound-rule" || len(tr.seen) != 1 || tr.full {
+		t.Fatalf("inbound state affected: %+v %v", o, ok)
+	}
+	o, ok = s.observe(tr, ct.Event{Type: ct.EventDestroy, Flow: f}, now, now)
+	if !ok || o.Direction != nolateralv1.Direction_DIRECTION_OUTBOUND ||
+		o.Connections != 0 || o.Bytes != 23 {
+		t.Fatalf("outbound close: %+v %v", o, ok)
+	}
+	// A connection closed during the dump is not counted again.
+	var e emitted
+	s.fold(tr, []ct.Flow{*f}, now, e.add)
+	if got := e.take(); len(got) != 0 {
+		t.Fatalf("dump recounted outbound close: %+v", got)
+	}
+	f6 := withID(flow("fd00::10", "fd00::20", protoUDP, 53, 0, 0, 0), 3)
+	o, ok = s.observe(tr, ct.Event{Type: ct.EventNew, Flow: f6}, now, now)
+	if !ok || o.Direction != nolateralv1.Direction_DIRECTION_OUTBOUND || o.Protocol != nolateralv1.Protocol_PROTOCOL_UDP || o.DstPort != 53 {
+		t.Fatalf("outbound IPv6 UDP: %+v %v", o, ok)
+	}
+	for _, f := range []*ct.Flow{
+		flow("10.0.0.20", "10.0.0.30", protoTCP, 443, 0, 0, 0),
+		flow("127.0.0.1", "127.0.0.1", protoTCP, 443, 0, 0, 0),
+		flow("10.0.0.10", "224.0.0.1", protoUDP, 53, 0, 0, 0),
+	} {
+		if _, ok := s.observation(f, now); ok { t.Fatalf("unwanted observation: %+v", f) }
+	}
+	nat := flow("10.0.0.10", "10.0.0.20", protoTCP, 443, 0, 0, 0)
+	nat.TupleReply.IP.SourceAddress = netip.MustParseAddr("10.0.0.20")
+	nat.TupleReply.IP.DestinationAddress = netip.MustParseAddr("10.0.0.99")
+	if _, ok := s.observation(nat, now); ok { t.Fatal("translated flow reported as outbound") }
+	s.Outbound = false
+	if _, ok := s.observation(f, now); ok { t.Fatal("default source emitted outbound") }
+}

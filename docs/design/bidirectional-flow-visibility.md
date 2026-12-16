@@ -2,7 +2,8 @@
 
 Status: end-to-end Windows TCP visibility preview implemented behind explicit
 controller and agent flags. CI and native runtime validation are required before
-lab rollout. Linux outbound collection is not yet implemented.
+lab rollout. Linux conntrack outbound collection is implemented behind an explicit agent flag;
+CI and runtime verification are pending.
 
 ## Scope and compatibility
 
@@ -81,6 +82,14 @@ exists. Distinguish missing coverage from observed zero.
   orients both into initiator-to-responder edges, and preserves both counters.
   Outbound-only edges support unmanaged destinations and have no policy actions.
   The headline counters are separate; they are not unique connection totals.
+- Linux conntrack uses `--flow-outbound` for original-direction TCP, UDP and
+  ICMP observations. Locally initiated entries must have one local endpoint;
+  ambiguous translated/related entries are skipped. The existing inbound
+  mark classifier and firewall are unchanged. Outbound sightings have a
+  separate bound; the dump processing cap and flow buffer remain shared.
+  The reporter negotiates on the actual telemetry stream, including when
+  management Sync is temporarily disconnected. This is connection tracking,
+  not proof of successful establishment or process ownership.
 - Native Windows ETW TCP Connect (IPv4/IPv6) emits outbound OBSERVED only when
   `--windows-flow-etw --windows-flow-outbound` are both enabled and support was
   negotiated. Accept remains inbound. UDP and byte correlation are pending.

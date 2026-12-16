@@ -43,6 +43,7 @@ func runDaemon(ctx context.Context, args []string) error {
 	windowKeys := fs.Int("flow-window-keys", collect.DefaultWindowKeys, "distinct flow keys one open aggregation window holds; observations for new keys past it are dropped until the window closes, and the loss is recorded as an evidence gap")
 	netlinkBuffer := fs.Int("flow-netlink-buffer", collect.DefaultNetlinkBuffer, "receive buffer, in bytes, of each flow source's netlink socket; a larger buffer rides out longer bursts before the kernel drops events, and every drop is recorded as an evidence gap. 0 keeps the kernel default")
 	dumpMax := fs.Int("flow-dump-max", collect.DefaultBufferRecords, "connection-table entries processed from the dump at each conntrack subscribe, and connections tracked to count each once; entries past it are skipped and recorded as an evidence gap. Bounds processing, not the dump's peak memory")
+	flowOutbound := fs.Bool("flow-outbound", false, "opt in to locally initiated conntrack visibility (requires controller support to report)")
 	table := fs.String("nft-table", nft.DefaultTable, "name of the owned nftables table")
 	nflogGroup := fs.Uint("nflog-group", uint(nft.DefaultNflogGroup), "netlink log group the terminal rule logs to")
 	if err := cli.Parse(fs, args, 0); err != nil {
@@ -67,7 +68,7 @@ func runDaemon(ctx context.Context, args []string) error {
 	slog.SetDefault(log)
 	return daemon(ctx, daemonOptions{
 		server: *server, stateDir: *stateDir, bufferRecords: *bufferRecords, windowKeys: *windowKeys,
-		netlinkBuffer: *netlinkBuffer, dumpMax: *dumpMax, table: *table, nflogGroup: uint16(*nflogGroup), log: log,
+		netlinkBuffer: *netlinkBuffer, dumpMax: *dumpMax, table: *table, nflogGroup: uint16(*nflogGroup), log: log, outbound: *flowOutbound,
 	})
 }
 
@@ -79,6 +80,7 @@ type daemonOptions struct {
 	table                                             string
 	nflogGroup                                        uint16
 	log                                               *slog.Logger
+	outbound bool
 	// runner executes nft; the nft binary when nil.
 	runner nft.Runner
 	// sources replaces the flow sources (the connection tracker and the
@@ -121,7 +123,7 @@ func daemon(ctx context.Context, o daemonOptions) error {
 	sources := o.sources
 	if sources == nil {
 		sources = collect.Sources{
-			&conntrack.Source{Log: log.With("loop", "collect"), Classify: enf.rec.Classify, Gaps: gaps, ReadBuffer: o.netlinkBuffer, DumpMax: o.dumpMax},
+			&conntrack.Source{Log: log.With("loop", "collect"), Classify: enf.rec.Classify, Gaps: gaps, ReadBuffer: o.netlinkBuffer, DumpMax: o.dumpMax, Outbound: o.outbound},
 			&nflog.Source{Group: o.nflogGroup, Decide: enf.rec.TerminalDecision, Log: log.With("loop", "collect"), Gaps: gaps, ReadBuffer: o.netlinkBuffer},
 		}
 	}

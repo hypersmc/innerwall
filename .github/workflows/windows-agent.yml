@@ -70,7 +70,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Flow aggregation and ingestion regression tests
-        run: go test -mod=mod ./internal/agent/collect ./internal/agent/sync ./internal/ingest ./internal/readmodel ./internal/flowstore ./internal/gateway ./internal/api
+        run: go test -mod=mod ./internal/agent/collect ./internal/agent/collect/conntrack ./internal/agent/sync ./cmd/nolateral-agent ./internal/ingest ./internal/readmodel ./internal/flowstore ./internal/gateway ./internal/api
       - name: Compile controller without embedded console
         run: go build -mod=mod -tags noconsole ./cmd/nolateral
       - name: Save resolved Go dependency checksums

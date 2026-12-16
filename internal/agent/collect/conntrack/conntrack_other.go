@@ -23,6 +23,7 @@ type Source struct {
 	Gaps           *collect.Gaps
 	ReadBuffer     int
 	DumpMax        int
+	Outbound       bool
 }
 
 var _ collect.Source = (*Source)(nil)
