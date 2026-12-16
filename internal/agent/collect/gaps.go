@@ -63,8 +63,6 @@ const (
 	GapNoSource  GapSource = ""
 	GapConntrack GapSource = "conntrack"
 	GapNflog     GapSource = "nflog"
-	// Windows audit uses the existing unspecified wire source for compatibility.
-	GapWindowsAudit GapSource = "windows_audit"
 	// ETW uses unspecified on the current controller wire contract.
 	GapWindowsETW GapSource = "windows_etw"
 )
@@ -182,7 +180,7 @@ func (g *Gaps) CutOpen(to time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for source, cur := range g.open {
-		if !(cutWhileOpen[cur.Kind] || ((source == GapWindowsAudit || source == GapWindowsETW) && cur.Kind == GapSourceRestart)) || !to.After(cur.From) {
+		if !(cutWhileOpen[cur.Kind] || (source == GapWindowsETW && cur.Kind == GapSourceRestart)) || !to.After(cur.From) {
 			continue
 		}
 		part := cur
@@ -333,7 +331,6 @@ var wireSources = map[GapSource]nolateralv1.EvidenceSource{
 	GapNoSource:  nolateralv1.EvidenceSource_EVIDENCE_SOURCE_UNSPECIFIED,
 	GapConntrack: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_CONNTRACK,
 	GapNflog:     nolateralv1.EvidenceSource_EVIDENCE_SOURCE_NFLOG,
-	GapWindowsAudit: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_UNSPECIFIED,
 	GapWindowsETW: nolateralv1.EvidenceSource_EVIDENCE_SOURCE_UNSPECIFIED,
 }
 
