@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/nolateral/nolateral/internal/compiler"
@@ -425,6 +426,13 @@ func (s *Server) Sync(stream nolateralv1.AgentService_SyncServer) error {
 		}
 	}()
 
+	// Advertise additive flow support only when ingestion is enabled.
+	// Failure to advertise must not interfere with management sync.
+	if s.ingest != nil && s.ingest.AllowOutbound {
+		if err := stream.SetHeader(metadata.Pairs(contract.OutboundObservationHeader, "1")); err != nil {
+			log.Warn("could not advertise outbound visibility", "error", err)
+		}
+	}
 	sess.enqueue(&nolateralv1.SyncResponse{Msg: &nolateralv1.SyncResponse_HelloAck{HelloAck: &nolateralv1.HelloAck{Config: s.syncConfig, ContractVersion: contract.Version}}})
 
 	// Facts that changed the workload's addresses are a render trigger:
