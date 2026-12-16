@@ -39,6 +39,7 @@ SELECT * FROM flow_windows
 WHERE workload_id = sqlc.arg(workload_id)
   AND window_start >= sqlc.arg(since)
   AND window_start < sqlc.arg(until)
+  AND direction = 1
   AND (sqlc.arg(decision)::integer = 0 OR decision = sqlc.arg(decision)::integer)
 ORDER BY window_start DESC, id DESC
 LIMIT sqlc.arg(row_limit);
@@ -58,6 +59,7 @@ FROM flow_windows
 WHERE workload_id = ANY(sqlc.arg(workload_ids)::uuid[])
   AND window_start >= sqlc.arg(since)
   AND window_start < sqlc.arg(until)
+  AND direction = 1
   AND (sqlc.arg(decision)::integer = 0 OR decision = sqlc.arg(decision)::integer)
 GROUP BY peer_kind, peer_key, dst_port, protocol, decision
 ORDER BY connection_count DESC, peer_kind, peer_key, dst_port, protocol, decision;
@@ -65,6 +67,7 @@ ORDER BY connection_count DESC, peer_kind, peer_key, dst_port, protocol, decisio
 -- name: ListFlowTotals :many
 SELECT * FROM flow_totals
 WHERE workload_id = sqlc.arg(workload_id)
+  AND direction = 1
   AND (sqlc.arg(decision)::integer = 0 OR decision = sqlc.arg(decision)::integer)
 ORDER BY last_seen DESC, peer_kind, peer_key, dst_port, protocol, decision;
 
