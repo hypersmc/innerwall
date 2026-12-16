@@ -98,9 +98,13 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 	fs := flag.NewFlagSet("nolateral-agent-windows daemon", flag.ContinueOnError)
 	server := fs.String("server", "", "control-plane address, host:port")
 	stateDir := fs.String("state-dir", stateDirDefault(), "pre-provisioned private credential directory")
-	flowAudit := fs.Bool("windows-flow-audit", false, "opt in to experimental inbound WFP audit event visibility; requires existing success auditing")
+	flowETW := fs.Bool("windows-flow-etw", false, "opt in to experimental native ETW inbound TCP visibility")
+	legacyAudit := fs.Bool("windows-flow-audit", false, "removed; use --windows-flow-etw instead")
 	if err := cli.Parse(fs, args, 0); err != nil {
 		return err
+	}
+	if *legacyAudit {
+		return errors.New("Windows audit collection is retired; use --windows-flow-etw instead")
 	}
 	if *server == "" {
 		return errors.New("--server is required")
@@ -113,23 +117,23 @@ func runDaemonWithLogger(ctx context.Context, args []string, log *slog.Logger, r
 		return err
 	}
 
-	log.Warn("experimental Windows discovery agent: no policy enforcement", "flow_audit", *flowAudit)
+	log.Warn("experimental Windows discovery agent: no policy enforcement", "flow_etw", *flowETW)
 	renewer := &credential.Renewer{Holder: holder, Server: *server, Log: log}
 	var collector *collect.Collector
 	var reporter *collect.Reporter
 	capabilities := []string{"windows-discovery-preview", "windows-listening-services"}
 	var dropped, overruns func() uint64
-	if *flowAudit {
+	if *flowETW {
 		gaps := &collect.Gaps{Log: log}
-		gaps.Open(collect.GapWindowsAudit, collect.GapSourceRestart, time.Now())
+		gaps.Open(collect.GapWindowsETW, collect.GapSourceRestart, time.Now())
 		buffer := collect.NewBuffer(collect.DefaultBufferRecords)
 		buffer.Gaps = gaps
-		collector = &collect.Collector{Source: &windowsAuditSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log}
+		collector = &collect.Collector{Source: &windowsETWSource{log: log, gaps: gaps}, Buffer: buffer, Gaps: gaps, Log: log}
 		reporter = &collect.Reporter{Buffer: buffer, Gaps: gaps, Log: log, Dial: func(ctx context.Context) (v1.AgentServiceClient, io.Closer, error) {
 			return agentsync.DialGRPC(ctx, *server, holder)
 		}}
 		dropped, overruns = buffer.Dropped, gaps.Overruns
-		capabilities = append(capabilities, "windows-wfp-audit-preview")
+		capabilities = append(capabilities, "windows-etw-tcp-preview")
 	}
 	d := agentsync.New(agentsync.Config{
 		Server: *server, Holder: holder, Desired: &discoveryOnly{},
