@@ -57,6 +57,10 @@ type Collector struct {
 	// WindowKeys bounds the distinct keys one open window holds;
 	// DefaultWindowKeys when zero.
 	WindowKeys int
+	// WaitForSourceOnShutdown joins the source before closing the final
+	// window. Native ETW needs this to release its system trace session.
+	// The zero value preserves existing source shutdown behavior.
+	WaitForSourceOnShutdown bool
 	// BackoffBase and BackoffCap bound the wait before a failed source is
 	// restarted: one second and one minute when zero.
 	BackoffBase time.Duration
@@ -135,13 +139,20 @@ func (c *Collector) Run(ctx context.Context) error {
 			"step", step.String(), "start", start, "end", end, "next_start", next)
 		return agg.Cut(end, next)
 	}
-	go restarter{log: c.log(), base: base, limit: limit, rng: rng, now: c.Now}.run(ctx, c.Source, agg.Add)
+	sourceDone := make(chan struct{})
+	go func() {
+		defer close(sourceDone)
+		restarter{log: c.log(), base: base, limit: limit, rng: rng, now: c.Now}.run(ctx, c.Source, agg.Add)
+	}()
 
 	timer := time.NewTimer(c.Window())
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			if c.WaitForSourceOnShutdown {
+				<-sourceDone
+			}
 			c.Buffer.Push(closeWindow())
 			return nil
 		case <-timer.C:
