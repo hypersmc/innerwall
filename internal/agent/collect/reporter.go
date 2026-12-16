@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nolateral/nolateral/internal/contract"
 	nolateralv1 "github.com/nolateral/nolateral/internal/gen/nolateral/v1"
 )
 
@@ -166,11 +168,18 @@ func (r *Reporter) report(ctx context.Context, w *Window, gaps []Gap) (uint64, e
 		return 0, err
 	}
 	defer func() { _ = closer.Close() }()
-	stream, err := client.ReportFlows(ctx)
+	stream, wireWindow, withheld, err := r.openReportStream(ctx, client, w)
 	if err != nil {
-		return 0, fmt.Errorf("collect: opening report stream: %w", err)
+		return 0, err
 	}
-	reqs := Batches(w, r.BatchMax())
+	reqs := Batches(wireWindow, r.BatchMax())
+	if withheld > 0 {
+		// The unsupported records are not sent to an older controller.
+		// On transport failure the original window is requeued by Run.
+		gaps = append(append([]Gap(nil), gaps...), Gap{Kind: GapWindowRejected, Source: GapNoSource,
+			From:w.Start, To:w.End, Count:uint64(withheld), HasCount:true})
+		r.log().Warn("outbound observations withheld: telemetry peer did not negotiate support", "records", withheld)
+	}
 	for _, g := range gaps {
 		reqs[0].Gaps = append(reqs[0].Gaps, g.Wire())
 	}
@@ -195,6 +204,62 @@ func (r *Reporter) report(ctx context.Context, w *Window, gaps []Gap) (uint64, e
 		return 0, fmt.Errorf("collect: closing report stream: %w", err)
 	}
 	return res.GetAcceptedRecords(), nil
+}
+
+// openReportStream requires a positive capability on the exact stream
+// carrying outbound observations. Older gateways wait for the first
+// request instead of sending a header; the bounded probe is canceled,
+// and only inbound evidence is delivered via a legacy stream.
+func (r *Reporter) openReportStream(ctx context.Context, client nolateralv1.AgentServiceClient, w *Window) (nolateralv1.AgentService_ReportFlowsClient, *Window, int, error) {
+	outbound := 0
+	for _, rec := range w.Records {
+		if rec.GetDirection() == nolateralv1.Direction_DIRECTION_OUTBOUND {
+			outbound++
+		}
+	}
+	if outbound == 0 {
+		stream, err := client.ReportFlows(ctx)
+		return stream, w, 0, err
+	}
+	probeCtx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, contract.OutboundObservationHeader, "1"))
+	stream, err := client.ReportFlows(probeCtx)
+	if err != nil {
+		cancel()
+		return nil, nil, 0, err
+	}
+	type answer struct { supported bool; err error }
+	result := make(chan answer, 1)
+	go func() {
+		md, err := stream.Header()
+		vals := md.Get(contract.OutboundObservationHeader)
+		result <- answer{err:err, supported:len(vals)==1 && vals[0]=="1"}
+	}()
+	timer := time.NewTimer(2*time.Second)
+	defer timer.Stop()
+	select {
+	case a := <-result:
+		if a.err != nil {
+			cancel()
+			return nil, nil, 0, a.err
+		}
+		if a.supported {
+			// Parent ctx is canceled by report on every return.
+			return stream, w, 0, nil
+		}
+	case <-ctx.Done():
+		cancel()
+		return nil, nil, 0, ctx.Err()
+	case <-timer.C:
+	}
+	cancel()
+	copyWindow := &Window{Start:w.Start, End:w.End, Records:make([]*nolateralv1.FlowRecord, 0, w.Len()-outbound)}
+	for _, rec := range w.Records {
+		if rec.GetDirection() != nolateralv1.Direction_DIRECTION_OUTBOUND {
+			copyWindow.Records = append(copyWindow.Records, rec)
+		}
+	}
+	legacy, err := client.ReportFlows(ctx)
+	return legacy, copyWindow, outbound, err
 }
 
 // Batches splits a window into requests of at most batchMax records, each
