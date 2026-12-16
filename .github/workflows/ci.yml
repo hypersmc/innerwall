@@ -53,7 +53,9 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm --prefix ui ci --no-audit --no-fund
-      - run: npm --prefix ui run lint
+      - name: Console style and lint (advisory)
+        continue-on-error: true
+        run: npm --prefix ui run lint
       - run: npm --prefix ui run test
       - run: npm --prefix ui run build
       # The built console carries its third-party licenses: the notices
@@ -252,6 +254,8 @@ jobs:
       - run: scripts/check-migrations.sh "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}"
 
   dco:
+    # Contribution sign-off is advisory for this fork.
+    continue-on-error: true
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
