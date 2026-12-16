@@ -1,7 +1,8 @@
 # Windows agent preview
 
-Experimental lab-only discovery agent. No firewall rules are installed, no
-network flows are collected, and no policy is acknowledged as enforced.
+Experimental lab-only discovery agent. No firewall rules are installed and no
+policy is acknowledged as enforced. Inbound flow visibility is an explicit opt-in
+preview using existing Windows Filtering Platform audit events.
 Do not deploy to production or count these hosts as protected.
 
 Build from the repository root with its required Go toolchain:
@@ -46,7 +47,7 @@ policy appears committed and no firewall rules change. Verify credential
 renewal and the controller's handling of refusals before expanding scope.
 
 Next: secure Windows
-credential storage; WFP user-mode policy backend and read-back; flow
+credential storage; WFP user-mode policy backend and read-back; higher fidelity event-based flow
 collection and evidence-gap reporting. Windows builds and integration
 must be tested before release.
 
@@ -120,4 +121,65 @@ not a traffic history or proof that a port is reachable.
 
 Existing enrolled hosts do not need a new token. Stop the old daemon,
 replace the binary, then start with the same server and state directory.
-No policy is installed and no actual flows are reported in this preview.
+No policy is installed. Flow reporting remains disabled unless explicitly enabled as below.
+
+## Experimental inbound flow visibility (Windows audit events)
+
+This is a read-only, opt-in WFP audit source, not a packet capture driver or a
+complete ETW flow implementation. The agent subscribes through the native
+Windows Event Log API to new Security event 5156 records from
+Microsoft-Windows-Security-Auditing. It does not change firewall rules, audit
+policy, log settings, privileges, or Windows services to obtain the events.
+
+Use an authorized, isolated lab Windows host with successful Filtering Platform
+Connection auditing already enabled by the administrator's approved audit
+policy. Microsoft documents high event volume for this audit subcategory;
+do not enable it across production machines merely for this experiment.
+Check the effective configuration from an elevated PowerShell:
+
+    auditpol /get /subcategory:"{0CCE9226-69AE-11D9-BED3-505054503030}"
+
+The result must include Success auditing. Read access to the Security channel
+and audit policy is also required. If it is unavailable, coordinate the lab's
+audit configuration with the responsible administrator. The agent never
+changes it.
+
+Stop the old daemon, replace the binary, and reuse the enrolled state:
+
+    .\nolateral-agent-windows.exe daemon --server controller.example:PORT --state-dir "$env:ProgramData\NoLateral\Agent" --windows-flow-audit
+
+Expect `Windows WFP audit flow source subscribed`. Generate authorized traffic
+from another lab host to an already available TCP service on the Windows
+machine. The existing OS firewall must allow it. For example, from a separate
+Windows lab host, Test-NetConnection to the Windows machine on an existing
+approved listening port. No new listener or firewall exception is required.
+After the controller's flow aggregation window (normally 60 seconds), check
+the `flow window reported` log (including accepted count), Inbound flows and
+Flow Map. Refresh the console if necessary.
+
+Supported scope: new inbound TCP/UDP unicast authorization observations with
+one identifiable local address; IPv4 and global-unicast IPv6. Same-host,
+loopback, multicast, other protocols and outbound events are excluded.
+Events are oriented using local addresses and classified OBSERVED, never as
+NoLateral policy verdicts. The count represents authorization observations,
+not verified unique completed connections; repeated authorization can
+overcount. UDP is connectionless. Bytes are unavailable (zero on the existing
+wire format), packet counts are unavailable, and times are collection times.
+No historic replay or preexisting-connection inventory is performed.
+The executable basename is taken from the event, not looked up by PID later.
+
+The source detects subscription errors and missing/disabled audit policy,
+retries, and reports known evidence gaps with the existing unspecified wire
+source, to remain compatible with the controller. Coverage cannot be proven
+complete: audit log retention, per-user audit policy, duplicate authorization,
+unobserved event loss, interface changes, and reporting delay are limitations.
+Do not use this preview as the basis for simulation promotion or enforcement.
+
+The existing bounded aggregator and reporter are reused, with a separate
+outbound authenticated flow RPC. No controller upgrade is intended.
+The management connectivity invariant in docs/design/management-connectivity-invariant.md
+remains mandatory; this source never modifies traffic.
+
+To disable flow collection, remove --windows-flow-audit on the next daemon
+start. The Windows service accepts the same optional daemon flag; test in
+foreground first. Enrollment and inventory still work without it.
