@@ -50,7 +50,18 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Flow aggregation and ingestion regression tests
-        run: go test ./internal/agent/collect ./internal/ingest ./internal/readmodel
+        run: go test -mod=mod ./internal/agent/collect ./internal/ingest ./internal/readmodel ./internal/flowstore
+      - name: Save resolved Go dependency checksums
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-visibility-go-sum
+          path: go.sum
+
+  console-visibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
