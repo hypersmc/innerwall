@@ -82,6 +82,11 @@ export function WorkloadDetail() {
 			getRollup({ group_by: "rule", direction: "inbound", workload: id, from: range.from, limit: 1 }),
 		[id, range.from],
 	);
+	const { resource: outboundTotals } = useResource(
+		() =>
+			getRollup({ group_by: "rule", direction: "outbound", workload: id, from: range.from, limit: 1 }),
+		[id, range.from],
+	);
 	const { resource: gaps } = useResource(
 		() => getGaps({ workload: id, from: range.from, limit: gapsShown + 1 }),
 		[id, range.from],
@@ -147,7 +152,15 @@ export function WorkloadDetail() {
 							: undefined
 					}
 				/>
-				<UnderlineTab to={`/workloads/${w.id}/outbound`} label="Outbound flows" />
+				<UnderlineTab
+					to={`/workloads/${w.id}/outbound`}
+					label="Outbound flows"
+					count={
+						outboundTotals.status === "ready"
+							? outboundTotals.data.totals.flow_count
+							: undefined
+					}
+				/>
 				<UnderlineTab
 					to={`/workloads/${w.id}/services`}
 					label="Listening services"
@@ -186,7 +199,19 @@ export function WorkloadDetail() {
 				/>
 			) : null}
 			{tab === "outbound" ? (
-				<FlowsTab key="outbound" direction="outbound" workload={w.id} range={range} onRange={onRange} total={undefined} policy={null} />
+				<FlowsTab
+					key="outbound"
+					direction="outbound"
+					workload={w.id}
+					range={range}
+					onRange={onRange}
+					total={
+						outboundTotals.status === "ready"
+							? outboundTotals.data.totals.flow_count
+							: undefined
+					}
+					policy={null}
+				/>
 			) : null}
 			{tab === "services" ? (
 				<ListeningTab w={w} range={range} onRange={onRange} policy={rendered} />

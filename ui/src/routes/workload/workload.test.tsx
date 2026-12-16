@@ -285,6 +285,9 @@ function surface(
 			path: "/api/v1/flows/rollup",
 			reply: (_b, q) => {
 				const v = q.get("verdict");
+				if (q.get("direction") === "outbound" && q.get("group_by") === "rule") {
+					return { status: 200, json: rollup([], 10) };
+				}
 				if (q.get("group_by") === "dst,service") {
 					return {
 						status: 200,
@@ -965,6 +968,16 @@ describe("workload detail", () => {
 		expect(screen.getByRole("complementary", {name: "Filter outbound flows"})).toBeInTheDocument();
 		const read = calls.find((c) => c.path.startsWith("/api/v1/flows?"));
 		expect(new URL(read?.path ?? "/", "http://x").searchParams.get("direction")).toBe("outbound");
+		await waitFor(() => {
+			expect(screen.getByRole("tab", { name: /Outbound flows/ })).toHaveTextContent("Outbound flows10");
+			expect(screen.getByRole("tab", { name: /Inbound flows/ })).toHaveTextContent("Inbound flows7");
+			expect(screen.getByTestId("flows-result")).toHaveTextContent(/^1 of 10 loaded/);
+		});
+		const rollups = calls.filter((c) => c.path.startsWith("/api/v1/flows/rollup?")).map((c) => new URL(c.path, "http://x").searchParams);
+		const inbound = rollups.find((q) => q.get("direction") === "inbound");
+		const outbound = rollups.find((q) => q.get("direction") === "outbound");
+		expect(outbound?.get("workload")).toBe(db.id);
+		expect(outbound?.get("from")).toBe(inbound?.get("from"));
 	});
 
 	it("pages flows by cursor within the same range", async () => {
