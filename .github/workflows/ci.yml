@@ -16,7 +16,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_call:
 
@@ -30,6 +30,16 @@ env:
   GOLANGCI_LINT_VERSION: "v2.9.0"
 
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go mod tidy
+      - run: git diff --exit-code -- go.mod go.sum
+
   console:
     runs-on: ubuntu-latest
     # The console is built on a pinned Node ahead of the Go build, which
@@ -218,11 +228,12 @@ jobs:
           setup_only: true
       - run: buf lint
       - run: buf build
-      # Breaking changes are compared against main. A breaking change passes
+      # Breaking changes are compared against the PR target or previous push. A breaking change passes
       # only when the PR title or body references an ADR (ADR-0007).
       - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: scripts/check-proto-breaking.sh origin/main
+        run: scripts/check-proto-breaking.sh "$PROTO_BASE"
         env:
+          PROTO_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
           PR_TEXT: |
             ${{ github.event.pull_request.title }}
             ${{ github.event.pull_request.body }}
