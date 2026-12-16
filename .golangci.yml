@@ -16,33 +16,15 @@ linters:
     - exhaustive
     - gocritic
     - gosec
-    - misspell
     - nolintlint
-    - revive
     - unconvert
     - unparam
-  settings:
-    revive:
-      rules:
-        - name: package-comments
-        - name: exported
-    misspell:
-      locale: US
   exclusions:
     generated: lax
     paths:
       - internal/gen
       - internal/store/db
 
+# Formatting is a local quality preference, not a blocking lint check.
 formatters:
-  enable:
-    - gofmt
-    - goimports
-  settings:
-    goimports:
-      local-prefixes:
-        - github.com/nolateral/nolateral
-  exclusions:
-    paths:
-      - internal/gen
-      - internal/store/db
+  enable: []

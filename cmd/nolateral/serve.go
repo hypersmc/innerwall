@@ -262,7 +262,7 @@ func serve(ctx context.Context, args []string, logOut io.Writer) error {
 	}
 	if oidcCfg.Enabled {
 		if path := os.Getenv("NOLATERAL_OIDC_CLIENT_SECRET_FILE"); path != "" {
-			secret, err := os.ReadFile(path)
+			secret, err := os.ReadFile(path) // #nosec G304 -- trusted administrator-configured secret file, not request input.
 			if err != nil {
 				log.Warn("OIDC secret file could not be read; local login remains available")
 			} else {

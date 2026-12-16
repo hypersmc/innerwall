@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -29,7 +30,7 @@ func (s *negotiationServer) ReportFlows(stream v1.AgentService_ReportFlowsServer
 	var records []*v1.FlowRecord
 	for {
 		req,err := stream.Recv()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			s.records <- records
 			return stream.SendAndClose(&v1.ReportFlowsResponse{AcceptedRecords:uint64(len(records))})
 		}

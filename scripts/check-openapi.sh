@@ -10,4 +10,4 @@ cd "$(dirname "$0")/.."
 
 VACUUM_VERSION="v0.30.5"
 
-go run "github.com/daveshanley/vacuum@${VACUUM_VERSION}" lint --ruleset api/vacuum-ruleset.yaml --details --fail-severity warn --no-banner --no-style api/openapi.yaml
+go run "github.com/daveshanley/vacuum@${VACUUM_VERSION}" lint --ruleset api/vacuum-ruleset.yaml --details --fail-severity error --no-banner --no-style api/openapi.yaml

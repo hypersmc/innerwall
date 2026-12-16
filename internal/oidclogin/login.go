@@ -67,7 +67,7 @@ func (c Config) Validate() error {
 	if strings.EqualFold(issuer.Hostname(), "login.microsoftonline.com") {
 		parts := strings.Split(strings.Trim(issuer.Path, "/"), "/")
 		if len(parts) != 2 || parts[1] != "v2.0" || !tenantGUID(parts[0]) {
-			return errors.New("Microsoft Entra requires a tenant GUID and v2.0 issuer")
+			return errors.New("the Microsoft Entra issuer requires a tenant GUID and v2.0")
 		}
 	}
 	return nil

@@ -469,6 +469,8 @@ func convert(fr *nolateralv1.FlowRecord, start, end time.Time) (flowstore.Record
 		if fr.GetDecision() != nolateralv1.PolicyDecision_POLICY_DECISION_OBSERVED || fr.GetMatchedRuleId() != "" {
 			return rec, errors.New("outbound observation must be observed with no matched rule")
 		}
+	case nolateralv1.Direction_DIRECTION_UNSPECIFIED:
+		return rec, fmt.Errorf("direction %s is not accepted", fr.GetDirection())
 	default:
 		return rec, fmt.Errorf("direction %s is not accepted", fr.GetDirection())
 	}
