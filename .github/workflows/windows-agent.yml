@@ -12,6 +12,10 @@ on:
       - 'internal/flowstore/**'
       - 'internal/readmodel/**'
       - 'internal/api/**'
+      - 'internal/gateway/**'
+      - 'internal/contract/**'
+      - 'cmd/nolateral/**'
+      - 'api/**'
       - 'internal/store/**'
       - 'ui/**'
       - 'go.mod'
@@ -44,13 +48,31 @@ jobs:
 
   flow-visibility:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nolateral_test
+          POSTGRES_PASSWORD: nolateral_test
+          POSTGRES_DB: nolateral_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd 'pg_isready -U nolateral_test -d nolateral_test'
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NOLATERAL_TEST_DATABASE_URL: postgres://nolateral_test:nolateral_test@localhost:5432/nolateral_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Flow aggregation and ingestion regression tests
-        run: go test -mod=mod ./internal/agent/collect ./internal/ingest ./internal/readmodel ./internal/flowstore
+        run: go test -mod=mod ./internal/agent/collect ./internal/agent/sync ./internal/ingest ./internal/readmodel ./internal/flowstore ./internal/gateway ./internal/api
+      - name: Compile controller without embedded console
+        run: go build -mod=mod -tags noconsole ./cmd/nolateral
       - name: Save resolved Go dependency checksums
         if: always()
         uses: actions/upload-artifact@v4
@@ -71,6 +93,6 @@ jobs:
       - name: Typecheck and build console
         working-directory: ui
         run: npm run build
-      - name: Workload visibility tests
+      - name: Workload and Flow Map visibility tests
         working-directory: ui
-        run: npm test -- src/routes/workload/workload.test.tsx
+        run: npm test -- src/routes/workload/workload.test.tsx src/routes/map/model.test.ts src/routes/map/map.test.tsx
