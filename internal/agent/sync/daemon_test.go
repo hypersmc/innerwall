@@ -675,7 +675,7 @@ func TestInitialInventoryOnEveryEnabledStream(t *testing.T) {
 		if inv == nil || inv.GetFacts().GetHostname() != "windows-lab" || len(inv.GetListeningServices()) != 1 || inv.GetListeningServices()[0].GetPort() != 135 {
 			t.Fatalf("initial inventory = %v", inv)
 		}
-		if calls.Load() != int32(i) {
+		if int(calls.Load()) != i {
 			t.Fatalf("inventory collected %d times, want %d", calls.Load(), i)
 		}
 		c.close()
