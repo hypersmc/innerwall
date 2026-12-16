@@ -1106,7 +1106,7 @@ export interface components {
             effective_to: string | null;
             from: components["schemas"]["Timestamp"];
             /** @description The dimensions of the grouping, in order. */
-            group_by: ("rule" | "peer" | "src" | "dst" | "service")[];
+            group_by: ("rule" | "peer" | "src" | "dst" | "service" | "reporter")[];
             /** @description How many groups exist in the range, whether or not they were returned. */
             group_count: number;
             groups: (components["schemas"]["Counters"] & {
@@ -1114,6 +1114,7 @@ export interface components {
                 /** @description One property per dimension of the grouping. */
                 keys: {
                     dst?: components["schemas"]["WorkloadRef"];
+                    reporter?: components["schemas"]["WorkloadRef"];
                     peer?: components["schemas"]["PeerRef"];
                     rule?: components["schemas"]["RuleRef"];
                     service?: components["schemas"]["ServiceKey"];
@@ -1842,7 +1843,7 @@ export interface operations {
                 /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
                 from?: components["parameters"]["from"];
                 /** @description The grouping. The set is closed; nothing else is accepted. */
-                group_by: "rule" | "rule,peer" | "src,dst" | "dst,service" | "peer,service";
+                group_by: "rule" | "rule,peer" | "src,dst" | "dst,service" | "peer,service" | "reporter,peer";
                 /** @description A `key=value` requirement; repeat to AND keys, repeat a key to OR its values. Restricts to the workloads the selector currently matches. A key or value outside the label grammar (see LabelMap) can match no label and is refused as an invalid parameter. */
                 label?: components["parameters"]["label"];
                 /** @description Maximum groups returned; the store's default and maximum apply. */
