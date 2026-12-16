@@ -155,7 +155,7 @@ function surface(
 				if (q.get("group_by") === "reporter,peer") {
 					return { status: 200, json: { ...emptyRollup(q), group_by: ["reporter", "peer"] } };
 				}
-				if (opts.rollupReply) return opts.rollupReply(b, q);
+				if (opts.rollupReply) return typeof opts.rollupReply === "function" ? opts.rollupReply(b, q) : opts.rollupReply;
 				{
 					const v = q.get("verdict") as Verdict | null;
 					if (q.get("group_by") !== "src,dst" || !v) {
