@@ -25,6 +25,40 @@ type AddressGroupCidr struct {
 	Cidr           string
 }
 
+type ExternalOperator struct {
+	ID          uuid.UUID
+	RegionID    string
+	Issuer      string
+	Subject     string
+	DisplayName string
+	Role        string
+	Disabled    bool
+	CreatedAt   time.Time
+	LastLoginAt time.Time
+}
+
+type ExternalOperatorAudit struct {
+	ID           int64
+	RegionID     string
+	OccurredAt   time.Time
+	ActorIssuer  string
+	ActorSubject string
+	ActorRole    string
+	Action       string
+	TargetID     uuid.UUID
+}
+
+type ExternalOperatorSession struct {
+	ID         uuid.UUID
+	RegionID   string
+	OperatorID uuid.UUID
+	IDHash     []byte
+	ClientID   string
+	Role       string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+}
+
 type FlowGap struct {
 	ID         int64
 	RegionID   string
