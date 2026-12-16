@@ -180,7 +180,7 @@ func (g *Gaps) CutOpen(to time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for source, cur := range g.open {
-		if !(cutWhileOpen[cur.Kind] || (source == GapWindowsETW && cur.Kind == GapSourceRestart)) || !to.After(cur.From) {
+		if (!cutWhileOpen[cur.Kind] && (source != GapWindowsETW || cur.Kind != GapSourceRestart)) || !to.After(cur.From) {
 			continue
 		}
 		part := cur

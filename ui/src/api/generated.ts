@@ -44,6 +44,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/external-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List external identity administration events.
+         * @description Administrator only. Pages contain up to 100 items.
+         */
+        get: operations["listExternalAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/external-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List active external sessions for the configured provider.
+         * @description Administrator only. Pages contain up to 100 items.
+         */
+        get: operations["listExternalSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/external-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an external session.
+         * @description Administrator only. Disabling an account also revokes its sessions.
+         */
+        delete: operations["revokeExternalSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/external-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List known external operators.
+         * @description Administrator only. Pages contain up to 100 items.
+         */
+        get: operations["listExternalUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/external-users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enable or disable an external operator.
+         * @description Administrator only. Disabling an account also revokes its sessions.
+         */
+        put: operations["setExternalUserStatus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flows": {
         parameters: {
             query?: never;
@@ -168,6 +268,94 @@ export interface paths {
          *     asked.
          */
         post: operations["createModeChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete a browser-bound OIDC authorization flow. */
+        get: operations["completeOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read host-provisioned OIDC discovery settings. */
+        get: operations["getOIDCConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/discovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check discovery metadata at the host-configured issuer.
+         * @description Does not authenticate an external user, issue a session or verify application credentials.
+         */
+        post: operations["testOIDCDiscovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Begin a browser-bound OIDC authorization flow. */
+        get: operations["startOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check whether lab OIDC sign-in is configured. */
+        get: operations["getOIDCLoginStatus"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -832,6 +1020,46 @@ export interface components {
             /** @description More gaps intersect the range than were returned. */
             truncated: boolean;
         };
+        ExternalAuditEvent: {
+            action: string;
+            actor_issuer: string;
+            /** @enum {string} */
+            actor_role: "administrator" | "policy_operator" | "viewer";
+            actor_subject: string;
+            id: number;
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: uuid */
+            target_id: string;
+        };
+        ExternalSession: {
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            role: "administrator" | "policy_operator" | "viewer";
+            /** Format: uuid */
+            user_id: string;
+        };
+        ExternalUser: {
+            active_sessions: number;
+            /** Format: date-time */
+            created_at: string;
+            disabled: boolean;
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+            issuer: string;
+            /** Format: date-time */
+            last_login_at: string;
+            /** @enum {string} */
+            role: "administrator" | "policy_operator" | "viewer";
+            subject: string;
+        };
         /** @description One admission failure of a refused write. */
         Finding: {
             message: string;
@@ -886,7 +1114,16 @@ export interface components {
             display_name: string | null;
             /** @description The host:port agents reach the agent gateway at, as the operator configured it for the enroll command; null when none is configured. It is never derived from the bind address or the host's interfaces. */
             gateway_address: string | null;
+            /** @description Verified external identity issuer; absent for legacy credentials. */
+            issuer?: string;
+            /**
+             * @description Effective operator role, including legacy local and automation administrators.
+             * @enum {string}
+             */
+            role?: "administrator" | "policy_operator" | "viewer";
             site: string;
+            /** @description Verified external identity subject; absent for legacy credentials. */
+            subject?: string;
             /** @description The version of the control plane answering, the same string its version subcommand and startup log line report (e.g. `v0.1.0+6007581f652b`, or `dev+f347cd966f58` for an untagged build). It is returned only to an authenticated caller. */
             version: string;
         };
@@ -979,7 +1216,7 @@ export interface components {
              * @description The stable identifier of the condition.
              * @enum {string}
              */
-            type: "urn:nolateral:problem:unauthenticated" | "urn:nolateral:problem:invalid-credentials" | "urn:nolateral:problem:no-password" | "urn:nolateral:problem:cross-origin" | "urn:nolateral:problem:too-many-attempts" | "urn:nolateral:problem:invalid-request" | "urn:nolateral:problem:invalid-parameter" | "urn:nolateral:problem:validation" | "urn:nolateral:problem:precondition-required" | "urn:nolateral:problem:precondition-failed" | "urn:nolateral:problem:match-count-mismatch" | "urn:nolateral:problem:duplicate-name" | "urn:nolateral:problem:in-use" | "urn:nolateral:problem:already-revoked" | "urn:nolateral:problem:agent-offline" | "urn:nolateral:problem:workload-retired" | "urn:nolateral:problem:not-found" | "urn:nolateral:problem:method-not-allowed" | "urn:nolateral:problem:internal";
+            type: "urn:nolateral:problem:unauthenticated" | "urn:nolateral:problem:forbidden" | "urn:nolateral:problem:invalid-credentials" | "urn:nolateral:problem:no-password" | "urn:nolateral:problem:cross-origin" | "urn:nolateral:problem:too-many-attempts" | "urn:nolateral:problem:invalid-request" | "urn:nolateral:problem:invalid-parameter" | "urn:nolateral:problem:validation" | "urn:nolateral:problem:precondition-required" | "urn:nolateral:problem:precondition-failed" | "urn:nolateral:problem:match-count-mismatch" | "urn:nolateral:problem:duplicate-name" | "urn:nolateral:problem:in-use" | "urn:nolateral:problem:already-revoked" | "urn:nolateral:problem:agent-offline" | "urn:nolateral:problem:workload-retired" | "urn:nolateral:problem:not-found" | "urn:nolateral:problem:method-not-allowed" | "urn:nolateral:problem:internal";
         };
         /** @description How many live connections enforcement would revoke on a simulated direction, as its agent counted them by running the reconciliation pass with writes off against the installed rules, judged as if enforced. The agent counts after each activation of the direction and at the inventory interval; nothing asks it to. It estimates sessions already open that promotion would interrupt, with no grace period. It is not a guarantee: connections the pass skips (loopback, connections the target opened, connections the kernel rewrites or another connection expected, the management and system mark) are not in it, and neither is a session opened after `counted_at`. It is not the count of new connections enforcement would refuse, which the simulation's would-block evidence describes. */
         PromotionEstimate: {
@@ -1114,8 +1351,8 @@ export interface components {
                 /** @description One property per dimension of the grouping. */
                 keys: {
                     dst?: components["schemas"]["WorkloadRef"];
-                    reporter?: components["schemas"]["WorkloadRef"];
                     peer?: components["schemas"]["PeerRef"];
+                    reporter?: components["schemas"]["WorkloadRef"];
                     rule?: components["schemas"]["RuleRef"];
                     service?: components["schemas"]["ServiceKey"];
                     src?: components["schemas"]["PeerRef"];
@@ -1431,7 +1668,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description A browser marked the request as coming from another origin (`cross-origin`). Every request that is not a read passes the same origin guard, so every unsafe operation can return this. */
+        /** @description A browser marked the request as coming from another origin (`cross-origin`), or the operator lacks the required role (`forbidden`). */
         CrossOrigin: {
             headers: {
                 [name: string]: unknown;
@@ -1442,6 +1679,15 @@ export interface components {
         };
         /** @description Another object of the kind already has that name, or a rule with that id already exists (`duplicate-name`). */
         DuplicateName: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The authenticated operator lacks the required role (`forbidden`). */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1549,7 +1795,7 @@ export interface components {
     parameters: {
         /** @description The `next_cursor` of the previous page. */
         cursor: string;
-        /** @description Restrict to records in this direction (only inbound is produced in this version). */
+        /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
         direction: "inbound" | "outbound";
         /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
         from: string;
@@ -1631,6 +1877,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createAddressGroup: {
@@ -1682,6 +1929,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -1749,12 +1997,150 @@ export interface operations {
             428: components["responses"]["PreconditionRequired"];
         };
     };
+    listExternalAudit: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_more: boolean;
+                        items: components["schemas"]["ExternalAuditEvent"][];
+                    };
+                };
+            };
+            400: components["responses"]["InvalidParameter"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listExternalSessions: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_more: boolean;
+                        items: components["schemas"]["ExternalSession"][];
+                    };
+                };
+            };
+            400: components["responses"]["InvalidParameter"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeExternalSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Action completed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listExternalUsers: {
+        parameters: {
+            query?: {
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_more: boolean;
+                        items: components["schemas"]["ExternalUser"][];
+                    };
+                };
+            };
+            400: components["responses"]["InvalidParameter"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setExternalUserStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    disabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Action completed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getFlows: {
         parameters: {
             query: {
                 /** @description The `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["cursor"];
-                /** @description Restrict to records in this direction (only inbound is produced in this version). */
+                /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
                 direction?: components["parameters"]["direction"];
                 /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
                 from?: components["parameters"]["from"];
@@ -1788,6 +2174,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidParameter"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -1822,13 +2209,14 @@ export interface operations {
             };
             400: components["responses"]["InvalidParameter"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
     getFlowsRollup: {
         parameters: {
             query: {
-                /** @description Restrict to records in this direction (only inbound is produced in this version). */
+                /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
                 direction?: components["parameters"]["direction"];
                 /**
                  * @description Which end of a stored record `workload` and `label` select. `dst`
@@ -1876,6 +2264,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidParameter"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -1898,6 +2287,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createModeChange: {
@@ -1946,6 +2336,131 @@ export interface operations {
             };
         };
     };
+    completeOIDCLogin: {
+        parameters: {
+            query?: {
+                code?: string;
+                error?: string;
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the console on success, or to local login on failure. */
+            303: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getOIDCConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host-provisioned configuration and lab login status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        client_id: string;
+                        configuration_error: string;
+                        configured: boolean;
+                        issuer: string;
+                        login_enabled: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    testOIDCDiscovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discovery result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error?: string;
+                        metadata?: {
+                            authorization_endpoint: string;
+                            issuer: string;
+                            jwks_uri: string;
+                            pkce_s256_advertised: boolean;
+                            token_endpoint: string;
+                        };
+                        ok: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+        };
+    };
+    startOIDCLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the configured provider, or to local login on failure. */
+            303: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getOIDCLoginStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Login availability only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+        };
+    };
     listOperatorTokens: {
         parameters: {
             query?: never;
@@ -1967,6 +2482,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     mintOperatorToken: {
@@ -2082,6 +2598,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     mintProvisioningToken: {
@@ -2168,6 +2685,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createRuleset: {
@@ -2219,6 +2737,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2340,6 +2859,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2463,6 +2983,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createService: {
@@ -2514,6 +3035,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2710,6 +3232,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidParameter"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getWorkload: {
@@ -2734,6 +3257,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2760,6 +3284,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2825,6 +3350,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -2933,6 +3459,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }
