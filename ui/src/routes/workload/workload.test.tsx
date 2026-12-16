@@ -860,6 +860,7 @@ describe("workload detail", () => {
 				.filter((c) => c.path.startsWith("/api/v1/flows?"))
 				.map((c) => new URL(c.path, "http://x").searchParams);
 		expect(flowReads()[0]?.get("workload")).toBe(db.id);
+		expect(flowReads()[0]?.get("direction")).toBe("inbound");
 		expect(flowReads()[0]?.get("from")).not.toBeNull();
 		expect(flowReads()[0]?.get("verdict")).toBeNull();
 
@@ -940,6 +941,30 @@ describe("workload detail", () => {
 			expect(froms("/api/v1/flows/gaps").at(-1)).toBe(from);
 			expect(froms("/api/v1/flows/rollup").at(-1)).toBe(from);
 		});
+	});
+
+	it("shows outbound destinations and requests only outbound records", async () => {
+		const { calls } = surface({
+			flows: (q) => ({
+				flows: q.get("direction") === "outbound" ? [{
+					...stranger,
+					direction: "outbound",
+					verdict: "observed",
+					rule: null,
+					src_address: "10.0.0.50",
+					dst_address: "198.51.100.7",
+				}] : [],
+				next_cursor: null,
+			}),
+		});
+		renderApp(`/workloads/${db.id}/outbound`);
+		const table = await screen.findByRole("table");
+		await within(table).findByText("198.51.100.7");
+		expect(within(table).getByRole("columnheader", { name: "Destination" })).toBeInTheDocument();
+		expect(within(table).queryByText("10.0.0.50")).not.toBeInTheDocument();
+		expect(screen.getByRole("complementary", {name: "Filter outbound flows"})).toBeInTheDocument();
+		const read = calls.find((c) => c.path.startsWith("/api/v1/flows?"));
+		expect(new URL(read?.path ?? "/", "http://x").searchParams.get("direction")).toBe("outbound");
 	});
 
 	it("pages flows by cursor within the same range", async () => {
