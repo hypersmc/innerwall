@@ -460,6 +460,7 @@ function FlowEdgeView({ data }: EdgeProps<FlowEdge>) {
 						type="button"
 						aria-pressed={selected}
 						aria-label={`${data.from} to ${data.to}: ${v.label} ${shown} connections`}
+						title={e.outboundPairs?.length ? (e.pairs.length ? "Destination-side count; source-side observations are shown separately in details." : "Source-side observations only; no destination policy verdict.") : undefined}
 						data-edge={e.id}
 						onClick={select}
 						className={cn(
@@ -540,8 +541,8 @@ function Legend() {
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="top" className="max-w-[320px]">
-						unmanaged peer (address group / unknown) — appears only as a source;
-						no agent observes traffic into it
+						unmanaged peer (address group / unknown) — may be a source or destination;
+						no agent reports its own observations
 					</TooltipContent>
 				</Tooltip>
 			</div>
