@@ -197,6 +197,9 @@ export function WorkloadDetail() {
 				<ProtectionTab
 					w={w}
 					policy={policy}
+					inboundFlows={flowTotals.status === "ready" ? flowTotals.data.totals.flow_count : null}
+					outboundFlows={outboundTotals.status === "ready" ? outboundTotals.data.totals.flow_count : null}
+					rangeLabel={range.text}
 					onRefresh={() => {
 						reload();
 						reloadPolicy();

@@ -333,6 +333,25 @@ function surface(
 }
 
 describe("workload detail", () => {
+	it("shows directional protection summaries using the existing flow counts, not estimated reachability", async () => {
+		const { calls } = surface();
+		renderApp(`/workloads/${db.id}/protection`);
+		const attack = await screen.findByRole("region", { name: "Attack Surface" });
+		const blast = screen.getByRole("region", { name: "Outbound protection support" });
+		await waitFor(() => {
+			expect(attack).toHaveTextContent("Recorded inbound flows7");
+			expect(blast).toHaveTextContent("Recorded outbound flows10");
+		});
+		expect(attack).toHaveTextContent("Listening services3");
+		expect(attack).toHaveTextContent("last 14 days");
+		expect(blast).toHaveTextContent("Observation only");
+		expect(blast).toHaveTextContent("Reachability analysis is not available");
+		expect(within(attack).getByRole("link", { name: "Explore inbound flows" })).toHaveAttribute("href", `/workloads/${db.id}/flows`);
+		expect(within(blast).getByRole("link", { name: "Explore outbound flows" })).toHaveAttribute("href", `/workloads/${db.id}/outbound`);
+		expect(screen.getByRole("region", { name: "Agent status" })).toHaveTextContent("nftables");
+		expect(calls.every(c => c.method === "GET")).toBe(true);
+	});
+
 	it("separates desired, held, and effective revisions in Protection", async () => {
 		const { calls } = surface();
 		renderApp(`/workloads/${db.id}/protection`);
@@ -395,7 +414,7 @@ describe("workload detail", () => {
 					json: {
 						diff: { state_version: q.has("state_version") ? "second" : "first", stale: q.has("state_version"), workloads: [] },
 						overlaps: [],
-						future: [],
+						future: q.has("state_version") ? [{ workload: { id: db.id, hostname: db.hostname }, mode: "simulation", rules: policy.rules }] : [],
 					},
 				}),
 			}],
@@ -409,6 +428,8 @@ describe("workload detail", () => {
 		await userEvent.click(within(section).getByRole("button", { name: "Refresh draft preview" }));
 		expect(await within(section).findByText("Snapshot second")).toBeInTheDocument();
 		expect(within(section).getByText(/Previous draft preview was stale/)).toBeInTheDocument();
+		expect(within(section).getByText("2 hypothetical inbound rules · simulation")).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Attack Surface" })).toHaveTextContent("Draft snapshot2");
 		expect(calls.some(c => c.path.includes("state_version=first"))).toBe(true);
 		expect(calls.every(c => c.method === "GET")).toBe(true);
 	});
