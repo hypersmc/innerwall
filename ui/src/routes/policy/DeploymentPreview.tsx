@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { components } from "@/api/generated";
+import type { Ruleset } from "@/api/schema";
 import { type PolicyTemplate, previewTemplates, type TemplatePreview } from "@/api/templates";
 import { Button } from "@/components/ui/button";
 import { asProblem, useWrite } from "@/lib/resource";
+import { shortRuleId } from "./model";
 
 type Rule = components["schemas"]["RenderedRuleDelta"];
 
@@ -15,7 +17,7 @@ function RuleDetails({ rule }: { rule: Rule }) {
 	</span>;
 }
 
-export function DeploymentPreview({ templates }: { templates: PolicyTemplate[] }) {
+export function DeploymentPreview({ templates, rulesets, onRefresh }: { templates: PolicyTemplate[]; rulesets: Ruleset[]; onRefresh: () => void }) {
 	const [result, setResult] = useState<TemplatePreview | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -25,6 +27,9 @@ export function DeploymentPreview({ templates }: { templates: PolicyTemplate[] }
 		setError("");
 		try {
 			setResult(await read(() => previewTemplates(result?.diff.state_version)));
+			// The preview is read from the latest server snapshot. Refresh the
+			// authoring list too, without remounting and losing the preview.
+			onRefresh();
 		} catch (err) {
 			setError(asProblem(err).message);
 		} finally {
@@ -32,6 +37,18 @@ export function DeploymentPreview({ templates }: { templates: PolicyTemplate[] }
 		}
 	};
 	const templateName = (id: string) => templates.find(t => t.id === id)?.name ?? id;
+	const rulesetName = (id: string) => rulesets.find(r => r.id === id)?.name ?? id;
+	const ruleLabels = new Map<string, string>();
+	for (const rs of rulesets) {
+		for (const rule of rs.rules) {
+			if (rule.id) ruleLabels.set(rule.id, `${rule.description?.trim() || shortRuleId(rule.id)} (${rs.name})`);
+		}
+	}
+	const ruleName = (id: string) => {
+		const [authored, protocol] = id.split("/");
+		const label = authored ? ruleLabels.get(authored) : undefined;
+		return label ? `${label}${protocol ? ` · ${protocol.toUpperCase()}` : ""}` : id;
+	};
 	const hostName = (id: string) => result?.future.find(w => w.workload.id === id)?.workload.hostname || result?.diff.workloads.find(w => w.workload.id === id)?.workload.hostname || id;
 	return <section aria-label="Deployment Preview" className="flex flex-col gap-3 rounded-panel border border-overlay bg-card p-4">
 		<div className="flex flex-wrap items-center justify-between gap-3">
@@ -66,7 +83,7 @@ export function DeploymentPreview({ templates }: { templates: PolicyTemplate[] }
 			<h3 className="type-dense-strong">Rule overlaps</h3>
 			<p className="type-caption text-tertiary">Intersecting inbound allow rules involving added or changed rules. These may be redundant; they are not allow/deny conflicts.</p>
 			{result.overlaps.length === 0 ? <p className="text-secondary">No matching overlaps found.</p> : <ul className="flex flex-col gap-2 type-dense">
-				{result.overlaps.map(o => <li key={`${o.workload_id}/${o.rule_id}/${o.other_rule_id}`} className="break-all rounded-control border border-overlay p-2"><strong>{hostName(o.workload_id)}</strong>: {o.rule_id} overlaps {o.other_rule_id}</li>)}
+				{result.overlaps.map(o => <li key={`${o.workload_id}/${o.rule_id}/${o.other_rule_id}`} className="break-all rounded-control border border-overlay p-2"><strong>{hostName(o.workload_id)}</strong>: <span title={o.rule_id}>{ruleName(o.rule_id)}</span> overlaps <span title={o.other_rule_id}>{ruleName(o.other_rule_id)}</span></li>)}
 			</ul>}
 			{result.warnings.length > 0 ? <><h3 className="type-dense-strong">Warnings</h3><ul className="list-disc pl-5 text-status-warn-fg">{[...new Set(result.warnings)].map(w => <li key={w}>{w}</li>)}</ul></> : null}
 			<h3 className="type-dense-strong">Future Policy</h3>
@@ -77,7 +94,7 @@ export function DeploymentPreview({ templates }: { templates: PolicyTemplate[] }
 				<ul className="mt-2 flex flex-col gap-2 type-dense">
 					{w.rules.map(r => <li key={r.id}>
 						<RuleDetails rule={r} />
-						<p className="break-all type-caption text-secondary">{w.sources.filter(s => s.rule_id === r.id).map(s => `${templateName(s.template_id)} (ruleset ${s.ruleset_id})`).join(", ") || "Live ruleset scope"}</p>
+						<p className="break-all type-caption text-secondary">{w.sources.filter(s => s.rule_id === r.id).map(s => `${templateName(s.template_id)} (ruleset ${rulesetName(s.ruleset_id)})`).join(", ") || "Live ruleset scope"}</p>
 					</li>)}
 				</ul>
 			</details>)}

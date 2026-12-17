@@ -50,9 +50,47 @@ it("shows read-only impact and checks a previous snapshot revision for viewers",
 	expect(await screen.findByRole("heading", { name: "Impact Preview" })).toBeInTheDocument();
 	expect(screen.getByText("Added:")).toBeInTheDocument();
 	expect(screen.getByRole("heading", { name: "Future Policy" })).toBeInTheDocument();
-	expect(screen.getByText(/overlaps other\/tcp/)).toBeInTheDocument();
+	expect(screen.getByTitle("other/tcp")).toHaveTextContent("other/tcp");
 	await userEvent.click(screen.getByRole("button", { name: "Check revision and refresh" }));
 	expect(await screen.findByText(/Previous preview is stale/)).toBeInTheDocument();
 	expect(calls.some(c => c.path === path + "/preview?state_version=r1")).toBe(true);
+	expect(calls.every(c => c.method === "GET")).toBe(true);
+});
+
+it("refreshes template cards and uses authored rule descriptions for overlaps", async () => {
+	let changed = false;
+	const template = { id: "t1", name: "Baseline", description: "", version: "1", ruleset_ids: ["rs1", "rs2"], workload_ids: ["host"] };
+	const workload = { id: "host", hostname: "web-1", labels: {} };
+	const rule = { id: "r1/tcp", protocol: "tcp", ports: [{ start: 443, end: 443 }], peer_cidrs: ["192.0.2.0/24"], sets: [] };
+	const other = { ...rule, id: "r2/tcp", peer_cidrs: ["192.0.2.128/25"] };
+	const { calls } = mockSurface([
+		{ method: "GET", path, reply: () => ({ status: 200, json: [changed ? { ...template, version: "2", ruleset_ids: ["rs1"] } : template] }) },
+		{ method: "GET", path: "/api/v1/rulesets", reply: { status: 200, json: {
+			rulesets: [
+				{ id: "rs1", name: "HTTPS", rules: [{ id: "r1", description: "Allow HTTPS" }] },
+				{ id: "rs2", name: "Overlap", rules: [{ id: "r2", description: "Narrow HTTPS" }] },
+			], state_version: "0",
+		} } },
+		{ method: "GET", path: path + "/preview", reply: (_body, query) => ({ status: 200, json: {
+			diff: { state_version: changed ? "r2" : "r1", stale: query.get("state_version") === "r1" && changed, workloads: [{ workload, version: 1, mode: null, added: changed ? [rule] : [rule, other], removed: [], changed: [] }] },
+			future: [{ workload, mode: "visibility", rules: changed ? [rule] : [rule, other], sources: [{ rule_id: rule.id, template_id: "t1", ruleset_id: "rs1" }] }],
+			overlaps: changed ? [] : [{ workload_id: "host", rule_id: rule.id, other_rule_id: other.id }],
+			warnings: [],
+		} }) },
+		...freshInstall,
+	]);
+	renderApp("/policy/templates");
+	await userEvent.click(await screen.findByRole("button", { name: "Generate preview" }));
+	expect(await screen.findByTitle("r1/tcp")).toHaveTextContent("Allow HTTPS (HTTPS) · TCP");
+	expect(screen.getByTitle("r2/tcp")).toHaveTextContent("Narrow HTTPS (Overlap) · TCP");
+	expect(screen.getByText("Baseline (ruleset HTTPS)")).toBeInTheDocument();
+	expect(screen.getByText(/Version 1 · 2 rulesets/)).toBeInTheDocument();
+	changed = true;
+	await userEvent.click(screen.getByRole("button", { name: "Check revision and refresh" }));
+	expect(await screen.findByText(/Previous preview is stale/)).toBeInTheDocument();
+	expect(await screen.findByText(/Version 2 · 1 rulesets/)).toBeInTheDocument();
+	expect(screen.getByText("Rulesets: HTTPS")).toBeInTheDocument();
+	expect(screen.getByText("No matching overlaps found.")).toBeInTheDocument();
+	expect(screen.queryByTitle("r2/tcp")).not.toBeInTheDocument();
 	expect(calls.every(c => c.method === "GET")).toBe(true);
 });
