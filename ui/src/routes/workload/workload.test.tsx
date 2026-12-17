@@ -343,6 +343,8 @@ describe("workload detail", () => {
 			expect(blast).toHaveTextContent("Recorded outbound flows10");
 		});
 		expect(attack).toHaveTextContent("Listening services3");
+		expect(within(attack).getByRole("figure", { name: "Inbound traffic diagram" })).toHaveTextContent("direction only, not a peer count or verdict");
+		expect(within(blast).getByRole("figure", { name: "Outbound traffic diagram" })).toBeInTheDocument();
 		expect(attack).toHaveTextContent("last 14 days");
 		expect(blast).toHaveTextContent("Observation only");
 		expect(blast).toHaveTextContent("Reachability analysis is not available");
