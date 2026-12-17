@@ -333,6 +333,86 @@ function surface(
 }
 
 describe("workload detail", () => {
+	it("separates desired, held, and effective revisions in Protection", async () => {
+		const { calls } = surface();
+		renderApp(`/workloads/${db.id}/protection`);
+		const desired = await screen.findByRole("region", { name: "Desired policy state" });
+		const held = screen.getByRole("region", { name: "Agent-held and installation evidence" });
+		const effective = screen.getByRole("region", { name: "Effective policy report" });
+		expect(within(desired).getByText("revision 42")).toBeInTheDocument();
+		expect(within(held).getByText("revision 42")).toBeInTheDocument();
+		expect(within(effective).getByText("revision 41")).toBeInTheDocument();
+		expect(within(effective).getByText("not activated")).toBeInTheDocument();
+		expect(effective).toHaveTextContent("does not block unmatched traffic");
+		expect(held).toHaveTextContent("not necessarily installed");
+		expect(screen.getByRole("region", { name: "Outbound protection support" })).toHaveTextContent("Outbound enforcement is not supported");
+		expect(calls.every(c => c.method === "GET")).toBe(true);
+	});
+
+	it("shows dependency gaps separately from the reported revision", async () => {
+		surface({
+			workload: () => ({
+				...db,
+				sync: {
+					...db.sync,
+					inbound: inbound(41, 42, {
+						held_revision: 42,
+						sets_behind_floor: [waitingSet("abc", 7, 5)],
+						missing_segment_ids: ["deadcafe"],
+					}),
+				},
+			}),
+		});
+		renderApp(`/workloads/${db.id}/protection`);
+		const held = await screen.findByRole("region", { name: "Agent-held and installation evidence" });
+		expect(held).toHaveTextContent("needs generation 7, holds 5");
+		expect(held).toHaveTextContent("Missing segment deadcafe");
+	});
+
+	it("does not treat absent or historical Windows evidence as protection", async () => {
+		surface({
+			workload: () => ({
+				...db,
+				os: { ...db.os, family: "windows", name: "Windows" },
+				sync: { ...db.sync, state: "offline", inbound: inbound(0, 42, { reported: false }) },
+				health: { ...db.health, owned_table: { state: "absent", absent_since: minutesAgo(5) } },
+			}),
+		});
+		renderApp(`/workloads/${db.id}/protection`);
+		expect(await screen.findByText(/Windows enforcement is not supported/)).toBeInTheDocument();
+		expect(screen.getByText(/Historical agent evidence/)).toBeInTheDocument();
+		expect(screen.getByText(/Owned firewall table reported absent/)).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Effective policy report" })).toHaveTextContent("Reported revisionNot reported");
+	});
+
+	it("previews saved drafts on demand and refreshes the snapshot without writes", async () => {
+		const { calls } = surface({
+			extra: [{
+				method: "GET",
+				path: "/api/v1/policy-templates/preview",
+				reply: (_b, q) => ({
+					status: 200,
+					json: {
+						diff: { state_version: q.has("state_version") ? "second" : "first", stale: q.has("state_version"), workloads: [] },
+						overlaps: [],
+						future: [],
+					},
+				}),
+			}],
+		});
+		renderApp(`/workloads/${db.id}/protection`);
+		const section = await screen.findByRole("region", { name: "Future policy preview" });
+		expect(calls.some(c => c.path.includes("/policy-templates/preview"))).toBe(false);
+		await userEvent.click(within(section).getByRole("button", { name: "Preview saved drafts" }));
+		expect(await within(section).findByText("Snapshot first")).toBeInTheDocument();
+		expect(within(section).getByText("No active saved draft assignments.")).toBeInTheDocument();
+		await userEvent.click(within(section).getByRole("button", { name: "Refresh draft preview" }));
+		expect(await within(section).findByText("Snapshot second")).toBeInTheDocument();
+		expect(within(section).getByText(/Previous draft preview was stale/)).toBeInTheDocument();
+		expect(calls.some(c => c.path.includes("state_version=first"))).toBe(true);
+		expect(calls.every(c => c.method === "GET")).toBe(true);
+	});
+
 	it("lists the evidence gaps of its range and counts the overruns", async () => {
 		const { calls } = surface({
 			workload: () => ({
@@ -1077,7 +1157,7 @@ describe("workload detail", () => {
 		renderApp(`/workloads/${db.id}/policy`);
 		expect(
 			await screen.findByText(
-				"rendered 4m ago, not yet enforced — the host enforces revision 41",
+				"rendered 4m ago — agent state differs or is unconfirmed. Last reported revision 41",
 			),
 		).toBeInTheDocument();
 		const card = screen.getByRole("article", { name: "postgres from web" });
