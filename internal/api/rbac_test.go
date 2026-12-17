@@ -51,6 +51,9 @@ func TestMountedRoleRestrictions(t *testing.T) {
 		role authn.Role
 		method, path string
 	}{
+		{authn.RoleViewer, "POST", "/policy-templates"},
+		{authn.RoleViewer, "PUT", "/policy-templates/"+id},
+		{authn.RoleViewer, "DELETE", "/policy-templates/"+id},
 		{authn.RoleViewer, "POST", "/rulesets"},
 		{authn.RoleViewer, "DELETE", "/rulesets/"+id+"/rules/"+id},
 		{authn.RoleViewer, "PUT", "/workloads/"+id+"/labels"},
@@ -72,6 +75,7 @@ func TestMountedRoleRestrictions(t *testing.T) {
 		{authn.RolePolicyOperator, "GET", "/external-audit"},
 		{"", "GET", "/me"},
 		{"unknown", "GET", "/me"},
+		{"unknown", "GET", "/policy-templates/preview"},
 	} {
 		h := New(Deps{Authenticator: roleTestAuthenticator{p: &authn.Principal{
 			Issuer: "https://issuer.example", Subject: "subject", Role: tc.role,

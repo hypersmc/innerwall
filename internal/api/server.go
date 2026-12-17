@@ -47,6 +47,7 @@ type Deps struct {
 	// Authoring is the authored model's write domain, behind the
 	// ruleset, rule, service, and address group endpoints.
 	Authoring *policy.Authoring
+	Templates TemplateStore
 	// Fleet is the fleet write domain, behind label edits, mode
 	// changes, the selector preview, the dry run, and the directed
 	// reconnect.
@@ -86,6 +87,7 @@ type Server struct {
 	operators     *operator.Service
 	reads         *readmodel.Reader
 	authoring     *policy.Authoring
+	templates TemplateStore
 	fleet         *fleet.Service
 	enroll        *enroll.Service
 	site          string
@@ -117,6 +119,7 @@ func New(d Deps) *Server {
 		operators:     d.Operators,
 		reads:         d.Reads,
 		authoring:     d.Authoring,
+		templates: d.Templates,
 		fleet:         d.Fleet,
 		enroll:        d.Enroll,
 		site:          d.Site,
@@ -242,6 +245,12 @@ func (s *Server) mount(sf *Surface) {
 	sf.handleProtected(http.MethodPut, APIPrefix+"/workloads/{id}/labels", authn.RolePolicyOperator, s.putWorkloadLabels)
 	sf.handleProtected(http.MethodPost, APIPrefix+"/workloads/{id}/resend-snapshot", authn.RolePolicyOperator, s.resendSnapshot)
 	sf.handleProtected(http.MethodPost, APIPrefix+"/workloads/{id}/retire", authn.RolePolicyOperator, s.retireWorkload)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates", authn.RoleViewer, s.listTemplates)
+	sf.handleProtected(http.MethodPost, APIPrefix+"/policy-templates", authn.RolePolicyOperator, s.createTemplate)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates/preview", authn.RoleViewer, s.previewTemplates)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates/{id}", authn.RoleViewer, s.getTemplate)
+	sf.handleProtected(http.MethodPut, APIPrefix+"/policy-templates/{id}", authn.RolePolicyOperator, s.putTemplate)
+	sf.handleProtected(http.MethodDelete, APIPrefix+"/policy-templates/{id}", authn.RolePolicyOperator, s.deleteTemplate)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/rulesets", authn.RoleViewer, s.listRulesets)
 	sf.handleProtected(http.MethodPost, APIPrefix+"/rulesets", authn.RolePolicyOperator, s.createRuleset)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/rulesets/{id}", authn.RoleViewer, s.getRuleset)

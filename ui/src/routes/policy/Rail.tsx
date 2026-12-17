@@ -34,6 +34,7 @@ export function Rail({
 			className="flex w-[216px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-hairline bg-canvas px-2 py-4"
 			aria-label="Rulesets"
 		>
+			<Link to="/policy/templates" className="mb-3 rounded-control px-2 py-2 type-dense text-secondary hover:bg-wash-hover">Policy Templates</Link>
 			<div className="flex items-center pr-0.5 pb-2 pl-2">
 				<span className={railHeading}>Rulesets</span>
 				{canEdit ? <Link

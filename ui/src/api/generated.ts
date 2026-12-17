@@ -438,6 +438,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List policy template drafts.
+         * @description Lists controller-side drafts without publishing policy.
+         */
+        get: operations["listTemplates"];
+        put?: never;
+        /**
+         * Create a policy template draft.
+         * @description Stores draft intent without rendering policy.
+         */
+        post: operations["createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/policy-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The object's id. */
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        /** Read a policy template draft. */
+        get: operations["getTemplate"];
+        /**
+         * Replace a policy template draft.
+         * @description Replaces draft membership without publishing policy.
+         */
+        put: operations["putTemplate"];
+        post?: never;
+        /** Delete an unassigned policy template draft. */
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/policy-templates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview saved policy template drafts.
+         * @description Hypothetical inbound policy and changes to desired state; never publishes or changes enforcement.
+         */
+        get: operations["previewTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/provisioning-tokens": {
         parameters: {
             query?: never;
@@ -1184,6 +1253,25 @@ export interface components {
             name?: string;
             workload_id?: components["schemas"]["WorkloadID"];
         };
+        PolicyTemplate: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            ruleset_ids: string[];
+            /** Format: date-time */
+            updated_at: string;
+            version: string;
+            workload_ids: string[];
+        };
+        PolicyTemplateInput: {
+            description?: string;
+            name: string;
+            ruleset_ids?: string[];
+            workload_ids?: string[];
+        };
         /** @description An inclusive port range; a single port has start equal to end. */
         PortRange: {
             end: number;
@@ -1467,6 +1555,26 @@ export interface components {
          * @enum {string}
          */
         SyncState: "synced" | "pending" | "degraded" | "offline";
+        /** @description Proposed inbound policy for active assigned workloads and its impact. */
+        TemplatePreview: {
+            diff: components["schemas"]["DryRunResult"];
+            future: {
+                mode: components["schemas"]["Mode"];
+                rules: components["schemas"]["RenderedRuleDelta"][];
+                sources: {
+                    rule_id: string;
+                    ruleset_id: string;
+                    template_id: string;
+                }[];
+                workload: components["schemas"]["WorkloadRef"];
+            }[];
+            overlaps: {
+                other_rule_id: string;
+                rule_id: string;
+                workload_id: string;
+            }[];
+            warnings: string[];
+        };
         /**
          * Format: date-time
          * @description RFC 3339, UTC.
@@ -1822,6 +1930,11 @@ export interface components {
                     cidrs: string[];
                     name: string;
                 };
+            };
+        };
+        PolicyTemplate: {
+            content: {
+                "application/json": components["schemas"]["PolicyTemplateInput"];
             };
         };
         /** @description One rule, in the document form the command line reads. */
@@ -2575,6 +2688,170 @@ export interface operations {
             400: components["responses"]["Validation"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["CrossOrigin"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The policy-templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTemplate"][];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["PolicyTemplate"];
+        responses: {
+            /** @description The template as persisted. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTemplate"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+            409: components["responses"]["DuplicateName"];
+        };
+    };
+    getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The object's id. */
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The template. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTemplate"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The version the caller last read, as the resource's entity tag. Required on every update and delete. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                /** @description The object's id. */
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["PolicyTemplate"];
+        responses: {
+            /** @description The template as persisted. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTemplate"];
+                };
+            };
+            400: components["responses"]["Validation"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["DuplicateName"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The version the caller last read, as the resource's entity tag. Required on every update and delete. */
+                "If-Match": components["parameters"]["ifMatch"];
+            };
+            path: {
+                /** @description The object's id. */
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["InUse"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    previewTemplates: {
+        parameters: {
+            query?: {
+                /** @description The previous preview revision to check. */
+                state_version?: components["schemas"]["StateVersion"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Future policy and impact from one read-only snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listProvisioningTokens: {

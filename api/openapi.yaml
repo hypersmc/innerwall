@@ -966,6 +966,152 @@ paths:
                 title: Workload retired
                 status: 409
                 retired_at: "2026-10-20T18:02:11Z"
+  /policy-templates:
+    get:
+      operationId: listTemplates
+      tags: [policy]
+      summary: List policy template drafts.
+      description: Lists controller-side drafts without publishing policy.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The policy-templates.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PolicyTemplate"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      operationId: createTemplate
+      tags: [policy]
+      summary: Create a policy template draft.
+      description: Stores draft intent without rendering policy.
+      requestBody:
+        $ref: "#/components/requestBodies/PolicyTemplate"
+      responses:
+        "201":
+          description: The template as persisted.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyTemplate"
+        "400":
+          $ref: "#/components/responses/Validation"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "409":
+          $ref: "#/components/responses/DuplicateName"
+  /policy-templates/{id}:
+    parameters:
+      - $ref: "#/components/parameters/id"
+    get:
+      operationId: getTemplate
+      tags: [policy]
+      summary: Read a policy template draft.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The template.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyTemplate"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: putTemplate
+      tags: [policy]
+      summary: Replace a policy template draft.
+      description: Replaces draft membership without publishing policy.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        $ref: "#/components/requestBodies/PolicyTemplate"
+      responses:
+        "200":
+          description: The template as persisted.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyTemplate"
+        "400":
+          $ref: "#/components/responses/Validation"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DuplicateName"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+    delete:
+      operationId: deleteTemplate
+      tags: [policy]
+      summary: Delete an unassigned policy template draft.
+      parameters:
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "204":
+          description: Deleted.
+        "409":
+          $ref: "#/components/responses/InUse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+  /policy-templates/preview:
+    get:
+      operationId: previewTemplates
+      tags: [policy]
+      summary: Preview saved policy template drafts.
+      description: Hypothetical inbound policy and changes to desired state; never publishes or changes enforcement.
+      parameters:
+        - name: state_version
+          in: query
+          description: The previous preview revision to check.
+          schema:
+            $ref: "#/components/schemas/StateVersion"
+      responses:
+        "200":
+          description: Future policy and impact from one read-only snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplatePreview"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /rulesets:
     get:
       operationId: listRulesets
@@ -1860,6 +2006,12 @@ components:
       schema:
         type: string
   requestBodies:
+    PolicyTemplate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PolicyTemplateInput"
     Ruleset:
       required: true
       description: A ruleset with its rules, in the document form the command line reads.
@@ -1996,6 +2148,53 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
+    PolicyTemplate:
+      type: object
+      required: [id, name, description, ruleset_ids, workload_ids, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        ruleset_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        workload_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        version:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PolicyTemplateInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        ruleset_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        workload_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
     ExternalUser:
       type: object
       required: [id, issuer, subject, display_name, role, disabled, created_at, last_login_at, active_sessions]
@@ -2725,6 +2924,55 @@ components:
                       $ref: "#/components/schemas/RenderedRuleDelta"
                     after:
                       $ref: "#/components/schemas/RenderedRuleDelta"
+    TemplatePreview:
+      description: Proposed inbound policy for active assigned workloads and its impact.
+      type: object
+      required: [diff, future, overlaps, warnings]
+      properties:
+        diff:
+          $ref: "#/components/schemas/DryRunResult"
+        future:
+          type: array
+          items:
+            type: object
+            required: [workload, mode, rules, sources]
+            properties:
+              workload:
+                $ref: "#/components/schemas/WorkloadRef"
+              mode:
+                $ref: "#/components/schemas/Mode"
+              rules:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RenderedRuleDelta"
+              sources:
+                type: array
+                items:
+                  type: object
+                  required: [rule_id, template_id, ruleset_id]
+                  properties:
+                    rule_id:
+                      type: string
+                    template_id:
+                      type: string
+                    ruleset_id:
+                      type: string
+        overlaps:
+          type: array
+          items:
+            type: object
+            required: [workload_id, rule_id, other_rule_id]
+            properties:
+              workload_id:
+                type: string
+              rule_id:
+                type: string
+              other_rule_id:
+                type: string
+        warnings:
+          type: array
+          items:
+            type: string
     TokenState:
       description: "A token's state now: valid, expired, revoked, or otherwise unusable."
       type: string

@@ -183,6 +183,27 @@ type PeerSetMember struct {
 	Element string
 }
 
+type PolicyTemplate struct {
+	ID          uuid.UUID
+	RegionID    string
+	Name        string
+	Description string
+	Version     int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type PolicyTemplateDraftAssignment struct {
+	TemplateID uuid.UUID
+	WorkloadID uuid.UUID
+	CreatedAt  time.Time
+}
+
+type PolicyTemplateRuleset struct {
+	TemplateID uuid.UUID
+	RulesetID  uuid.UUID
+}
+
 type ProvisioningToken struct {
 	ID          uuid.UUID
 	RegionID    string
