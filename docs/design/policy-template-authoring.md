@@ -54,3 +54,21 @@ contains a newly computed snapshot, not an authorization to publish. Template
 edits, authored policy changes, and desired revision/generation changes can
 invalidate a preview. No publication route, enforcement control, or change to
 agent contracts is introduced.
+
+## Workload protection evidence
+
+The workload Protection tab is read-only. It distinguishes a hypothetical
+Future Policy (on-demand saved-draft preview), controller Desired Policy,
+agent-held revision and last reported installation evidence, Effective
+Policy report, and connection reconciliation. The future preview's rule
+deltas compare against desired state, not the agent's firewall. The desired
+rule list is never presented as a verified installed rule snapshot.
+
+Revision agreement and ownership-table presence alone do not prove complete
+rule/set convergence or protection. Activation, dependency gaps, last contact,
+refusal, reported mode, and reconciliation are shown separately. Offline and
+retired reports are historical. The API does not expose a complete installed
+rule or set membership readback. Visibility and simulation do not enforce
+unmatched traffic, Windows enforcement is not supported in this release,
+and outbound flow visibility is not outbound enforcement. The tab adds no
+write endpoint, migration, capability gate, or agent contract change.

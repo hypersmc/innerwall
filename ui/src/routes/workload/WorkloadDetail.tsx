@@ -32,6 +32,7 @@ import { ListeningTab } from "./ListeningTab";
 import { Overview } from "./Overview";
 import { WorkloadTemplates } from "../policy/Templates";
 import { PolicyTab } from "./PolicyTab";
+import { ProtectionTab } from "./ProtectionTab";
 import {
 	defaultScreenRange,
 	type ScreenRange,
@@ -40,13 +41,20 @@ import {
 } from "./range";
 import { exceptionalStates, gapsShown, StateChips } from "./states";
 
-export type Tab = "overview" | "flows" | "outbound" | "services" | "policy";
+export type Tab =
+	| "overview"
+	| "flows"
+	| "outbound"
+	| "services"
+	| "policy"
+	| "protection";
 
 function tabOf(pathname: string): Tab {
 	if (pathname.endsWith("/flows")) return "flows";
 	if (pathname.endsWith("/outbound")) return "outbound";
 	if (pathname.endsWith("/services")) return "services";
 	if (pathname.endsWith("/policy")) return "policy";
+	if (pathname.endsWith("/protection")) return "protection";
 	return "overview";
 }
 
@@ -144,6 +152,7 @@ export function WorkloadDetail() {
 				: null}
 			<TabList aside={<StateChips states={states} />}>
 				<UnderlineTab to={`/workloads/${w.id}`} label="Overview" end />
+				<UnderlineTab to={`/workloads/${w.id}/protection`} label="Protection" />
 				<UnderlineTab
 					to={`/workloads/${w.id}/flows`}
 					label="Inbound flows"
@@ -182,6 +191,19 @@ export function WorkloadDetail() {
 					onReread={reload}
 					onEditLabels={() => setEditingLabels(true)}
 					onRetire={() => setRetiring(true)}
+				/>
+			) : null}
+			{tab === "protection" ? (
+				<ProtectionTab
+					w={w}
+					policy={policy}
+					inboundFlows={flowTotals.status === "ready" ? flowTotals.data.totals.flow_count : null}
+					outboundFlows={outboundTotals.status === "ready" ? outboundTotals.data.totals.flow_count : null}
+					rangeLabel={range.text}
+					onRefresh={() => {
+						reload();
+						reloadPolicy();
+					}}
 				/>
 			) : null}
 			{tab === "flows" ? (
@@ -252,6 +274,7 @@ export function WorkloadDetail() {
 				onChanged={() => {
 					setChanging(false);
 					reload();
+					reloadPolicy();
 					shell.fleetChanged();
 				}}
 				onReload={() => {

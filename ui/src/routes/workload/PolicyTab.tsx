@@ -3,12 +3,7 @@ import type { RenderedPolicy, RenderedRule, Workload } from "@/api/schema";
 import { verdicts } from "@/components/fleet/status";
 import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { SeverityNote } from "@/components/StatusGlyph";
-import {
-	effectiveRevision,
-	revision,
-	setPeersText,
-	shortId,
-} from "@/lib/effective";
+import { revision, setPeersText, shortId } from "@/lib/effective";
 import { ago } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
 import { cn } from "@/lib/utils";
@@ -18,8 +13,8 @@ import { peersText, portsText, ruleId } from "./rules";
 // resolved rules its agent is sent, each traced to the authored rule and
 // ruleset it came from, with that rule's own instants and the sets its
 // peers are held in. The surface persists the desired state only, so when
-// the host does not yet enforce it the header says which revision the
-// host enforces and the rules shown are the desired ones.
+// the report differs or cannot be confirmed the header says so. The
+// rules shown are always desired, never a kernel rule readback.
 export function PolicyTab({
 	w,
 	policy,
@@ -32,8 +27,17 @@ export function PolicyTab({
 		return <ProblemNotice what="the rendered policy" error={policy.error} />;
 	}
 	const p = policy.data;
-	const enforced = effectiveRevision(w);
-	const behind = p.version > enforced;
+	const reported = w.sync.inbound.effective;
+	const behind =
+		reported === null ||
+		p.version !== reported.revision ||
+		p.mode !== reported.mode ||
+		reported.activation !== "committed" ||
+		reported.sets_behind_floor.length > 0 ||
+		reported.missing_segment_ids.length > 0 ||
+		w.sync.state !== "synced" ||
+		w.health.owned_table.state !== "present" ||
+		w.lifecycle === "retired";
 
 	if (p.version === 0) {
 		return (
@@ -47,24 +51,21 @@ export function PolicyTab({
 		<div>
 			<div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
 				<span className="type-dense text-secondary">
-					{behind ? "Desired policy" : "Desired policy, enforced on host"}
+					Desired policy
 				</span>
 				<span className="inline-flex h-[22px] items-center rounded-full border border-overlay px-2 type-mono-sm text-primary">
 					{revision(p.version)}
 				</span>
 				{behind ? (
 					<SeverityNote level="alert" className="type-dense">
-						rendered{p.rendered_at ? ` ${ago(p.rendered_at)}` : ""}, not yet
-						enforced —{" "}
-						{enforced === 0
-							? "the host enforces no revision"
-							: `the host enforces ${revision(enforced)}`}
+						rendered{p.rendered_at ? ` ${ago(p.rendered_at)}` : ""} — agent state differs or is unconfirmed.{" "}
+						{reported ? `Last reported ${revision(reported.revision)}` : "No effective report"}
 					</SeverityNote>
 				) : null}
 			</div>
 			{p.rules.length === 0 ? (
 				<p className="py-4 type-dense text-tertiary">
-					No rule admits traffic to this workload.
+					No inbound allow rules in desired policy.
 				</p>
 			) : (
 				<div className="flex flex-col gap-2">
@@ -73,6 +74,7 @@ export function PolicyTab({
 					))}
 				</div>
 			)}
+			<p className="mt-4 type-caption text-tertiary">These are controller desired rules, not a readback of installed rules. <Link className="link" to={`/workloads/${w.id}/protection`}>View protection evidence</Link>.</p>
 			<p className="mt-4 max-w-[720px] type-caption text-tertiary">
 				Agents receive resolved rules whose peers are held in sets of concrete
 				addresses; selectors are resolved by the control plane, and each set's
