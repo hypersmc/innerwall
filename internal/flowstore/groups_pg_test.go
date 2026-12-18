@@ -501,6 +501,20 @@ func TestOutboundVisibilityDoesNotChangeInboundRollups(t *testing.T) {
 	q.Direction=nolateralv1.Direction_DIRECTION_OUTBOUND
 	out,err:=flows.RollupGroups(ctx,q)
 	if err!=nil || len(out.Groups)!=1 || out.ConnectionCount!=23 || out.Groups[0].WorkloadID!=f.Web || out.Groups[0].Peer.Key!="192.0.2.10" { t.Fatalf("outbound grouping: %v %v",out,err) }
+	q.GroupBy = flowstore.GroupByPeerService
+	q.WorkloadIDs = []identity.WorkloadID{f.Web}
+	services, err := flows.RollupGroups(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(services.Groups) != 1 || services.ConnectionCount != 23 || services.Groups[0].Peer.Key != "192.0.2.10" || services.Groups[0].DstPort != 443 || services.Groups[0].Protocol != tcp {
+		t.Fatalf("outbound peer/service grouping: %+v", services)
+	}
+	q.WorkloadIDs = []identity.WorkloadID{f.DB}
+	other, err := flows.RollupGroups(ctx, q)
+	if err != nil || len(other.Groups) != 0 || other.ConnectionCount != 0 {
+		t.Fatalf("outbound peer/service leaked across reporters: %v %v", other, err)
+	}
 	q.GroupBy=flowstore.GroupBySrcDst
 	if _,err:=flows.RollupGroups(ctx,q);err==nil { t.Fatal("outbound was accepted in inbound-only grouping") }
 }

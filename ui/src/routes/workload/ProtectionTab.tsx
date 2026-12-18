@@ -11,7 +11,7 @@ import { activationLabel, countsText, reconciliationText, revision, setPeersText
 import { ago, count } from "@/lib/format";
 import { asProblem, type Resource, useResource, useWrite } from "@/lib/resource";
 
-import { AttackSurfaceEvidence, attackGroupLimit } from "./AttackSurface";
+import { DirectionalEvidence, directionalGroupLimit } from "./AttackSurface";
 
 const card = "flex min-w-0 flex-col gap-3 rounded-panel border border-overlay bg-card p-5";
 const hint = "type-caption text-tertiary";
@@ -34,7 +34,11 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 	onRefresh: () => void;
 }) {
 	const { resource: attackEvidence, reload: reloadAttackEvidence } = useResource(
-		() => getRollup({ group_by: "peer,service", direction: "inbound", workload: w.id, from: rangeFrom, limit: attackGroupLimit, order: "connections" }),
+		() => getRollup({ group_by: "peer,service", direction: "inbound", workload: w.id, from: rangeFrom, limit: directionalGroupLimit, order: "connections" }),
+		[w.id, rangeFrom],
+	);
+	const { resource: blastEvidence, reload: reloadBlastEvidence } = useResource(
+		() => getRollup({ group_by: "peer,service", direction: "outbound", workload: w.id, from: rangeFrom, limit: directionalGroupLimit, order: "connections" }),
 		[w.id, rangeFrom],
 	);
 	const d = w.sync.inbound.desired;
@@ -66,7 +70,7 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 			<div className="mx-auto flex max-w-[1440px] flex-col gap-6">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="flex flex-col gap-1"><h2 className="type-page-title text-primary">Protection</h2><p className="type-dense text-secondary">Traffic exposure and policy status for {w.hostname || w.id}</p></div>
-					<Button variant="secondary" onClick={() => { onRefresh(); reloadAttackEvidence(); }}>Refresh agent and desired state</Button>
+					<Button variant="secondary" onClick={() => { onRefresh(); reloadAttackEvidence(); reloadBlastEvidence(); }}>Refresh agent and desired state</Button>
 				</div>
 				<div className="grid items-start gap-4 lg:grid-cols-2">
 					<section aria-label="Attack Surface" className={card}>
@@ -77,7 +81,7 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 							</div>
 							{windows ? <span className="rounded-full border border-overlay px-2.5 py-1 type-control text-secondary">Visibility only</span> : <span className="flex items-center gap-1.5"><span className={hint}>Desired</span><ModePill mode={d?.mode ?? w.mode} /></span>}
 						</div>
-						<AttackSurfaceEvidence w={w} evidence={attackEvidence} gaps={gaps} current={desiredRules !== null && policy.status === "ready" ? policy.data.rules : null} proposed={future && !error && !busy && (!diff || diff.version === d?.revision) ? future.rules : null} onRetry={reloadAttackEvidence} />
+						<DirectionalEvidence direction="inbound" w={w} evidence={attackEvidence} gaps={gaps} current={desiredRules !== null && policy.status === "ready" ? policy.data.rules : null} proposed={future && !error && !busy && (!diff || diff.version === d?.revision) ? future.rules : null} onRetry={reloadAttackEvidence} />
 						<div className="grid grid-cols-2 divide-x divide-hairline rounded-control border border-overlay">
 							<Metric label="Recorded inbound flows" value={inboundFlows} />
 							<Metric label="Listening services" value={w.listening_services.length} />
@@ -100,7 +104,7 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 							</div>
 							<span className="rounded-full border border-overlay px-2.5 py-1 type-control text-secondary">Observation only</span>
 						</div>
-						<TrafficDiagram direction="outbound" />
+						<DirectionalEvidence direction="outbound" w={w} evidence={blastEvidence} gaps={gaps} onRetry={reloadBlastEvidence} />
 						<div className="grid grid-cols-2 divide-x divide-hairline rounded-control border border-overlay">
 							<Metric label="Recorded outbound flows" value={outboundFlows} />
 							<Metric label="Potential reachability" value={null} />
@@ -199,38 +203,6 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 				</div>
 			</div>
 		</div>
-	);
-}
-
-// A schematic of direction, not a topology or a count of peers. Until
-// directional reachability is implemented, no edge denotes allow/block.
-function TrafficDiagram({ direction }: { direction: "inbound" | "outbound" }) {
-	const inbound = direction === "inbound";
-	const ys = [24, 66, 108];
-	const peerX = inbound ? 54 : 306;
-	const hostX = inbound ? 276 : 28;
-	const fromX = inbound ? 66 : 100;
-	const toX = inbound ? 266 : 294;
-	const tone = inbound ? "text-status-ok-fg" : "text-status-warn-fg";
-	return (
-		<figure aria-label={inbound ? "Inbound traffic diagram" : "Outbound traffic diagram"} className="flex flex-col items-center gap-1 py-2">
-			<svg viewBox="0 0 360 132" className="h-[132px] w-full max-w-[390px] text-secondary" aria-hidden="true" focusable="false">
-				<g stroke="currentColor" fill="none" strokeWidth="1.5">
-					{ys.map(y => <circle key={y} cx={peerX} cy={y} r="11" />)}
-					<rect x={hostX} y="39" width="56" height="54" rx="8" strokeWidth="2" className="text-primary" />
-					{[53, 66, 79].map(y => <path key={y} d={`M${hostX + 11} ${y}h34`} strokeLinecap="round" />)}
-				</g>
-				<g className={tone} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-					{ys.map(y => <path key={y} d={inbound ? `M${fromX} ${y}L${toX} 66` : `M${fromX} 66L${toX} ${y}`} strokeDasharray="5 6" />)}
-					{inbound ? <path d="M253 59l13 7-13 7" /> : ys.map(y => <path key={y} d={`M${toX - 10} ${y - 5}l10 5-10 5`} />)}
-				</g>
-			</svg>
-			<div className="flex w-full max-w-[390px] justify-between px-4 type-caption text-secondary">
-				<span>{inbound ? "Inbound peers" : "Workload"}</span>
-				<span>{inbound ? "Workload" : "Outbound destinations"}</span>
-			</div>
-			<figcaption className={`${hint} text-center`}>Schematic · direction only, not a peer count or verdict</figcaption>
-		</figure>
 	);
 }
 
