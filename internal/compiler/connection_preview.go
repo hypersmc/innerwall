@@ -84,11 +84,12 @@ func (s *ConnectionPreview) Evaluate(direction string, remote netip.Addr, protoc
 	case "allow":
 		d.Future, d.Reason = "allow", "explicit allow proposal"
 	default:
-		if len(d.LegacyRuleIDs) > 0 {
+		switch {
+		case len(d.LegacyRuleIDs) > 0:
 			d.Future, d.Reason = "allow", "inherited allow rule"
-		} else if direction == "inbound" {
+		case direction == "inbound":
 			d.Future, d.Reason = s.inboundDefault, "inbound scenario default"
-		} else {
+		default:
 			d.Future, d.Reason = s.outboundDefault, "outbound scenario default"
 		}
 	}

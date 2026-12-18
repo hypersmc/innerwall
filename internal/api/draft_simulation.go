@@ -37,7 +37,7 @@ func (s *Server) simulateDrafts(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, invalidParameter("workload", "required; this endpoint has no unbounded form"))
 		return
 	}
-	id, err := q.workloadID("workload")
+	id, err := q.workloadID()
 	if err != nil {
 		s.readProblem(w, err)
 		return

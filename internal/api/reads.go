@@ -43,7 +43,7 @@ func (s *Server) getFlowsRollup(w http.ResponseWriter, r *http.Request) {
 		s.readProblem(w, err)
 		return
 	}
-	if req.Workload, err = q.workloadID("workload"); err != nil {
+	if req.Workload, err = q.workloadID(); err != nil {
 		s.readProblem(w, err)
 		return
 	}
@@ -91,7 +91,7 @@ func (s *Server) getFlowGaps(w http.ResponseWriter, r *http.Request) {
 		s.readProblem(w, err)
 		return
 	}
-	if req.Workload, err = q.workloadID("workload"); err != nil {
+	if req.Workload, err = q.workloadID(); err != nil {
 		s.readProblem(w, err)
 		return
 	}
@@ -122,7 +122,7 @@ func (s *Server) getFlows(w http.ResponseWriter, r *http.Request) {
 	}
 	var req readmodel.FlowsRequest
 	var err error
-	id, err := q.workloadID("workload")
+	id, err := q.workloadID()
 	if err != nil {
 		s.readProblem(w, err)
 		return

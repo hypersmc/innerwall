@@ -2607,47 +2607,6 @@ export interface operations {
             403: components["responses"]["CrossOrigin"];
         };
     };
-    simulateDrafts: {
-        parameters: {
-            query: {
-                /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
-                direction?: components["parameters"]["direction"];
-                /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
-                from?: components["parameters"]["from"];
-                /** @enum {string} */
-                inbound_default?: "allow" | "block";
-                /** @enum {string} */
-                outbound_default?: "allow" | "block";
-                /** @description Exact remote IP filter and direct connection test (requires direction and service). */
-                remote_address?: string;
-                /** @description A destination service, `<protocol>/<port>` such as `tcp/5432`, or `icmp`. */
-                service?: components["parameters"]["service"];
-                /** @description End of the range (RFC 3339), exclusive. Defaults to now. */
-                to?: components["parameters"]["to"];
-                /** @description The reporting workload. */
-                workload: components["schemas"]["WorkloadID"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Sample and proposed outcomes. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DraftSimulation"];
-                };
-            };
-            400: components["responses"]["InvalidParameter"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
     startOIDCLogin: {
         parameters: {
             query?: never;
@@ -2967,6 +2926,45 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    simulateDrafts: {
+        parameters: {
+            query: {
+                /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
+                direction?: components["parameters"]["direction"];
+                /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
+                from?: components["parameters"]["from"];
+                inbound_default?: "allow" | "block";
+                outbound_default?: "allow" | "block";
+                /** @description Exact remote IP filter and direct connection test (requires direction and service). */
+                remote_address?: string;
+                /** @description A destination service, `<protocol>/<port>` such as `tcp/5432`, or `icmp`. */
+                service?: components["parameters"]["service"];
+                /** @description End of the range (RFC 3339), exclusive. Defaults to now. */
+                to?: components["parameters"]["to"];
+                /** @description The reporting workload. */
+                workload: components["schemas"]["WorkloadID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sample and proposed outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSimulation"];
+                };
+            };
+            400: components["responses"]["InvalidParameter"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listProvisioningTokens: {
