@@ -236,6 +236,7 @@ function surface(
 		// traffic was recorded in simulation in the range.
 		observed?: boolean;
 		attack?: Rollup;
+		blast?: Rollup;
 	} = {},
 ) {
 	return mockSurface([
@@ -289,6 +290,9 @@ function surface(
 				if (q.get("group_by") === "peer,service" && q.get("direction") === "inbound" && !v) {
 					return { status: 200, json: opts.attack ?? { ...rollup([], 0), group_by: ["peer", "service"] } };
 				}
+				if (q.get("group_by") === "peer,service" && q.get("direction") === "outbound" && !v) {
+					return { status: 200, json: opts.blast ?? { ...rollup([], 0), group_by: ["peer", "service"] } };
+				}
 				if (q.get("direction") === "outbound" && q.get("group_by") === "rule") {
 					return { status: 200, json: rollup([], 10) };
 				}
@@ -337,6 +341,46 @@ function surface(
 }
 
 describe("workload detail", () => {
+	it("shows actual outbound destinations separately from inbound peers without policy verdicts", async () => {
+		const base = observedAllowed.groups[0]!;
+		const external = { kind: "address" as const, address: "203.0.113.8", labels: {} };
+		const managed = { kind: "workload" as const, workload_id: "01a0d588-f03f-7c14-933a-b0f6bed93770", name: "web-1", labels: {} };
+		const groups: Rollup["groups"] = [
+			{ ...base, keys: { peer: external, service: { protocol: "tcp", port: 443 } }, connection_count: 21 },
+			{ ...base, keys: { peer: external, service: { protocol: "udp", port: 53 } }, connection_count: 9 },
+			{ ...base, keys: { peer: managed, service: { protocol: "tcp", port: 8080 } }, connection_count: 4 },
+		];
+		const { calls } = surface({
+			blast: { ...observedAllowed, group_by: ["peer", "service"], groups, group_count: 203, truncated: true, totals: { flow_count: 203, connection_count: 999, byte_count: 0 } },
+			gaps: [gap(db, 30, 29)],
+		});
+		renderApp(`/workloads/${db.id}/protection`);
+		const blast = await screen.findByRole("region", { name: "Outbound protection support" });
+		const graph = await within(blast).findByRole("figure", { name: "Outbound traffic diagram" });
+		expect(graph).toHaveTextContent("Observed destination identities≥2");
+		expect(graph).toHaveTextContent("203.0.113.8Address · 30 connections");
+		expect(blast).toHaveTextContent("Reported outbound connections999");
+		expect(blast).toHaveTextContent("Destination counts are lower bounds");
+		await waitFor(() => expect(blast).toHaveTextContent("Gaps are workload-wide"));
+		await userEvent.click(within(graph).getByRole("button", { name: /203.0.113.8/ }));
+		const table = within(blast).getByRole("table", { name: "Observed outbound services" });
+		expect(table).toHaveTextContent("TCP 443");
+		expect(table).toHaveTextContent("UDP 53");
+		expect(table).not.toHaveTextContent("web-1");
+		expect(table).not.toHaveTextContent("Desired rule matches");
+		expect(table).not.toHaveTextContent("Draft rule matches");
+		await userEvent.click(within(blast).getByRole("button", { name: "All destinations" }));
+		expect(table).toHaveTextContent("web-1");
+		expect(screen.getByRole("region", { name: "Attack Surface" })).not.toHaveTextContent("203.0.113.8");
+		const outboundQueries = () => calls.map(c => new URL(c.path, "http://console.test").searchParams).filter(q => q.get("group_by") === "peer,service" && q.get("direction") === "outbound");
+		expect(outboundQueries()[0]?.get("workload")).toBe(db.id);
+		expect(outboundQueries()[0]?.get("limit")).toBe("200");
+		const prior = outboundQueries().length;
+		await userEvent.click(screen.getByRole("button", { name: "Refresh agent and desired state" }));
+		await waitFor(() => expect(outboundQueries().length).toBeGreaterThan(prior));
+		expect(calls.every(c => c.method === "GET")).toBe(true);
+	});
+
 	it("uses bounded real peer/service evidence, filters by peer, and compares service rules without claiming admission", async () => {
 		const base = observedAllowed.groups[0]!;
 		const web = { kind: "workload" as const, workload_id: "01a0d588-f03f-7c14-933a-b0f6bed93770", name: "web-1", labels: {} };
@@ -370,7 +414,10 @@ describe("workload detail", () => {
 		expect(attack).toHaveTextContent("Rule matches compare protocol and port only");
 		await userEvent.click(within(attack).getByRole("button", { name: "All peers" }));
 		expect(table).toHaveTextContent("192.0.2.7");
-		const request = calls.find(c => new URL(c.path, "http://console.test").searchParams.get("group_by") === "peer,service");
+		const request = calls.find(c => {
+			const q = new URL(c.path, "http://console.test").searchParams;
+			return q.get("group_by") === "peer,service" && q.get("direction") === "inbound";
+		});
 		expect(request).toBeDefined();
 		const q = new URL(request!.path, "http://console.test").searchParams;
 		expect(q.get("direction")).toBe("inbound");
@@ -390,7 +437,7 @@ describe("workload detail", () => {
 		});
 		expect(attack).toHaveTextContent("Listening services3");
 		expect(await within(attack).findByRole("figure", { name: "Inbound traffic diagram" })).toHaveTextContent("not permission or reachability");
-		expect(within(blast).getByRole("figure", { name: "Outbound traffic diagram" })).toBeInTheDocument();
+		expect(await within(blast).findByRole("figure", { name: "Outbound traffic diagram" })).toHaveTextContent("Absence of records is not proof of no outbound traffic");
 		expect(attack).toHaveTextContent("last 14 days");
 		expect(blast).toHaveTextContent("Observation only");
 		expect(blast).toHaveTextContent("Reachability analysis is not available");

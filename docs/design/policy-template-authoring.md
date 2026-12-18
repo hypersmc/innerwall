@@ -91,3 +91,20 @@ behind a stored workload/group identity. Unknown policy, missing preview,
 and unavailable evidence are not treated as zero. Draft results remain
 hypothetical. No new API, storage, policy distribution, or enforcement
 semantics are introduced.
+
+## Outbound Blast Radius observation
+
+The same bounded peer/service read and diagram are used for outbound
+records (explicit `direction=outbound`, scoped to the reporting workload).
+Its peers are the stored destination identities, and service keys are the
+destination protocol and port. The arrows point from the workload toward
+those identities, with a separate selection and connection totals. Missing
+record coverage and truncated groups are explicit. Workload-wide evidence
+gaps do not establish which direction lost records.
+
+No inbound rule coverage is copied into Blast Radius: outbound policy
+preview, admission decisions, and potential reachability are not available.
+Reported outbound connections can be attempts or observations, not proof
+of establishment. Destination identities are not host counts; neither
+direction's counters are combined or interpreted as unique network flows.
+The view remains read-only with no changes to agent contracts or enforcement.
