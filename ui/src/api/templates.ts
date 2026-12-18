@@ -20,3 +20,7 @@ export const deleteTemplate = (template: PolicyTemplate) =>
 export type TemplatePreview = components["schemas"]["TemplatePreview"];
 export const previewTemplates = (stateVersion?: string) =>
 	request<TemplatePreview>("GET", withQuery("/policy-templates/preview", { state_version: stateVersion }));
+
+export type DraftSimulation = components["schemas"]["DraftSimulation"];
+export const simulateDrafts = (query: { workload: string; direction: "inbound" | "outbound"; from: string; to: string; service?: string }) =>
+	request<DraftSimulation>("GET", withQuery("/policy-templates/simulation", query));

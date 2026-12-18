@@ -507,6 +507,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy-templates/simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Evaluate saved flow proposals against recorded traffic.
+         * @description Read-only sample of up to 500 flow windows and scoped proposal groups; not a firewall verdict.
+         */
+        get: operations["simulateDrafts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/provisioning-tokens": {
         parameters: {
             query?: never;
@@ -1042,6 +1062,33 @@ export interface components {
             remote_cidr: string;
             /** Format: uuid */
             workload_id: string;
+        };
+        DraftSimulation: {
+            groups: {
+                /** @enum {string} */
+                direction: "inbound" | "outbound";
+                matches: {
+                    /** @enum {string} */
+                    action: "allow" | "block";
+                    /** Format: uuid */
+                    rule_id: string;
+                    /** Format: uuid */
+                    template_id: string;
+                    template_name: string;
+                    template_version: string;
+                }[];
+                /** @enum {string} */
+                outcome: "allow" | "block" | "conflict";
+                port: number;
+                protocol: components["schemas"]["Protocol"];
+                remote_cidr: string;
+            }[];
+            page: components["schemas"]["FlowsPage"];
+            results: {
+                flow_id: number;
+                /** @enum {string} */
+                outcome: "allow" | "block" | "conflict" | "no_proposal";
+            }[];
         };
         /** @description What rendering the hypothetical set would change, per workload. */
         DryRunResult: {
@@ -2546,6 +2593,41 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["CrossOrigin"];
+        };
+    };
+    simulateDrafts: {
+        parameters: {
+            query: {
+                /** @description Restrict to records in this direction. Grouped rollups default to inbound; use reporter,peer or peer,service to group outbound endpoints. */
+                direction?: components["parameters"]["direction"];
+                /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
+                from?: components["parameters"]["from"];
+                /** @description A destination service, `<protocol>/<port>` such as `tcp/5432`, or `icmp`. */
+                service?: components["parameters"]["service"];
+                /** @description End of the range (RFC 3339), exclusive. Defaults to now. */
+                to?: components["parameters"]["to"];
+                /** @description The reporting workload. */
+                workload: components["schemas"]["WorkloadID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sample and proposed outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSimulation"];
+                };
+            };
+            400: components["responses"]["InvalidParameter"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     startOIDCLogin: {

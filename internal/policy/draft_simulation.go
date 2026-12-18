@@ -1,0 +1,115 @@
+package policy
+
+import (
+	"net/netip"
+	"sort"
+
+	"github.com/google/uuid"
+)
+
+// DraftSimulationKey identifies a single recorded service at the reporting workload.
+// The workload is scoped when the index is constructed; the address is the actual
+// remote endpoint, not a resolved peer label or address-group identity.
+type DraftSimulationKey struct {
+	Direction string `json:"direction"`
+	RemoteCIDR string `json:"remote_cidr"`
+	Protocol string `json:"protocol"`
+	Port int `json:"port"`
+}
+
+type DraftSimulationMatch struct {
+	TemplateID uuid.UUID `json:"template_id"`
+	TemplateName string `json:"template_name"`
+	TemplateVersion string `json:"template_version"`
+	RuleID uuid.UUID `json:"rule_id"`
+	Action string `json:"action"`
+}
+
+type DraftSimulationGroup struct {
+	DraftSimulationKey
+	Outcome string `json:"outcome"`
+	Matches []DraftSimulationMatch `json:"matches"`
+}
+
+// DraftSimulation evaluates only saved flow proposals; it never consults a
+// publisher or treats absence of a proposal as an implicit deny.
+type DraftSimulation struct {
+	groups map[DraftSimulationKey]DraftSimulationGroup
+}
+
+func NewDraftSimulation(templates []Template, workload uuid.UUID) *DraftSimulation {
+	s := &DraftSimulation{groups: make(map[DraftSimulationKey]DraftSimulationGroup)}
+	for i := range templates {
+		t := &templates[i]
+		for j := range t.DraftRules {
+			r := &t.DraftRules[j]
+			if r.WorkloadID != workload || (r.Action != "allow" && r.Action != "block") {
+				continue
+			}
+			prefix, err := netip.ParsePrefix(r.RemoteCIDR)
+			if err != nil || prefix.Bits() != prefix.Addr().BitLen() || prefix.Addr().Is4In6() {
+				continue
+			}
+			key := DraftSimulationKey{Direction: r.Direction, RemoteCIDR: prefix.String(), Protocol: r.Protocol, Port: r.Port}
+			g := s.groups[key]
+			g.DraftSimulationKey = key
+			if g.Outcome == "" {
+				g.Outcome = r.Action
+			} else if g.Outcome != r.Action {
+				g.Outcome = "conflict"
+			}
+			g.Matches = append(g.Matches, DraftSimulationMatch{TemplateID: t.ID, TemplateName: t.Name, TemplateVersion: FormatVersion(t.Version), RuleID: r.ID, Action: r.Action})
+			s.groups[key] = g
+		}
+	}
+	return s
+}
+
+func (s *DraftSimulation) Evaluate(direction string, src, dst netip.Addr, protocol string, port int) string {
+	var remote netip.Addr
+	switch direction {
+	case "inbound":
+		remote = src
+	case "outbound":
+		remote = dst
+	default:
+		return "no_proposal"
+	}
+	if !remote.IsValid() || remote.Zone() != "" {
+		return "no_proposal"
+	}
+	remote = remote.Unmap()
+	if protocol == "icmp" {
+		port = 0
+	}
+	key := DraftSimulationKey{Direction: direction, RemoteCIDR: netip.PrefixFrom(remote, remote.BitLen()).String(), Protocol: protocol, Port: port}
+	if g, ok := s.groups[key]; ok {
+		return g.Outcome
+	}
+	return "no_proposal"
+}
+
+// Groups lists proposals whether or not a sampled flow matches, so a
+// contradictory intent cannot disappear merely because telemetry is missing.
+func (s *DraftSimulation) Groups(direction string) []DraftSimulationGroup {
+	out := make([]DraftSimulationGroup, 0)
+	for _, g := range s.groups {
+		if direction == "" || direction == g.Direction {
+			out = append(out, g)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Direction != b.Direction {
+			return a.Direction < b.Direction
+		}
+		if a.RemoteCIDR != b.RemoteCIDR {
+			return a.RemoteCIDR < b.RemoteCIDR
+		}
+		if a.Protocol != b.Protocol {
+			return a.Protocol < b.Protocol
+		}
+		return a.Port < b.Port
+	})
+	return out
+}
