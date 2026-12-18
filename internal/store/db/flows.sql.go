@@ -209,24 +209,28 @@ WHERE workload_id = $1
   AND ($5::integer = 0 OR direction = $5::integer)
   AND ($6::text = '' OR peer_key = $6::text)
   AND ($7::integer = 0 OR (protocol = $7::integer AND dst_port = $8::integer))
-  AND (window_start < $9::timestamptz
-       OR (window_start = $9::timestamptz AND id < $10::bigint))
+  AND ($9::text = '' OR
+       (direction = 1 AND src_address = $9::text) OR
+       (direction = 2 AND dst_address = $9::text))
+  AND (window_start < $10::timestamptz
+       OR (window_start = $10::timestamptz AND id < $11::bigint))
 ORDER BY window_start DESC, id DESC
-LIMIT $11
+LIMIT $12
 `
 
 type ListFlowWindowPageParams struct {
-	WorkloadID  uuid.UUID
-	Since       time.Time
-	Until       time.Time
-	Decision    int32
-	Direction   int32
-	PeerKey     string
-	Protocol    int32
-	DstPort     int32
-	CursorStart time.Time
-	CursorID    int64
-	RowLimit    int32
+	WorkloadID    uuid.UUID
+	Since         time.Time
+	Until         time.Time
+	Decision      int32
+	Direction     int32
+	PeerKey       string
+	Protocol      int32
+	DstPort       int32
+	RemoteAddress string
+	CursorStart   time.Time
+	CursorID      int64
+	RowLimit      int32
 }
 
 // One page of a workload's windows, newest first, keyed by
@@ -243,6 +247,7 @@ func (q *Queries) ListFlowWindowPage(ctx context.Context, arg ListFlowWindowPage
 		arg.PeerKey,
 		arg.Protocol,
 		arg.DstPort,
+		arg.RemoteAddress,
 		arg.CursorStart,
 		arg.CursorID,
 		arg.RowLimit,

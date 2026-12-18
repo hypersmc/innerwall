@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { asProblem, useResource, useWrite } from "@/lib/resource";
 import { DeploymentPreview } from "./DeploymentPreview";
+import { DraftSimulationPanel } from "./DraftSimulationPanel";
 
 async function load() {
 	const [templates, rules] = await Promise.all([listTemplates(), listRulesets()]);
@@ -37,7 +38,7 @@ export function Templates() {
 			<p className="type-dense text-secondary">Draft assignments and flow proposals only. Saving a template does not publish policy or change firewall enforcement. Existing rulesets remain live.</p>
 			{resource.status === "loading" ? <LoadingRow what="templates" /> : resource.status === "error" ? <ProblemNotice what="templates" error={resource.error} onRetry={reload} /> : <>
 				{canEdit && editing ? <TemplateEditor key={editing === "new" ? "new" : editing.id} template={editing === "new" ? null : editing} data={resource.data} onClose={() => { setEditing(null); reload(); }} onSaved={() => { setEditing(null); reload(); }} /> : null}
-				{!editing ? <DeploymentPreview templates={resource.data.templates} rulesets={resource.data.rulesets} onRefresh={reload} /> : null}
+				{!editing ? <><DeploymentPreview templates={resource.data.templates} rulesets={resource.data.rulesets} onRefresh={reload} /><DraftSimulationPanel workloads={resource.data.workloads} /></> : null}
 				{resource.data.templates.length === 0 ? <p className="text-tertiary">No policy templates yet.</p> : null}
 				{resource.data.templates.map((t) => <article key={t.id} className="rounded-panel border border-overlay bg-card p-4">
 					<div className="flex items-center justify-between gap-3">
@@ -72,7 +73,7 @@ function TemplateEditor({ template, data, onClose, onSaved }: { template: Policy
 		try {
 			if (remove && template) await write(() => deleteTemplate(template));
 			else {
-				const input = { name: name.trim(), description, ruleset_ids: rules, workload_ids: hosts, ...(template ? { draft_rules: drafts } : {}) };
+				const input = { name: name.trim(), description, ruleset_ids: rules, workload_ids: hosts, ...(template || drafts.length > 0 ? { draft_rules: drafts } : {}) };
 				if (template) await write(() => updateTemplate(template, input));
 				else await write(() => createTemplate(input));
 			}
@@ -86,6 +87,7 @@ function TemplateEditor({ template, data, onClose, onSaved }: { template: Policy
 	const hostOptions = new Map(data.workloads.map(w => [w.id, w.hostname]));
 	for (const id of rules) if (!ruleOptions.has(id)) ruleOptions.set(id, id);
 	for (const id of hosts) if (!hostOptions.has(id)) hostOptions.set(id, id);
+	for (const draft of drafts) if (!hostOptions.has(draft.workload_id)) hostOptions.set(draft.workload_id, draft.workload_id);
 	return (
 		<form className="flex flex-col gap-3 rounded-panel border border-overlay bg-card p-4" onSubmit={e => { e.preventDefault(); if (!busy && name.trim()) void save(); }}>
 			<h2 className="type-dense-strong">{template ? "Edit draft" : "New draft"}</h2>
@@ -98,10 +100,11 @@ function TemplateEditor({ template, data, onClose, onSaved }: { template: Policy
 				<fieldset className="flex max-h-48 flex-col gap-2 overflow-auto"><legend>Draft workload assignments</legend>
 					{[...hostOptions].map(([id, label]) => <label key={id}><input type="checkbox" checked={hosts.includes(id)} onChange={() => setHosts(toggle(hosts, id))} /> {label}</label>)}
 				</fieldset>
-				{drafts.length > 0 ? <fieldset className="flex flex-col gap-3"><legend className="type-dense-strong">Saved flow proposals</legend>
-					<p className="type-caption text-tertiary">Changes affect draft data only. Use one IPv4 /32 or IPv6 /128 host prefix. Workload identity remains pinned; remove and propose a new flow to change its target.</p>
-					{drafts.map((draft, index) => <DraftRuleEditor key={draft.id ?? index} rule={draft} number={index + 1} workloadName={hostOptions.get(draft.workload_id) ?? draft.workload_id} onChange={next => setDrafts(rows => rows.map((r, i) => i === index ? next : r))} onRemove={() => setDrafts(rows => rows.filter((_, i) => i !== index))} />)}
-				</fieldset> : null}
+				<fieldset className="flex flex-col gap-3"><legend className="type-dense-strong">Draft connection rules</legend>
+					<p className="type-caption text-tertiary">Changes affect draft data only. Use a remote IPv4 or IPv6 CIDR (single host: /32 or /128). Choose which end of the connection the workload represents.</p>
+					{drafts.map((draft, index) => <DraftRuleEditor key={draft.id ?? index} rule={draft} number={index + 1} workloads={hostOptions} onChange={next => setDrafts(rows => rows.map((r, i) => i === index ? next : r))} onRemove={() => setDrafts(rows => rows.filter((_, i) => i !== index))} />)}
+				<Button type="button" variant="secondary" disabled={drafts.length >= 200 || data.workloads.length === 0} onClick={() => setDrafts(rows => [...rows, { workload_id: data.workloads[0]?.id ?? "", direction: "inbound", action: "allow", remote_cidr: "", protocol: "tcp", port: 443 }])}>Add connection rule</Button>
+				</fieldset>
 				{error ? <p role="alert" className="text-status-critical-fg">{error}</p> : null}
 				<div className="flex flex-wrap gap-2">
 					<Button type="submit" disabled={!name.trim() || drafts.some(r => !r.remote_cidr.trim() || (r.protocol !== "icmp" && (!Number.isInteger(r.port) || r.port < 1 || r.port > 65535)))}>Save draft</Button>
@@ -134,17 +137,18 @@ function DraftRuleList({ rules, workloads }: { rules: DraftFlowRule[]; workloads
 	</div>;
 }
 
-function DraftRuleEditor({ rule, number, workloadName, onChange, onRemove }: { rule: DraftFlowRule; number: number; workloadName: string; onChange: (rule: DraftFlowRule) => void; onRemove: () => void }) {
+function DraftRuleEditor({ rule, number, workloads, onChange, onRemove }: { rule: DraftFlowRule; number: number; workloads: Map<string, string>; onChange: (rule: DraftFlowRule) => void; onRemove: () => void }) {
 	const control = "block w-full rounded-control border border-overlay bg-canvas p-2";
 	return <div className="flex flex-col gap-2 rounded-control border border-overlay p-3">
 		<div className="flex flex-wrap items-center justify-between gap-2">
-			<p className="type-dense-strong">{workloadName}</p>
+			<p className="type-dense-strong">{workloads.get(rule.workload_id) ?? rule.workload_id}</p>
 			<Button type="button" variant="secondary" size="sm" onClick={onRemove} aria-label={`Remove proposal ${number}`}>Remove proposal</Button>
 		</div>
 		<div className="grid gap-3 sm:grid-cols-2">
 			<label>Action<select aria-label={`Action ${number}`} className={control} value={rule.action} onChange={e => onChange({ ...rule, action: e.target.value === "block" ? "block" : "allow" })}><option value="allow">Allow</option><option value="block">Block</option></select></label>
 			<label>Direction<select aria-label={`Direction ${number}`} className={control} value={rule.direction} onChange={e => onChange({ ...rule, direction: e.target.value === "outbound" ? "outbound" : "inbound" })}><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select></label>
-			<label>Remote host CIDR<Input aria-label={`Remote host CIDR ${number}`} value={rule.remote_cidr} onChange={e => onChange({ ...rule, remote_cidr: e.target.value })} required /></label>
+			<label>{rule.direction === "inbound" ? "Destination workload" : "Source workload"}<select aria-label={`Workload ${number}`} className={control} value={rule.workload_id} onChange={e => onChange({ ...rule, workload_id: e.target.value })}>{[...workloads].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+			<label>{rule.direction === "inbound" ? "Source CIDR" : "Destination CIDR"}<Input aria-label={`Remote host CIDR ${number}`} value={rule.remote_cidr} onChange={e => onChange({ ...rule, remote_cidr: e.target.value })} required /></label>
 			<label>Protocol<select aria-label={`Protocol ${number}`} className={control} value={rule.protocol} onChange={e => {
 				const protocol = e.target.value as DraftFlowRule["protocol"];
 				onChange({ ...rule, protocol, port: protocol === "icmp" ? 0 : rule.port });

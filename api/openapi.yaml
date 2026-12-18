@@ -1112,6 +1112,53 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /policy-templates/simulation:
+    get:
+      operationId: simulateDrafts
+      tags: [policy]
+      summary: Evaluate saved flow proposals against recorded traffic.
+      description: Read-only sample of up to 500 flow windows and scoped proposal groups; not a firewall verdict.
+      parameters:
+        - name: workload
+          in: query
+          required: true
+          description: The reporting workload.
+          schema:
+            $ref: "#/components/schemas/WorkloadID"
+        - $ref: "#/components/parameters/from"
+        - $ref: "#/components/parameters/to"
+        - $ref: "#/components/parameters/direction"
+        - $ref: "#/components/parameters/service"
+        - name: remote_address
+          in: query
+          description: Exact remote IP filter and direct connection test (requires direction and service).
+          schema:
+            type: string
+        - name: inbound_default
+          in: query
+          schema:
+            type: string
+            enum: [allow, block]
+        - name: outbound_default
+          in: query
+          schema:
+            type: string
+            enum: [allow, block]
+      responses:
+        "200":
+          description: Sample and proposed outcomes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftSimulation"
+        "400":
+          $ref: "#/components/responses/InvalidParameter"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /rulesets:
     get:
       operationId: listRulesets
@@ -2228,6 +2275,84 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
+    ConnectionDecision:
+      type: object
+      required: [current, future, reason, current_mode, legacy_rule_ids]
+      properties:
+        current:
+          type: string
+          enum: [allow, block, unknown]
+        future:
+          type: string
+          enum: [allow, block, conflict, unknown]
+        reason:
+          type: string
+        current_mode:
+          type: string
+        legacy_rule_ids:
+          type: array
+          items:
+            type: string
+    DraftSimulation:
+      type: object
+      required: [page, results, groups]
+      properties:
+        page:
+          $ref: "#/components/schemas/FlowsPage"
+        state_version:
+          $ref: "#/components/schemas/StateVersion"
+        probe:
+          $ref: "#/components/schemas/ConnectionDecision"
+        results:
+          type: array
+          items:
+            type: object
+            required: [flow_id, outcome]
+            properties:
+              decision:
+                $ref: "#/components/schemas/ConnectionDecision"
+              flow_id:
+                type: integer
+              outcome:
+                type: string
+                enum: [allow, block, conflict, no_proposal]
+        groups:
+          type: array
+          items:
+            type: object
+            required: [direction, remote_cidr, protocol, port, outcome, matches]
+            properties:
+              direction:
+                type: string
+                enum: [inbound, outbound]
+              remote_cidr:
+                type: string
+              protocol:
+                $ref: "#/components/schemas/Protocol"
+              port:
+                type: integer
+              outcome:
+                type: string
+                enum: [allow, block, conflict]
+              matches:
+                type: array
+                items:
+                  type: object
+                  required: [template_id, template_name, template_version, rule_id, action]
+                  properties:
+                    template_id:
+                      type: string
+                      format: uuid
+                    template_name:
+                      type: string
+                    template_version:
+                      type: string
+                    rule_id:
+                      type: string
+                      format: uuid
+                    action:
+                      type: string
+                      enum: [allow, block]
     ExternalUser:
       type: object
       required: [id, issuer, subject, display_name, role, disabled, created_at, last_login_at, active_sessions]

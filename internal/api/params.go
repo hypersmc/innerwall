@@ -96,7 +96,8 @@ func (q query) lifecycle(name string) (readmodel.Lifecycle, error) {
 	}
 }
 
-func (q query) workloadID(name string) (*identity.WorkloadID, error) {
+func (q query) workloadID() (*identity.WorkloadID, error) {
+	const name = "workload"
 	s := q.text(name)
 	if s == "" {
 		return nil, nil //nolint:nilnil // absent is a valid outcome

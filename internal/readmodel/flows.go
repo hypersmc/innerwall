@@ -24,6 +24,7 @@ type FlowsRequest struct {
 	Verdict   nolateralv1.PolicyDecision
 	Direction nolateralv1.Direction
 	Peer      string
+	RemoteAddress string
 	Service   *Service
 	Cursor    string
 	// Limit bounds the page; the store's default and maximum apply.
@@ -109,7 +110,7 @@ func (s *Reader) ListFlows(ctx context.Context, req FlowsRequest) (*FlowsPage, e
 	}
 	q := flowstore.WindowPageQuery{
 		WorkloadID: req.Workload, Since: r.From, Until: r.To,
-		Decision: req.Verdict, Direction: req.Direction, PeerKey: req.Peer,
+		Decision: req.Verdict, Direction: req.Direction, PeerKey: req.Peer, RemoteAddress:req.RemoteAddress,
 		Before: before, Limit: limit + 1, // one more tells whether a next page exists
 	}
 	if req.Service != nil {

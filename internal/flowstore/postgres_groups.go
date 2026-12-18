@@ -117,7 +117,7 @@ func (p *Postgres) ListWindowPage(ctx context.Context, q WindowPageQuery) ([]Win
 	}
 	rows, err := p.q.ListFlowWindowPage(ctx, db.ListFlowWindowPageParams{
 		WorkloadID: q.WorkloadID.UUID(), Since: q.Since, Until: q.Until,
-		Decision: int32(q.Decision), Direction: int32(q.Direction), PeerKey: q.PeerKey,
+		Decision: int32(q.Decision), Direction: int32(q.Direction), PeerKey: q.PeerKey, RemoteAddress:q.RemoteAddress,
 		Protocol: int32(q.Protocol), DstPort: int32(q.DstPort),
 		CursorStart: cursorStart, CursorID: cursorID,
 		RowLimit: int32(boundedPageLimit(q.Limit)), //nolint:gosec // bounded above

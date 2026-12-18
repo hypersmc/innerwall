@@ -149,6 +149,7 @@ func TestWriteEndpointsRequireCredential(t *testing.T) {
 	id := s.ruleset.ID.String()
 	routes := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/policy-templates/preview"},
+		{http.MethodGet, "/api/v1/policy-templates/simulation"},
 		{http.MethodGet, "/api/v1/policy-templates"}, {http.MethodPost, "/api/v1/policy-templates"}, {http.MethodGet, "/api/v1/policy-templates/" + id}, {http.MethodPut, "/api/v1/policy-templates/" + id}, {http.MethodDelete, "/api/v1/policy-templates/" + id},
 		{http.MethodGet, "/api/v1/rulesets"}, {http.MethodPost, "/api/v1/rulesets"}, {http.MethodGet, "/api/v1/rulesets/" + id}, {http.MethodPut, "/api/v1/rulesets/" + id}, {http.MethodDelete, "/api/v1/rulesets/" + id},
 		{http.MethodPost, "/api/v1/rulesets/" + id + "/rules"}, {http.MethodGet, "/api/v1/rulesets/" + id + "/rules/" + id}, {http.MethodPut, "/api/v1/rulesets/" + id + "/rules/" + id}, {http.MethodDelete, "/api/v1/rulesets/" + id + "/rules/" + id},

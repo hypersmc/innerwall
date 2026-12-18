@@ -248,6 +248,7 @@ func (s *Server) mount(sf *Surface) {
 	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates", authn.RoleViewer, s.listTemplates)
 	sf.handleProtected(http.MethodPost, APIPrefix+"/policy-templates", authn.RolePolicyOperator, s.createTemplate)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates/preview", authn.RoleViewer, s.previewTemplates)
+	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates/simulation", authn.RoleViewer, s.simulateDrafts)
 	sf.handleProtected(http.MethodGet, APIPrefix+"/policy-templates/{id}", authn.RoleViewer, s.getTemplate)
 	sf.handleProtected(http.MethodPut, APIPrefix+"/policy-templates/{id}", authn.RolePolicyOperator, s.putTemplate)
 	sf.handleProtected(http.MethodDelete, APIPrefix+"/policy-templates/{id}", authn.RolePolicyOperator, s.deleteTemplate)

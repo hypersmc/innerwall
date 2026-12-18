@@ -290,6 +290,9 @@ WHERE workload_id = sqlc.arg(workload_id)
   AND (sqlc.arg(direction)::integer = 0 OR direction = sqlc.arg(direction)::integer)
   AND (sqlc.arg(peer_key)::text = '' OR peer_key = sqlc.arg(peer_key)::text)
   AND (sqlc.arg(protocol)::integer = 0 OR (protocol = sqlc.arg(protocol)::integer AND dst_port = sqlc.arg(dst_port)::integer))
+  AND (sqlc.arg(remote_address)::text = '' OR
+       (direction = 1 AND src_address = sqlc.arg(remote_address)::text) OR
+       (direction = 2 AND dst_address = sqlc.arg(remote_address)::text))
   AND (window_start < sqlc.arg(cursor_start)::timestamptz
        OR (window_start = sqlc.arg(cursor_start)::timestamptz AND id < sqlc.arg(cursor_id)::bigint))
 ORDER BY window_start DESC, id DESC

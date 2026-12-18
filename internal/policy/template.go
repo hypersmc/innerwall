@@ -23,8 +23,8 @@ type Template struct {
 	UpdatedAt   time.Time
 }
 
-// DraftFlowRule pins a proposed connection to a workload ID and a single
-// observed remote address. It has no compiled or published representation.
+// DraftFlowRule pins a proposed connection to a workload ID and a remote
+// address or CIDR. It has no compiled or published representation.
 type DraftFlowRule struct {
 	ID         uuid.UUID `json:"id"`
 	WorkloadID uuid.UUID `json:"workload_id"`
@@ -36,7 +36,7 @@ type DraftFlowRule struct {
 }
 
 // NormalizeDraftRules copies the collection before assigning identities and
-// canonicalizing host prefixes. An omitted collection remains nil on update.
+// canonicalizing prefixes. An omitted collection remains nil on update.
 func NormalizeDraftRules(rules []DraftFlowRule) ([]DraftFlowRule, error) {
 	if rules == nil {
 		return nil, nil
@@ -51,10 +51,10 @@ func NormalizeDraftRules(rules []DraftFlowRule) ([]DraftFlowRule, error) {
 			r.ID = uuid.New()
 		}
 		prefix, err := netip.ParsePrefix(r.RemoteCIDR)
-		if err != nil || prefix.Bits() != prefix.Addr().BitLen() || prefix.Addr().Is4In6() {
+		if err != nil || prefix.Addr().Is4In6() {
 			return nil, ErrInvalidTemplate
 		}
-		r.RemoteCIDR = prefix.String()
+		r.RemoteCIDR = prefix.Masked().String()
 	}
 	return out, nil
 }
@@ -91,7 +91,7 @@ func ValidateTemplate(t *Template) error {
 		}
 		seen[r.ID] = true
 		prefix, err := netip.ParsePrefix(r.RemoteCIDR)
-		if err != nil || prefix.Bits() != prefix.Addr().BitLen() || prefix.Addr().Is4In6() {
+		if err != nil || prefix.Addr().Is4In6() {
 			return ErrInvalidTemplate
 		}
 		switch r.Protocol {
