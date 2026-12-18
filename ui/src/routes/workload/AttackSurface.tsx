@@ -6,6 +6,8 @@ import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { Button } from "@/components/ui/button";
 import { ago, count, stamp } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
+import { FlowProposalButton } from "./FlowProposal";
+import { usePermissions } from "@/auth/permissions";
 
 export const directionalGroupLimit = 200;
 type Service = NonNullable<RollupGroup["keys"]["service"]>;
@@ -63,6 +65,7 @@ export function DirectionalEvidence({ direction, w, evidence, gaps, current = nu
 	onRetry: () => void;
 }) {
 	const inbound = direction === "inbound";
+	const { canEdit } = usePermissions();
 	const evidenceLabel = inbound ? "inbound peer evidence" : "outbound destination evidence";
 	const [selected, setSelected] = useState<string | null>(null);
 	const [visible, setVisible] = useState(8);
@@ -129,7 +132,7 @@ export function DirectionalEvidence({ direction, w, evidence, gaps, current = nu
 			{chosen ? <p className="type-caption text-secondary">Filtered to {chosen.label}{chosen.workloadId ? <> · <Link className="link" to={`/workloads/${encodeURIComponent(chosen.workloadId)}`}>Open workload</Link></> : null}</p> : null}
 			{rows.length > 0 ? <div className="overflow-x-auto rounded-control border border-overlay">
 				<table aria-label={inbound ? "Observed inbound services" : "Observed outbound services"} className="w-full text-left type-caption">
-					<thead className="border-b border-overlay text-secondary"><tr><th scope="col" className="px-2 py-2">{inbound ? "Peer / service" : "Destination / service"}</th><th scope="col" className="px-2 py-2 text-right">Connections</th>{inbound ? <><th scope="col" className="px-2 py-2 text-right">Desired rule matches</th><th scope="col" className="px-2 py-2 text-right">Draft rule matches</th></> : null}</tr></thead>
+					<thead className="border-b border-overlay text-secondary"><tr><th scope="col" className="px-2 py-2">{inbound ? "Peer / service" : "Destination / service"}</th><th scope="col" className="px-2 py-2 text-right">Connections</th>{inbound ? <><th scope="col" className="px-2 py-2 text-right">Desired rule matches</th><th scope="col" className="px-2 py-2 text-right">Draft rule matches</th></> : null}{canEdit ? <th scope="col" className="px-2 py-2 text-right">Policy</th> : null}</tr></thead>
 					<tbody>{rows.slice(0, visible).map(group => {
 						const peer = peerIdentity(group.keys.peer);
 						const svc = group.keys.service;
@@ -139,6 +142,7 @@ export function DirectionalEvidence({ direction, w, evidence, gaps, current = nu
 							<td className="max-w-[200px] px-2 py-2"><button type="button" className="block break-words text-left text-primary hover:underline" onClick={() => select(peer.key)}>{peer.label}</button><span className="type-mono-xs text-secondary">{serviceLabel(svc)} · {ago(group.last_seen)}</span></td>
 							<td className="px-2 py-2 text-right tabular-nums">{count(group.connection_count)}</td>
 							{inbound ? <><td className="px-2 py-2 text-right tabular-nums">{currentCount ?? "—"}</td><td className="px-2 py-2 text-right tabular-nums">{draftCount ?? "—"}</td></> : null}
+							{canEdit ? <td className="px-2 py-2 text-right"><FlowProposalButton flow={{ workload: w.id, workloadName: w.hostname, direction, peer: group.keys.peer, service: svc }} /></td> : null}
 						</tr>;
 					})}</tbody>
 				</table>
