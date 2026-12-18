@@ -72,3 +72,22 @@ rule or set membership readback. Visibility and simulation do not enforce
 unmatched traffic, Windows enforcement is not supported in this release,
 and outbound flow visibility is not outbound enforcement. The tab adds no
 write endpoint, migration, capability gate, or agent contract change.
+
+## Inbound Attack Surface observation
+
+The workload Protection tab reads the existing inbound `peer,service` rollup
+for the workload and selected screen range. It requests up to 200 groups
+ranked by recorded connections. The graph shows at most four returned peer
+identities; the underlying table can inspect every returned group. Counts
+of deduplicated peer identities are lower bounds when the result is
+truncated and are not counts of hosts within an address group. Coverage
+bounds and known telemetry gaps remain visible.
+
+Desired and saved-draft service comparisons count rendered rules matching
+the observed service protocol and port only. They are intentionally not
+source-address admission results, enforcement decisions or reachability
+estimates. The grouped read does not resolve each historical source IP
+behind a stored workload/group identity. Unknown policy, missing preview,
+and unavailable evidence are not treated as zero. Draft results remain
+hypothetical. No new API, storage, policy distribution, or enforcement
+semantics are introduced.
