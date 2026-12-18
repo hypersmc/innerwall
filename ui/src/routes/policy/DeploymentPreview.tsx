@@ -55,7 +55,7 @@ export function DeploymentPreview({ templates, rulesets, onRefresh }: { template
 			<h2 className="type-dense-strong">Deployment Preview</h2>
 			<Button variant="secondary" disabled={busy} onClick={() => void run()}>{busy ? "Rendering…" : result ? "Check revision and refresh" : "Generate preview"}</Button>
 		</div>
-		<p className="type-caption text-tertiary">Saved drafts only. Hypothetical inbound rules compared with controller desired state, not installed firewall rules. No deployment or enforcement action is available.</p>
+		<p className="type-caption text-tertiary">Saved drafts only. Hypothetical inbound rules compared with controller desired state, not installed firewall rules. Saved flow proposals are not rendered yet. No deployment or enforcement action is available.</p>
 		{error ? <p role="alert" className="text-status-critical-fg">Preview failed: {error}. Any previous result is not verified.</p> : null}
 		{result ? <>
 			{result.diff.stale ? <p role="status" className="text-status-warn-fg">Previous preview is stale. State changed; the results below have been recomputed from the latest snapshot.</p> : null}

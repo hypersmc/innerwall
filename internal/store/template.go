@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -12,15 +13,18 @@ import (
 )
 
 // Template reads use a single statement so membership and version share a snapshot.
-const templateSelect = `SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+const templateSelect = `SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at, t.draft_rules,
  ARRAY(SELECT ruleset_id FROM policy_template_rulesets WHERE template_id=t.id ORDER BY ruleset_id),
  ARRAY(SELECT workload_id FROM policy_template_draft_assignments WHERE template_id=t.id ORDER BY workload_id)
  FROM policy_templates t WHERE t.region_id='default'`
 
 func scanTemplate(row pgx.Row) (policy.Template, error) {
 	var t policy.Template
-	err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Version, &t.CreatedAt, &t.UpdatedAt, &t.RulesetIDs, &t.WorkloadIDs)
-	return t, err
+	var raw []byte
+	if err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Version, &t.CreatedAt, &t.UpdatedAt, &raw, &t.RulesetIDs, &t.WorkloadIDs); err != nil {
+		return t, err
+	}
+	return t, json.Unmarshal(raw, &t.DraftRules)
 }
 
 func (s *Store) GetTemplate(ctx context.Context, id uuid.UUID) (*policy.Template, error) {
@@ -62,19 +66,40 @@ func templateWriteError(err error) error {
 }
 
 func replaceTemplateMembers(ctx context.Context, tx pgx.Tx, t *policy.Template) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM policy_template_rulesets WHERE template_id=$1", t.ID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM policy_template_rulesets WHERE template_id=$1 AND NOT (ruleset_id = ANY($2::uuid[]))", t.ID, append([]uuid.UUID{}, t.RulesetIDs...)); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM policy_template_draft_assignments WHERE template_id=$1", t.ID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM policy_template_draft_assignments WHERE template_id=$1 AND NOT (workload_id = ANY($2::uuid[]))", t.ID, append([]uuid.UUID{}, t.WorkloadIDs...)); err != nil {
 		return err
 	}
 	for _, id := range t.RulesetIDs {
-		if _, err := tx.Exec(ctx, "INSERT INTO policy_template_rulesets(template_id,ruleset_id) VALUES($1,$2)", t.ID, id); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO policy_template_rulesets(template_id,ruleset_id) VALUES($1,$2) ON CONFLICT DO NOTHING", t.ID, id); err != nil {
 			return err
 		}
 	}
 	for _, id := range t.WorkloadIDs {
-		if _, err := tx.Exec(ctx, "INSERT INTO policy_template_draft_assignments(template_id,workload_id) VALUES($1,$2)", t.ID, id); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO policy_template_draft_assignments(template_id,workload_id) VALUES($1,$2) ON CONFLICT DO NOTHING", t.ID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Draft target references are validated in the same transaction. They are
+// independent of ruleset assignments and cannot broaden their scope.
+func checkDraftTargets(ctx context.Context, tx pgx.Tx, rules []policy.DraftFlowRule) error {
+	seen := make(map[uuid.UUID]bool)
+	for _, rule := range rules {
+		if seen[rule.WorkloadID] {
+			continue
+		}
+		seen[rule.WorkloadID] = true
+		var id uuid.UUID
+		err := tx.QueryRow(ctx, "SELECT id FROM workloads WHERE id=$1 AND region_id='default' FOR KEY SHARE", rule.WorkloadID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return policy.ErrInvalidTemplate
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -82,13 +107,31 @@ func replaceTemplateMembers(ctx context.Context, tx pgx.Tx, t *policy.Template) 
 }
 
 func (s *Store) CreateTemplate(ctx context.Context, t *policy.Template) error {
-	if err := policy.ValidateTemplate(t); err != nil {
-		return err
+	if t == nil {
+		return policy.ErrInvalidTemplate
 	}
 	next := *t
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO policy_templates(id,name,description) VALUES($1,$2,$3)
- RETURNING version,created_at,updated_at`, t.ID, t.Name, t.Description).Scan(&next.Version, &next.CreatedAt, &next.UpdatedAt); err != nil {
+	rules, err := policy.NormalizeDraftRules(t.DraftRules)
+	if err != nil {
+		return err
+	}
+	if rules == nil {
+		rules = []policy.DraftFlowRule{}
+	}
+	next.DraftRules = rules
+	if err := policy.ValidateTemplate(&next); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := checkDraftTargets(ctx, tx, rules); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO policy_templates(id,name,description,draft_rules) VALUES($1,$2,$3,$4)
+ RETURNING version,created_at,updated_at`, t.ID, t.Name, t.Description, raw).Scan(&next.Version, &next.CreatedAt, &next.UpdatedAt); err != nil {
 			return err
 		}
 		return replaceTemplateMembers(ctx, tx, t)
@@ -102,13 +145,22 @@ func (s *Store) CreateTemplate(ctx context.Context, t *policy.Template) error {
 
 // UpdateTemplate requires an exact version; stale writes never replace membership.
 func (s *Store) UpdateTemplate(ctx context.Context, t *policy.Template, expect string) error {
-	if err := policy.ValidateTemplate(t); err != nil {
-		return err
+	if t == nil {
+		return policy.ErrInvalidTemplate
 	}
 	next := *t
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	rules, err := policy.NormalizeDraftRules(t.DraftRules)
+	if err != nil {
+		return err
+	}
+	next.DraftRules = rules
+	if err := policy.ValidateTemplate(&next); err != nil {
+		return err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var version int64
-		err := tx.QueryRow(ctx, "SELECT version FROM policy_templates WHERE id=$1 AND region_id='default' FOR UPDATE", t.ID).Scan(&version)
+		var previous []byte
+		err := tx.QueryRow(ctx, "SELECT version,draft_rules FROM policy_templates WHERE id=$1 AND region_id='default' FOR UPDATE", t.ID).Scan(&version, &previous)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return policy.ErrTemplateUnknown
 		}
@@ -118,8 +170,24 @@ func (s *Store) UpdateTemplate(ctx context.Context, t *policy.Template, expect s
 		if expect != policy.FormatVersion(version) {
 			return &policy.VersionMismatchError{Current: policy.FormatVersion(version)}
 		}
-		if err := tx.QueryRow(ctx, `UPDATE policy_templates SET name=$2,description=$3,version=version+1,updated_at=now()
- WHERE id=$1 RETURNING version,created_at,updated_at`, t.ID, t.Name, t.Description).Scan(&next.Version, &next.CreatedAt, &next.UpdatedAt); err != nil {
+		raw := previous
+		if rules == nil {
+			// Old clients omit draft_rules. Preserve the existing collection.
+			if err := json.Unmarshal(previous, &next.DraftRules); err != nil {
+				return err
+			}
+		} else {
+			if err := checkDraftTargets(ctx, tx, rules); err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(rules)
+			if err != nil {
+				return err
+			}
+			raw = encoded
+		}
+		if err := tx.QueryRow(ctx, `UPDATE policy_templates SET name=$2,description=$3,draft_rules=$4,version=version+1,updated_at=now()
+ WHERE id=$1 RETURNING version,created_at,updated_at`, t.ID, t.Name, t.Description, raw).Scan(&next.Version, &next.CreatedAt, &next.UpdatedAt); err != nil {
 			return err
 		}
 		return replaceTemplateMembers(ctx, tx, t)

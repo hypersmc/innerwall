@@ -94,3 +94,21 @@ it("refreshes template cards and uses authored rule descriptions for overlaps", 
 	expect(screen.queryByTitle("r2/tcp")).not.toBeInTheDocument();
 	expect(calls.every(c => c.method === "GET")).toBe(true);
 });
+
+it("edits and removes saved flow proposals with the template version", async () => {
+	const a = { id: "p1", workload_id: "host", direction: "inbound", action: "allow", remote_cidr: "192.0.2.1/32", protocol: "tcp", port: 443 };
+	const b = { ...a, id: "p2", direction: "outbound", action: "block" };
+	const template = { id: "t1", name: "Baseline", description: "", version: "1", ruleset_ids: [], workload_ids: [], draft_rules: [a, b] };
+	const { calls } = mockSurface([
+		{ method: "GET", path, reply: { status: 200, json: [template] } },
+		{ method: "PUT", path: path + "/t1", reply: { status: 200, json: { ...template, version: "2" } } },
+		...freshInstall,
+	]);
+	renderApp("/policy/templates");
+	expect(await screen.findByRole("table", { name: "Saved flow proposals" })).toHaveTextContent("192.0.2.1/32");
+	await userEvent.click(screen.getByRole("button", { name: "Edit Baseline" }));
+	await userEvent.selectOptions(screen.getByLabelText("Action 1"), "block");
+	await userEvent.click(screen.getByRole("button", { name: "Remove proposal 2" }));
+	await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
+	await waitFor(() => expect(calls.filter(c => c.method !== "GET")).toEqual([{ method: "PUT", path: path + "/t1", body: { name: "Baseline", description: "", ruleset_ids: [], workload_ids: [], draft_rules: [{ ...a, action: "block" }] } }]));
+});

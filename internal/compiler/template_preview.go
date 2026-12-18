@@ -54,6 +54,9 @@ func PreviewTemplates(in *Inputs, previous *Effective, templates []policy.Templa
 	}
 	result := &TemplatePreview{Future: future, Warnings: []string{}, Workloads: in.Workloads, Assigned: make(map[identity.WorkloadID][]TemplateRuleSource)}
 	for _, t := range templates {
+		if len(t.DraftRules) > 0 {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Template %s: %d saved flow proposals are not rendered by the current preview.", t.Name, len(t.DraftRules)))
+		}
 		for _, wid := range t.WorkloadIDs {
 			p, ok := future[identity.FromUUID(wid)]
 			if !ok {

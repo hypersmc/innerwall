@@ -25,6 +25,7 @@ type templateInput struct {
  Description string `json:"description"`
  RulesetIDs []uuid.UUID `json:"ruleset_ids"`
  WorkloadIDs []uuid.UUID `json:"workload_ids"`
+ DraftRules []policy.DraftFlowRule `json:"draft_rules"`
 }
 type templateOutput struct {
  templateInput
@@ -34,7 +35,7 @@ type templateOutput struct {
  UpdatedAt time.Time `json:"updated_at"`
 }
 func templateJSON(t *policy.Template) templateOutput {
- return templateOutput{templateInput:templateInput{Name:t.Name,Description:t.Description,RulesetIDs:append([]uuid.UUID{},t.RulesetIDs...),WorkloadIDs:append([]uuid.UUID{},t.WorkloadIDs...)},ID:t.ID,Version:policy.FormatVersion(t.Version),CreatedAt:t.CreatedAt,UpdatedAt:t.UpdatedAt}
+ return templateOutput{templateInput:templateInput{Name:t.Name,Description:t.Description,RulesetIDs:append([]uuid.UUID{},t.RulesetIDs...),WorkloadIDs:append([]uuid.UUID{},t.WorkloadIDs...),DraftRules:append([]policy.DraftFlowRule{},t.DraftRules...)},ID:t.ID,Version:policy.FormatVersion(t.Version),CreatedAt:t.CreatedAt,UpdatedAt:t.UpdatedAt}
 }
 func (s *Server) templateError(w http.ResponseWriter,err error) {
  switch {
@@ -68,7 +69,7 @@ func (s *Server) createTemplate(w http.ResponseWriter,r *http.Request) {
  if s.templates==nil {writeProblem(w,problemInternal);return}
  var in templateInput
  if !decodeJSON(w,r,&in){return}
- t:=&policy.Template{ID:uuid.New(),Name:in.Name,Description:in.Description,RulesetIDs:in.RulesetIDs,WorkloadIDs:in.WorkloadIDs}
+ t:=&policy.Template{ID:uuid.New(),Name:in.Name,Description:in.Description,RulesetIDs:in.RulesetIDs,WorkloadIDs:in.WorkloadIDs,DraftRules:in.DraftRules}
  if err:=s.templates.CreateTemplate(r.Context(),t);err!=nil{s.templateError(w,err);return}
  w.Header().Set("ETag",versionTag(policy.FormatVersion(t.Version)))
  w.Header().Set("Location",APIPrefix+"/policy-templates/"+t.ID.String())
@@ -80,7 +81,7 @@ func (s *Server) putTemplate(w http.ResponseWriter,r *http.Request) {
  version,ok:=ifMatch(w,r);if !ok{return}
  var in templateInput
  if !decodeJSON(w,r,&in){return}
- t:=&policy.Template{ID:id,Name:in.Name,Description:in.Description,RulesetIDs:in.RulesetIDs,WorkloadIDs:in.WorkloadIDs}
+ t:=&policy.Template{ID:id,Name:in.Name,Description:in.Description,RulesetIDs:in.RulesetIDs,WorkloadIDs:in.WorkloadIDs,DraftRules:in.DraftRules}
  if err:=s.templates.UpdateTemplate(r.Context(),t,version);err!=nil{s.templateError(w,err);return}
  w.Header().Set("ETag",versionTag(policy.FormatVersion(t.Version)))
  writeJSON(w,templateJSON(t))

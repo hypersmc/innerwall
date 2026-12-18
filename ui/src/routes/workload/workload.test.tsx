@@ -2296,3 +2296,44 @@ describe("flow-to-policy proposals", () => {
 		expect(calls.some(c => c.method !== "GET")).toBe(false);
 	});
 });
+
+it("saves an outbound block proposal into an existing template without changing its assignments", async () => {
+	const outbound = { ...flow({}), direction: "outbound" as const, dst_address: "192.0.2.9", peer: { kind: "address" as const, address: "192.0.2.9", labels: {} } };
+	const template = { id: "template-1", name: "Review", description: "", version: "2", ruleset_ids: ["existing-ruleset"], workload_ids: ["existing-workload"], draft_rules: [] };
+	const { calls } = surface({
+		flows: () => ({ flows: [outbound], next_cursor: null }),
+		extra: [
+			{ method: "GET", path: "/api/v1/policy-templates", reply: { status: 200, json: [template] } },
+			{ method: "PUT", path: "/api/v1/policy-templates/template-1", reply: { status: 200, json: { ...template, version: "3" } } },
+		],
+	});
+	const user = userEvent.setup();
+	renderApp(`/workloads/${db.id}/outbound`);
+	await user.click(await screen.findByRole("button", { name: "Propose policy for 192.0.2.9 TCP 5432" }));
+	const dialog = await screen.findByRole("dialog", { name: "Policy proposal" });
+	await user.click(within(dialog).getByRole("radio", { name: "Block" }));
+	await user.click(within(dialog).getByRole("button", { name: "Save as draft" }));
+	await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save in template" })).toBeEnabled());
+	await user.click(within(dialog).getByRole("button", { name: "Save in template" }));
+	expect(await within(dialog).findByText(/Saved in Review/)).toBeInTheDocument();
+	expect(calls.filter(c => c.method !== "GET")).toEqual([{ method: "PUT", path: "/api/v1/policy-templates/template-1", body: { name: "Review", description: "", ruleset_ids: ["existing-ruleset"], workload_ids: ["existing-workload"], draft_rules: [{ workload_id: db.id, direction: "outbound", action: "block", remote_cidr: "192.0.2.9/32", protocol: "tcp", port: 5432 }] } }]);
+});
+
+it("creates a new template with a pinned inbound allow proposal but no live ruleset or draft assignment", async () => {
+	const { calls } = surface({
+		extra: [
+			{ method: "GET", path: "/api/v1/policy-templates", reply: { status: 200, json: [] } },
+			{ method: "POST", path: "/api/v1/policy-templates", reply: { status: 201, json: { name: "New review" } } },
+		],
+	});
+	const user = userEvent.setup();
+	renderApp(`/workloads/${db.id}/flows`);
+	await user.click(await screen.findByRole("button", { name: "Propose policy for web-1 TCP 5432" }));
+	const dialog = await screen.findByRole("dialog", { name: "Policy proposal" });
+	await user.click(within(dialog).getByRole("radio", { name: "Allow" }));
+	await user.click(within(dialog).getByRole("button", { name: "Save as draft" }));
+	await user.type(await within(dialog).findByLabelText("New template name"), "New review");
+	await user.click(within(dialog).getByRole("button", { name: "Save in template" }));
+	expect(await within(dialog).findByText(/Saved in New review/)).toBeInTheDocument();
+	expect(calls.filter(c => c.method !== "GET")).toEqual([{ method: "POST", path: "/api/v1/policy-templates", body: { name: "New review", description: "", ruleset_ids: [], workload_ids: [], draft_rules: [{ workload_id: db.id, direction: "inbound", action: "allow", remote_cidr: "10.0.0.10/32", protocol: "tcp", port: 5432 }] } }]);
+});

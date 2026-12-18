@@ -2150,7 +2150,7 @@ components:
   schemas:
     PolicyTemplate:
       type: object
-      required: [id, name, description, ruleset_ids, workload_ids, version, created_at, updated_at]
+      required: [id, name, description, ruleset_ids, workload_ids, version, created_at, updated_at, draft_rules]
       properties:
         id:
           type: string
@@ -2169,6 +2169,10 @@ components:
           items:
             type: string
             format: uuid
+        draft_rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftFlowRule"
         version:
           type: string
         created_at:
@@ -2195,6 +2199,35 @@ components:
           items:
             type: string
             format: uuid
+        draft_rules:
+          type: array
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/DraftFlowRule"
+    DraftFlowRule:
+      type: object
+      required: [workload_id, direction, action, remote_cidr, protocol, port]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workload_id:
+          type: string
+          format: uuid
+        direction:
+          type: string
+          enum: [inbound, outbound]
+        action:
+          type: string
+          enum: [allow, block]
+        remote_cidr:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        port:
+          type: integer
+          minimum: 0
+          maximum: 65535
     ExternalUser:
       type: object
       required: [id, issuer, subject, display_name, role, disabled, created_at, last_login_at, active_sessions]
