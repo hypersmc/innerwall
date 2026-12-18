@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { listFlows } from "@/api/fleet";
+import { usePermissions } from "@/auth/permissions";
 import type { Flow, FlowsPage, RenderedPolicy, Verdict } from "@/api/schema";
 import { LabelChip, VerdictPill, verdicts } from "@/components/fleet/status";
 import { LoadingRow, ProblemNotice } from "@/components/Problem";
@@ -9,6 +10,7 @@ import { count, labelPairs, since } from "@/lib/format";
 import { asProblem, useResource } from "@/lib/resource";
 import { cn } from "@/lib/utils";
 import { FilterPanel, type Filters, type FilterValue } from "./FilterPanel";
+import { FlowProposalButton } from "./FlowProposal";
 import type { ScreenRange, ScreenRangeKey } from "./range";
 import { indexRules, matchedRule, peerNote, type RuleIndex } from "./rules";
 
@@ -82,6 +84,7 @@ export function FlowsTab({
 	total: number | undefined;
 	policy: RenderedPolicy | null;
 }) {
+	const { canEdit } = usePermissions();
 	const [pages, setPages] = useState<FlowsPage[]>([]);
 	const [more, setMore] = useState<{ loading: boolean; error?: string }>({
 		loading: false,
@@ -246,11 +249,12 @@ export function FlowsTab({
 								<th className={th}>Matched rule</th>
 								<th className={cn(th, "text-right")}>Conns</th>
 								<th className={cn(th, "pr-4 text-right")}>Last seen</th>
+								{canEdit ? <th className={cn(th, "text-right")}>Policy</th> : null}
 							</tr>
 						</thead>
 						<tbody>
 							{rows.map((f) => (
-								<Row key={f.id} f={f} rules={rules} process={process} />
+								<Row key={f.id} f={f} rules={rules} process={process} workload={workload} workloadName={pages[0]?.workload.hostname} canEdit={canEdit} />
 							))}
 						</tbody>
 					</table>
@@ -305,10 +309,16 @@ function Row({
 	f,
 	rules,
 	process,
+	workload,
+	workloadName,
+	canEdit,
 }: {
 	f: Flow;
 	rules: RuleIndex;
 	process: boolean;
+	workload: string;
+	workloadName?: string;
+	canEdit: boolean;
 }) {
 	const rule = matchedRule(f, rules);
 	const labels = f.peer.workload_id ? labelPairs(f.peer.labels) : [];
@@ -364,6 +374,7 @@ function Row({
 			<td className={cn(td, "pr-4 text-right type-mono-data text-secondary")}>
 				{since(f.last_seen)}
 			</td>
+			{canEdit ? <td className={cn(td, "text-right")}><FlowProposalButton flow={{ workload, workloadName, direction: f.direction, peer: f.peer, address: remoteAddress(f), service: f.service }} /></td> : null}
 		</tr>
 	);
 }

@@ -2242,3 +2242,57 @@ describe("credential card", () => {
 		expect(p.querySelector("[data-slot=status-glyph]")).toBeNull();
 	});
 });
+
+describe("flow-to-policy proposals", () => {
+	it("previews only a single observed inbound source and port without writes", async () => {
+		const { calls } = surface({
+			extra: [
+				{ method: "POST", path: "/api/v1/selectors/preview", reply: { status: 200, json: { count: 1, matched: [{ id: db.id, hostname: db.hostname, labels: db.labels }] } } },
+				{ method: "POST", path: "/api/v1/policies/render-dryrun", reply: { status: 200, json: { state_version: "0", stale: false, workloads: [] } } },
+			],
+		});
+		const user = userEvent.setup();
+		renderApp(`/workloads/${db.id}/flows`);
+		await user.click(await screen.findByRole("button", { name: "Propose policy for web-1 TCP 5432" }));
+		const dialog = await screen.findByRole("dialog", { name: "Policy proposal" });
+		expect(dialog).toHaveTextContent("10.0.0.10/32");
+		await user.click(within(dialog).getByRole("radio", { name: "Block" }));
+		expect(within(dialog).getByRole("button", { name: "Preview allow rule" })).toBeDisabled();
+		expect(dialog).toHaveTextContent("Explicit block rules are not supported");
+		await user.click(within(dialog).getByRole("radio", { name: "Allow" }));
+		await user.click(within(dialog).getByRole("button", { name: "Preview allow rule" }));
+		expect(await within(dialog).findByText("0 affected workloads")).toBeInTheDocument();
+		expect(calls.filter(c => c.method !== "GET").map(c => c.path)).toEqual(["/api/v1/selectors/preview", "/api/v1/policies/render-dryrun"]);
+		expect(calls.find(c => c.path === "/api/v1/policies/render-dryrun")?.body).toMatchObject({
+			state_version: "0",
+			rulesets: [{ scope: { env: ["prod"], role: ["db"] }, rules: [{ direction: "inbound", peers: [{ cidr: "10.0.0.10/32" }], entries: [{ protocol: "tcp", ports: ["5432"] }] }] }],
+		});
+	});
+	it("does not render a proposal if the destination label scope is shared", async () => {
+		const { calls } = surface({
+			attack: observedAllowed as Rollup,
+			extra: [{ method: "POST", path: "/api/v1/selectors/preview", reply: { status: 200, json: { count: 2, matched: [{ id: db.id }, { id: "another" }] } } }],
+		});
+		const user = userEvent.setup();
+		renderApp(`/workloads/${db.id}/protection`);
+		await user.click(await screen.findByRole("button", { name: "Propose policy for 10.0.4.9 TCP 5432" }));
+		const dialog = await screen.findByRole("dialog", { name: "Policy proposal" });
+		await user.click(within(dialog).getByRole("radio", { name: "Allow" }));
+		await user.click(within(dialog).getByRole("button", { name: "Preview allow rule" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("do not uniquely select");
+		expect(calls.some(c => c.path === "/api/v1/policies/render-dryrun")).toBe(false);
+	});
+	it("keeps an outbound proposal as intent only, with source and destination correctly oriented", async () => {
+		const outbound = { ...flow({}), direction: "outbound" as const, dst_address: "192.0.2.9", peer: { kind: "address" as const, address: "192.0.2.9", labels: {} } };
+		const { calls } = surface({ flows: () => ({ flows: [outbound], next_cursor: null }) });
+		const user = userEvent.setup();
+		renderApp(`/workloads/${db.id}/outbound`);
+		await user.click(await screen.findByRole("button", { name: "Propose policy for 192.0.2.9 TCP 5432" }));
+		const dialog = await screen.findByRole("dialog", { name: "Policy proposal" });
+		expect(dialog).toHaveTextContent("Sourcedb-1Destination192.0.2.9");
+		await user.click(within(dialog).getByRole("radio", { name: "Allow" }));
+		expect(within(dialog).getByRole("button", { name: "Preview allow rule" })).toBeDisabled();
+		expect(dialog).toHaveTextContent("Outbound policy rendering is not supported");
+		expect(calls.some(c => c.method !== "GET")).toBe(false);
+	});
+});
