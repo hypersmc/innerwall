@@ -86,17 +86,17 @@ export function WorkloadDetail() {
 		() => getRenderedPolicy(id),
 		[id],
 	);
-	const { resource: flowTotals } = useResource(
+	const { resource: flowTotals, reload: reloadFlowTotals } = useResource(
 		() =>
 			getRollup({ group_by: "rule", direction: "inbound", workload: id, from: range.from, limit: 1 }),
 		[id, range.from],
 	);
-	const { resource: outboundTotals } = useResource(
+	const { resource: outboundTotals, reload: reloadOutboundTotals } = useResource(
 		() =>
 			getRollup({ group_by: "rule", direction: "outbound", workload: id, from: range.from, limit: 1 }),
 		[id, range.from],
 	);
-	const { resource: gaps } = useResource(
+	const { resource: gaps, reload: reloadGaps } = useResource(
 		() => getGaps({ workload: id, from: range.from, limit: gapsShown + 1 }),
 		[id, range.from],
 	);
@@ -200,9 +200,14 @@ export function WorkloadDetail() {
 					inboundFlows={flowTotals.status === "ready" ? flowTotals.data.totals.flow_count : null}
 					outboundFlows={outboundTotals.status === "ready" ? outboundTotals.data.totals.flow_count : null}
 					rangeLabel={range.text}
+					rangeFrom={range.from}
+					gaps={gaps}
 					onRefresh={() => {
 						reload();
 						reloadPolicy();
+						reloadFlowTotals();
+						reloadOutboundTotals();
+						reloadGaps();
 					}}
 				/>
 			) : null}

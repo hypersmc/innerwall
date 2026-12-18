@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { RenderedPolicy, Workload } from "@/api/schema";
+import { getRollup } from "@/api/fleet";
+import type { EvidenceGaps, RenderedPolicy, Workload } from "@/api/schema";
 import { previewTemplates, type TemplatePreview } from "@/api/templates";
 import { ModePill } from "@/components/fleet/status";
 import { Icon } from "@/components/Icon";
@@ -8,7 +9,9 @@ import { LoadingRow, ProblemNotice } from "@/components/Problem";
 import { Button } from "@/components/ui/button";
 import { activationLabel, countsText, reconciliationText, revision, setPeersText, shortId } from "@/lib/effective";
 import { ago, count } from "@/lib/format";
-import { asProblem, type Resource, useWrite } from "@/lib/resource";
+import { asProblem, type Resource, useResource, useWrite } from "@/lib/resource";
+
+import { AttackSurfaceEvidence, attackGroupLimit } from "./AttackSurface";
 
 const card = "flex min-w-0 flex-col gap-3 rounded-panel border border-overlay bg-card p-5";
 const hint = "type-caption text-tertiary";
@@ -20,14 +23,20 @@ function Stamp({ value }: { value: string | null }) {
 
 // This tab deliberately has no mode or enforcement writes. The workload
 // read is the source of agent evidence; rendered-policy is desired only.
-export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLabel, onRefresh }: {
+export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLabel, rangeFrom, gaps, onRefresh }: {
 	w: Workload;
 	policy: Resource<RenderedPolicy>;
 	inboundFlows: number | null;
 	outboundFlows: number | null;
 	rangeLabel: string;
+	rangeFrom: string;
+	gaps: Resource<EvidenceGaps>;
 	onRefresh: () => void;
 }) {
+	const { resource: attackEvidence, reload: reloadAttackEvidence } = useResource(
+		() => getRollup({ group_by: "peer,service", direction: "inbound", workload: w.id, from: rangeFrom, limit: attackGroupLimit, order: "connections" }),
+		[w.id, rangeFrom],
+	);
 	const d = w.sync.inbound.desired;
 	const e = w.sync.inbound.effective;
 	const r = w.sync.inbound.reconciliation;
@@ -57,9 +66,9 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 			<div className="mx-auto flex max-w-[1440px] flex-col gap-6">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="flex flex-col gap-1"><h2 className="type-page-title text-primary">Protection</h2><p className="type-dense text-secondary">Traffic exposure and policy status for {w.hostname || w.id}</p></div>
-					<Button variant="secondary" onClick={onRefresh}>Refresh agent and desired state</Button>
+					<Button variant="secondary" onClick={() => { onRefresh(); reloadAttackEvidence(); }}>Refresh agent and desired state</Button>
 				</div>
-				<div className="grid gap-4 lg:grid-cols-2">
+				<div className="grid items-start gap-4 lg:grid-cols-2">
 					<section aria-label="Attack Surface" className={card}>
 						<div className="flex flex-wrap items-start justify-between gap-3">
 							<div className="flex items-center gap-3">
@@ -68,7 +77,7 @@ export function ProtectionTab({ w, policy, inboundFlows, outboundFlows, rangeLab
 							</div>
 							{windows ? <span className="rounded-full border border-overlay px-2.5 py-1 type-control text-secondary">Visibility only</span> : <span className="flex items-center gap-1.5"><span className={hint}>Desired</span><ModePill mode={d?.mode ?? w.mode} /></span>}
 						</div>
-						<TrafficDiagram direction="inbound" />
+						<AttackSurfaceEvidence w={w} evidence={attackEvidence} gaps={gaps} current={desiredRules !== null && policy.status === "ready" ? policy.data.rules : null} proposed={future && !error && !busy && (!diff || diff.version === d?.revision) ? future.rules : null} onRetry={reloadAttackEvidence} />
 						<div className="grid grid-cols-2 divide-x divide-hairline rounded-control border border-overlay">
 							<Metric label="Recorded inbound flows" value={inboundFlows} />
 							<Metric label="Listening services" value={w.listening_services.length} />
