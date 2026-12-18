@@ -231,7 +231,7 @@ function FuturePolicy({ preview, busy, error, future, diff, run }: {
 	return (
 		<section aria-label="Future policy preview" className={card}>
 			<CardHeading label="Future Policy" description="Saved template preview" icon="clock" />
-			<p className={hint}>Hypothetical inbound rules for this workload from saved template assignments. Not published or installed.</p>
+			<p className={hint}>Hypothetical inbound rules for this workload from saved template assignments. Saved flow proposals are excluded. Not published or installed.</p>
 			{error ? <p role="alert" className="type-dense text-status-warn-fg">{error}. Previous preview is not verified.</p> : null}
 			{preview ? <>
 				{preview.diff.stale ? <p role="status" className="type-dense text-status-warn-fg">Previous draft preview was stale; recomputed from the latest snapshot.</p> : null}

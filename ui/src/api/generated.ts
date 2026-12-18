@@ -1030,6 +1030,19 @@ export interface components {
                 state: components["schemas"]["ReconciliationState"];
             } | null;
         };
+        DraftFlowRule: {
+            /** @enum {string} */
+            action: "allow" | "block";
+            /** @enum {string} */
+            direction: "inbound" | "outbound";
+            /** Format: uuid */
+            id?: string;
+            port: number;
+            protocol: components["schemas"]["Protocol"];
+            remote_cidr: string;
+            /** Format: uuid */
+            workload_id: string;
+        };
         /** @description What rendering the hypothetical set would change, per workload. */
         DryRunResult: {
             stale: boolean;
@@ -1257,6 +1270,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
+            draft_rules: components["schemas"]["DraftFlowRule"][];
             /** Format: uuid */
             id: string;
             name: string;
@@ -1268,6 +1282,7 @@ export interface components {
         };
         PolicyTemplateInput: {
             description?: string;
+            draft_rules?: components["schemas"]["DraftFlowRule"][];
             name: string;
             ruleset_ids?: string[];
             workload_ids?: string[];

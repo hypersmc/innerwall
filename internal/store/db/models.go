@@ -191,6 +191,7 @@ type PolicyTemplate struct {
 	Version     int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	DraftRules  []byte
 }
 
 type PolicyTemplateDraftAssignment struct {

@@ -1,6 +1,7 @@
 import { request, withQuery } from "./client";
 import type { components } from "./generated";
 
+export type DraftFlowRule = components["schemas"]["DraftFlowRule"];
 export type PolicyTemplate = components["schemas"]["PolicyTemplate"];
 export type TemplateInput = components["schemas"]["PolicyTemplateInput"];
 
