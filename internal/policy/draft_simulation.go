@@ -47,10 +47,10 @@ func NewDraftSimulation(templates []Template, workload uuid.UUID) *DraftSimulati
 				continue
 			}
 			prefix, err := netip.ParsePrefix(r.RemoteCIDR)
-			if err != nil || prefix.Bits() != prefix.Addr().BitLen() || prefix.Addr().Is4In6() {
+			if err != nil || prefix.Addr().Is4In6() {
 				continue
 			}
-			key := DraftSimulationKey{Direction: r.Direction, RemoteCIDR: prefix.String(), Protocol: r.Protocol, Port: r.Port}
+			key := DraftSimulationKey{Direction: r.Direction, RemoteCIDR: prefix.Masked().String(), Protocol: r.Protocol, Port: r.Port}
 			g := s.groups[key]
 			g.DraftSimulationKey = key
 			if g.Outcome == "" {
@@ -82,11 +82,34 @@ func (s *DraftSimulation) Evaluate(direction string, src, dst netip.Addr, protoc
 	if protocol == "icmp" {
 		port = 0
 	}
-	key := DraftSimulationKey{Direction: direction, RemoteCIDR: netip.PrefixFrom(remote, remote.BitLen()).String(), Protocol: protocol, Port: port}
-	if g, ok := s.groups[key]; ok {
-		return g.Outcome
+	return s.EvaluateRemote(direction, remote, protocol, port)
+}
+
+// EvaluateRemote evaluates every matching prefix, so overlapping allow/block
+// proposals remain unresolved regardless of template or CIDR ordering.
+func (s *DraftSimulation) EvaluateRemote(direction string, remote netip.Addr, protocol string, port int) string {
+	if !remote.IsValid() || remote.Zone() != "" {
+		return "no_proposal"
 	}
-	return "no_proposal"
+	remote = remote.Unmap()
+	if protocol == "icmp" {
+		port = 0
+	}
+	outcome := "no_proposal"
+	for k, g := range s.groups {
+		if k.Direction != direction || k.Protocol != protocol || k.Port != port {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(k.RemoteCIDR)
+		if err != nil || !prefix.Contains(remote) {
+			continue
+		}
+		if g.Outcome == "conflict" || (outcome != "no_proposal" && outcome != g.Outcome) {
+			return "conflict"
+		}
+		outcome = g.Outcome
+	}
+	return outcome
 }
 
 // Groups lists proposals whether or not a sampled flow matches, so a

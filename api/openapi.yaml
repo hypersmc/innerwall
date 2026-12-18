@@ -1129,6 +1129,21 @@ paths:
         - $ref: "#/components/parameters/to"
         - $ref: "#/components/parameters/direction"
         - $ref: "#/components/parameters/service"
+        - name: remote_address
+          in: query
+          description: Exact remote IP filter and direct connection test (requires direction and service).
+          schema:
+            type: string
+        - name: inbound_default
+          in: query
+          schema:
+            type: string
+            enum: [allow, block]
+        - name: outbound_default
+          in: query
+          schema:
+            type: string
+            enum: [allow, block]
       responses:
         "200":
           description: Sample and proposed outcomes.
@@ -2260,18 +2275,42 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
+    ConnectionDecision:
+      type: object
+      required: [current, future, reason, current_mode, legacy_rule_ids]
+      properties:
+        current:
+          type: string
+          enum: [allow, block, unknown]
+        future:
+          type: string
+          enum: [allow, block, conflict, unknown]
+        reason:
+          type: string
+        current_mode:
+          type: string
+        legacy_rule_ids:
+          type: array
+          items:
+            type: string
     DraftSimulation:
       type: object
       required: [page, results, groups]
       properties:
         page:
           $ref: "#/components/schemas/FlowsPage"
+        state_version:
+          $ref: "#/components/schemas/StateVersion"
+        probe:
+          $ref: "#/components/schemas/ConnectionDecision"
         results:
           type: array
           items:
             type: object
             required: [flow_id, outcome]
             properties:
+              decision:
+                $ref: "#/components/schemas/ConnectionDecision"
               flow_id:
                 type: integer
               outcome:

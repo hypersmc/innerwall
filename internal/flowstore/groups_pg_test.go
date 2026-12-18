@@ -401,6 +401,23 @@ func TestListWindowPage(t *testing.T) {
 		}
 	}
 
+	// Filter by the actual address, not the resolved peer key, before LIMIT.
+	last := all[len(all)-1]
+	remote := last.SrcAddress
+	if int32(last.Direction) == 2 { remote = last.DstAddress }
+	filtered := base
+	filtered.RemoteAddress = remote.String()
+	filtered.Limit = 100
+	matches, err := flows.ListWindowPage(ctx, filtered)
+	if err != nil { t.Fatal(err) }
+	want := 0
+	for _, row := range all {
+		addr := row.SrcAddress
+		if int32(row.Direction) == 2 { addr = row.DstAddress }
+		if addr == remote { want++ }
+	}
+	if len(matches) != want || want == 0 { t.Fatalf("remote filter: got %d want %d",len(matches),want) }
+
 	page1, err := flows.ListWindowPage(ctx, base)
 	if err != nil {
 		t.Fatal(err)

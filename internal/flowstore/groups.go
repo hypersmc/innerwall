@@ -228,6 +228,7 @@ type WindowPageQuery struct {
 	Decision   nolateralv1.PolicyDecision
 	Direction  nolateralv1.Direction
 	PeerKey    string
+	RemoteAddress string
 	Protocol   nolateralv1.Protocol
 	DstPort    uint16
 	Before     *WindowCursor

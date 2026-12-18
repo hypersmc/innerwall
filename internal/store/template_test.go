@@ -132,9 +132,17 @@ func TestFlowProposalPersistenceIsolatedFromDesiredPolicy(t *testing.T) {
 	}
 	bad := *got
 	bad.DraftRules = append([]policy.DraftFlowRule{}, got.DraftRules...)
-	bad.DraftRules[0].RemoteCIDR = "192.0.2.0/24"
+	bad.DraftRules[0].RemoteCIDR = "192.0.2.4/24"
+	if err := s.UpdateTemplate(ctx, &bad, policy.FormatVersion(got.Version)); err != nil || bad.DraftRules[0].RemoteCIDR != "192.0.2.0/24" {
+		t.Fatalf("CIDR proposal not canonicalized: %v %v", bad, err)
+	}
+	saved := bad
+	got = &saved
+	bad = *got
+	bad.DraftRules = append([]policy.DraftFlowRule{}, got.DraftRules...)
+	bad.DraftRules[0].RemoteCIDR = "192.0.2.4/33"
 	if err := s.UpdateTemplate(ctx, &bad, policy.FormatVersion(got.Version)); !errors.Is(err, policy.ErrInvalidTemplate) {
-		t.Fatalf("broadened proposal accepted: %v", err)
+		t.Fatalf("invalid prefix accepted: %v", err)
 	}
 	bad.DraftRules[0].RemoteCIDR = "192.0.2.4/32"
 	bad.DraftRules[0].Port = 0

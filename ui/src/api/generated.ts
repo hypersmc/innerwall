@@ -974,6 +974,15 @@ export interface components {
             updated_at: components["schemas"]["Timestamp"];
             version: components["schemas"]["Version"];
         };
+        ConnectionDecision: {
+            /** @enum {string} */
+            current: "allow" | "block" | "unknown";
+            current_mode: string;
+            /** @enum {string} */
+            future: "allow" | "block" | "conflict" | "unknown";
+            legacy_rule_ids: string[];
+            reason: string;
+        };
         /** @description Summed counts of a group or of a whole rollup. */
         Counters: {
             byte_count: number;
@@ -1084,11 +1093,14 @@ export interface components {
                 remote_cidr: string;
             }[];
             page: components["schemas"]["FlowsPage"];
+            probe?: components["schemas"]["ConnectionDecision"];
             results: {
+                decision?: components["schemas"]["ConnectionDecision"];
                 flow_id: number;
                 /** @enum {string} */
                 outcome: "allow" | "block" | "conflict" | "no_proposal";
             }[];
+            state_version?: components["schemas"]["StateVersion"];
         };
         /** @description What rendering the hypothetical set would change, per workload. */
         DryRunResult: {
@@ -2602,6 +2614,12 @@ export interface operations {
                 direction?: components["parameters"]["direction"];
                 /** @description Start of the range (RFC 3339). Defaults to a day before `to`. */
                 from?: components["parameters"]["from"];
+                /** @enum {string} */
+                inbound_default?: "allow" | "block";
+                /** @enum {string} */
+                outbound_default?: "allow" | "block";
+                /** @description Exact remote IP filter and direct connection test (requires direction and service). */
+                remote_address?: string;
                 /** @description A destination service, `<protocol>/<port>` such as `tcp/5432`, or `icmp`. */
                 service?: components["parameters"]["service"];
                 /** @description End of the range (RFC 3339), exclusive. Defaults to now. */

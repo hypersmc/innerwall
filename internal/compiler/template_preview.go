@@ -17,6 +17,8 @@ import (
 // TemplatePreview is hypothetical inbound policy, never agent effective state.
 type TemplatePreview struct {
 	StateVersion string
+	Current map[identity.WorkloadID]*nolateralv1.WorkloadPolicy
+	Templates []policy.Template
 	Future map[identity.WorkloadID]*nolateralv1.WorkloadPolicy
 	Diffs []WorkloadDiff
 	Warnings []string
@@ -52,7 +54,7 @@ func PreviewTemplates(in *Inputs, previous *Effective, templates []policy.Templa
 	for i := range in.Rulesets {
 		rulesets[in.Rulesets[i].ID] = &in.Rulesets[i]
 	}
-	result := &TemplatePreview{Future: future, Warnings: []string{}, Workloads: in.Workloads, Assigned: make(map[identity.WorkloadID][]TemplateRuleSource)}
+	result := &TemplatePreview{Current: JoinAll(previous), Templates: templates, Future: future, Warnings: []string{}, Workloads: in.Workloads, Assigned: make(map[identity.WorkloadID][]TemplateRuleSource)}
 	for _, t := range templates {
 		if len(t.DraftRules) > 0 {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("Template %s: %d saved flow proposals are not rendered by the current preview.", t.Name, len(t.DraftRules)))
@@ -89,7 +91,7 @@ func PreviewTemplates(in *Inputs, previous *Effective, templates []policy.Templa
 			future[identity.FromUUID(wid)] = rendered.Canonical(p)
 		}
 	}
-	result.Diffs = DryRun(JoinAll(previous), future)
+	result.Diffs = DryRun(result.Current, future)
 	result.addOverlaps()
 	sort.Strings(result.Warnings)
 	// Include draft membership, authored state and persisted desired revisions

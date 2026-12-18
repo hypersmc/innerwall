@@ -324,6 +324,11 @@ func (f *MemFlows) ListWindowPage(_ context.Context, q flowstore.WindowPageQuery
 		if r.WorkloadID != q.WorkloadID {
 			continue
 		}
+		if q.RemoteAddress != "" {
+			remote := r.SrcAddress
+			if r.Direction == nolateralv1.Direction_DIRECTION_OUTBOUND { remote = r.DstAddress }
+			if remote.String() != q.RemoteAddress { continue }
+		}
 		if q.Before != nil && (r.WindowStart.After(q.Before.WindowStart) || (r.WindowStart.Equal(q.Before.WindowStart) && r.ID >= q.Before.ID)) {
 			continue
 		}

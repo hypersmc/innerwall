@@ -44,3 +44,33 @@ it("shows conflicting saved proposals and historical verdicts separately for a v
 	expect(within(traffic).queryByText("192.0.2.2")).not.toBeInTheDocument();
 	expect(calls.every(c => c.method === "GET")).toBe(true);
 });
+
+it("tests a precise remote using independent scenario defaults even with no observed traffic", async () => {
+	const workload = { id: "host", hostname: "web-1", labels: {} };
+	const { calls } = mockSurface([
+		{ method: "GET", path: "/api/v1/workloads", reply: { status: 200, json: { workloads: [workload], next_cursor: null } } },
+		{ method: "GET", path: "/api/v1/policy-templates", reply: { status: 200, json: [] } },
+		{ method: "GET", path: "/api/v1/policy-templates/simulation", reply: (_body, query) => {
+			expect(query.get("remote_address")).toBe("192.0.2.10");
+			expect(query.get("service")).toBe("tcp/443");
+			expect(query.get("inbound_default")).toBe("block");
+			expect(query.get("outbound_default")).toBe("block");
+			return { status: 200, json: {
+				page: { workload, from: query.get("from"), to: query.get("to"), next_cursor: null, flows: [] },
+				results: [], groups: [], state_version: "test",
+				probe: { current: "unknown", current_mode: "visibility", future: "block", reason: "outbound scenario default", legacy_rule_ids: [] },
+			} };
+		} },
+		...freshInstall,
+	]);
+	renderApp("/policy/templates");
+	await userEvent.selectOptions(await screen.findByLabelText("Direction"), "outbound");
+	await userEvent.type(screen.getByLabelText("Service (optional)"), "tcp/443");
+	await userEvent.type(screen.getByLabelText("Remote destination IP"), "192.0.2.10");
+	await userEvent.selectOptions(screen.getByLabelText("Outbound default"), "block");
+	await userEvent.click(screen.getByRole("button", { name: "Run simulation" }));
+	expect(await screen.findByText("Direct connection test")).toBeInTheDocument();
+	expect(screen.getByText("outbound scenario default")).toBeInTheDocument();
+	expect(screen.getByText(/Works even without recorded traffic/)).toBeInTheDocument();
+	expect(calls.every(c => c.method === "GET")).toBe(true);
+});
